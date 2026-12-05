@@ -146,7 +146,7 @@ from .authorization import (Tenant, current_tenant, current_identity, resolve_te
 from .config import new_auth_client
 from .permissions import require_permission, route_permission
 from .scenario_engine import ScenarioEngine, validate_scenario_definition
-from .scheduled_calls import DispatchRejected, ScheduleCall, ScheduledCalls, build_tasks_router, business_zone, resolve_intercom_schedule
+from .scheduled_calls import DispatchRejected, ScheduleCall, ScheduledCalls, build_tasks_router, business_clock_variables, business_zone, resolve_intercom_schedule
 from .verification_service import (
     complete_verification,
     create_verification_session,
@@ -11835,6 +11835,7 @@ async def create_intercom_session(payload: dict, current_user: dict = Depends(ge
             "user_id": owner_id,
             "intercom_user_id": user_id,
             "business_name": business.get("name") or "",
+            **business_clock_variables(business),
             "receptionist_id": receptionist_id,
             "hired_receptionist_id": receptionist_id,
             "receptionist_name": receptionist.get("name") or "",

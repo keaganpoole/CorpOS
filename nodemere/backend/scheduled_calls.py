@@ -55,6 +55,15 @@ def business_zone(business):
         raise HTTPException(422, "Set a valid business time zone before scheduling calls.") from None
 
 
+def business_clock_variables(business, *, now=None):
+    zone = business_zone(business)
+    current = (now or utcnow()).astimezone(zone)
+    return {
+        "business_local_now": current.isoformat(timespec="seconds"),
+        "business_timezone": getattr(zone, "key", "UTC"),
+    }
+
+
 def resolve_intercom_schedule(payload, zone, *, now=None):
     scheduled_at = payload.get("scheduled_at")
     relative_minutes = payload.get("scheduled_in_minutes")

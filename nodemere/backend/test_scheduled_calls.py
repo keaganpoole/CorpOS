@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from fastapi import HTTPException
 
-from backend.scheduled_calls import ScheduledCalls, at_local_time, next_occurrence, outcome, resolve_intercom_schedule
+from backend.scheduled_calls import ScheduledCalls, at_local_time, business_clock_variables, next_occurrence, outcome, resolve_intercom_schedule
 from backend.update_intercom_scheduled_calls import IMMEDIATE, update_dispatch_prompt, update_dispatch_tool
 
 
@@ -41,6 +41,14 @@ def test_intercom_absolute_schedule_remains_business_local():
     scheduled = resolve_intercom_schedule(
         {"scheduled_at": "2026-12-06T14:00:00-05:00"}, ZoneInfo("America/New_York"))
     assert scheduled == datetime(2026, 12, 6, 14, 0, tzinfo=ZoneInfo("America/New_York"))
+
+
+def test_intercom_session_clock_uses_business_timezone_and_current_timestamp():
+    now = datetime(2026, 12, 5, 21, 41, 24, tzinfo=timezone.utc)
+    assert business_clock_variables({"business_timezone": "America/New_York"}, now=now) == {
+        "business_local_now": "2026-12-05T16:41:24-05:00",
+        "business_timezone": "America/New_York",
+    }
 
 
 def test_recurring_calls_preserve_business_wall_time_across_daylight_saving():
