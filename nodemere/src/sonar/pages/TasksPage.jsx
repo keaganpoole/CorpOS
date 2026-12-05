@@ -1,9 +1,13 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, Plus, Repeat2, Search, X } from 'lucide-react';
+import { CalendarDays, Check, ChevronDown, Ellipsis, Plus, Repeat2, Search, X } from 'lucide-react';
 import { api } from '../lib/api';
 import './tasks.css';
 
-const DATE_OPTIONS = [['today', 'Today'], ['tomorrow', 'Tomorrow'], ['week', 'This week']];
+const DATE_OPTIONS = [
+  ['today', 'Today'], ['tomorrow', 'Tomorrow'], ['week', 'This week'],
+  ['yesterday', 'Yesterday'], ['last_week', 'Last week'], ['last_month', 'Last month'],
+];
+const HISTORY_VIEWS = new Set(['yesterday', 'last_week', 'last_month']);
 const SOURCE = { intercom: 'Intercom', scenario: 'Scenario', tasks: 'Tasks' };
 const STATUS = {
   scheduled: 'Scheduled', starting: 'Starting', in_progress: 'In progress', completed: 'Completed',
@@ -26,15 +30,28 @@ function dateLabel(day, options = { month: 'short', day: 'numeric' }) {
   return new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', ...options }).format(new Date(`${day}T12:00:00Z`));
 }
 
-function range(today, view, offset, history) {
-  if (history) return [shiftDay(today, offset * 7 - 6), shiftDay(today, offset * 7)];
-  if (view === 'week') {
+function range(today, view) {
+  if (view === 'yesterday') {
+    const yesterday = shiftDay(today, -1);
+    return [yesterday, yesterday];
+  }
+  if (view === 'last_week') {
     const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();
-    const first = shiftDay(today, offset * 7 - ((weekday + 6) % 7));
+    const currentWeekStart = shiftDay(today, -((weekday + 6) % 7));
+    const first = shiftDay(currentWeekStart, -7);
     return [first, shiftDay(first, 6)];
   }
-  const first = shiftDay(today, Number(view === 'tomorrow') + offset);
-  return [first, view === 'today' && !offset ? shiftDay(first, 1) : first];
+  if (view === 'last_month') {
+    const last = shiftDay(`${today.slice(0, 7)}-01`, -1);
+    return [`${last.slice(0, 7)}-01`, last];
+  }
+  if (view === 'week') {
+    const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();
+    const first = shiftDay(today, -((weekday + 6) % 7));
+    return [first, shiftDay(first, 6)];
+  }
+  const first = shiftDay(today, Number(view === 'tomorrow'));
+  return [first, view === 'today' ? shiftDay(first, 1) : first];
 }
 
 function useDismiss(open, close) {
@@ -259,14 +276,13 @@ export default function TasksPage({ isActive = true, onOpenScenario, apiClient =
   const [data, setData] = useState(null);
   const [today, setToday] = useState(() => calendarDay(new Date(), 'UTC'));
   const [view, setView] = useState('today');
-  const [offset, setOffset] = useState(0);
-  const [history, setHistory] = useState(false);
+  const history = HISTORY_VIEWS.has(view);
   const [error, setError] = useState('');
   const [modal, setModal] = useState(null);
   const [notice, setNotice] = useState('');
   const [pending, setPending] = useState({});
   const [refresh, setRefresh] = useState(0);
-  const [first, last] = range(today, view, offset, history);
+  const [first, last] = range(today, view);
   const update = () => setRefresh((version) => version + 1);
 
   useEffect(() => {
@@ -333,27 +349,19 @@ export default function TasksPage({ isActive = true, onOpenScenario, apiClient =
   return (
     <main className="tasks-page" aria-label="Tasks agenda">
       <div className="tasks-toolbar">
-        <button type="button" className="task-quiet-button tasks-history" aria-pressed={history}
-          onClick={() => { setHistory(!history); setOffset(0); }}>{history ? 'Upcoming' : 'History'}</button>
         <div className="tasks-date-navigation">
-          {history ? <span className="task-history-range">{dateLabel(first)} – {dateLabel(last)}</span> : (
-            <div className="tasks-date-tabs" aria-label="Date range">
-              {DATE_OPTIONS.map(([id, label]) => <button key={id} type="button" aria-pressed={view === id && offset === 0}
-                onClick={() => { setView(id); setOffset(0); }}>{label}</button>)}
-            </div>
-          )}
-          <button type="button" aria-label="Previous date range" className="task-icon-button task-date-arrow"
-            onClick={() => setOffset(offset - 1)}><ChevronLeft size={16} /></button>
-          <button type="button" aria-label="Next date range" className="task-icon-button task-date-arrow"
-            disabled={history && offset === 0} onClick={() => setOffset(offset + 1)}><ChevronRight size={16} /></button>
+          <div className="tasks-date-tabs" aria-label="Date range">
+            {DATE_OPTIONS.map(([id, label]) => <button key={id} type="button" aria-pressed={view === id}
+              onClick={() => setView(id)}>{label}</button>)}
+          </div>
         </div>
         <button type="button" className="task-schedule-button" disabled={!data?.dispatch_enabled}
           onClick={() => setModal({ task: null })}><Plus size={16} /><span>Schedule call</span></button>
       </div>
-      <div className="tasks-zone">{data && zone.replaceAll('_', ' ')}</div>
-      {notice && <p className="task-feedback" role="status">{notice}</p>}
+      {groups.length > 0 && <div className="tasks-zone">{data && zone.replaceAll('_', ' ')}</div>}
+      {notice && groups.length > 0 && <p className="task-feedback" role="status">{notice}</p>}
       {error && <p className="task-feedback" role="alert">{error} <button className="task-quiet-button" onClick={update}>Reload</button></p>}
-      {data && !data.dispatch_enabled && <p className="task-feedback" role="status">Scheduled call dispatch is paused.</p>}
+      {data && groups.length > 0 && !data.dispatch_enabled && <p className="task-feedback" role="status">Scheduled call dispatch is paused.</p>}
       {groups.map(([day, tasks]) => (
         <section key={day} className="task-day">
           <h2>{day === today ? 'Today · ' : day === shiftDay(today, 1) ? 'Tomorrow · ' : ''}{dateLabel(day)}</h2>
@@ -361,9 +369,12 @@ export default function TasksPage({ isActive = true, onOpenScenario, apiClient =
             history={history} enabled={data.dispatch_enabled} busy={pending[task.id]} onAction={act} />)}</ol>
         </section>
       ))}
-      {!error && !groups.length && <p className="tasks-empty" role="status">
-        {data?.first !== first || data?.last !== last || data?.history !== history ? 'Loading tasks…' : history ? 'No task history for these dates.' : 'No upcoming tasks for these dates.'}
-      </p>}
+      {!error && !groups.length && <div className="tasks-empty-container" role="status">
+        <p className="tasks-empty-title">
+          {data?.first !== first || data?.last !== last || data?.history !== history
+            ? 'Loading tasks…' : history ? 'No tasks for these dates.' : 'No upcoming tasks for these dates.'}
+        </p>
+      </div>}
       {modal && <ScheduleCallDialog task={modal.task} apiClient={apiClient} today={today}
         timeZone={zone} onClose={() => setModal(null)} onSaved={() => {
           setNotice(modal.task ? 'Scheduled call updated.' : 'Call scheduled.');
