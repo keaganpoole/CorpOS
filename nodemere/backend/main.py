@@ -146,6 +146,7 @@ from .authorization import (Tenant, current_tenant, current_identity, resolve_te
 from .config import new_auth_client
 from .permissions import require_permission, route_permission
 from .scenario_engine import ScenarioEngine, validate_scenario_definition
+from .scheduled_calls import DispatchRejected, ScheduleCall, ScheduledCalls, build_tasks_router, business_zone
 from .verification_service import (
     complete_verification,
     create_verification_session,
@@ -211,6 +212,7 @@ partners = Partners(supabase_admin, auth_url=customer_auth_url, auth_key=custome
                     stripe_key=STRIPE_LIVE_SECRET_KEY, resend_key=resend_api_key, resend_sender=resend_from_email)
 app.include_router(partners.router(get_current_user))
 partner_worker = None
+scheduled_call_worker = None
 NODEMERE_LEGAL_ACCEPTANCE_KEY = "nodemere_legal_acceptance_v2026_10_28"
 NODEMERE_LEGAL_ACCEPTANCE_VERSION = "2026-10-28"
 # scheduler = AsyncIOScheduler()
@@ -2247,6 +2249,7 @@ async def startup_scenario_engine():
     global BUSINESS_KNOWLEDGE_WATCH_TASK
     global scenario_engine
     global partner_worker
+    global scheduled_call_worker
     from .audit import enforced
     from .envelope import writes_enabled, keyring
     enforced()  # Invalid production mode is a startup failure, not a silent bypass.
@@ -2254,6 +2257,8 @@ async def startup_scenario_engine():
     if os.getenv('NODEMERE_RECOVERY_MODE', '').lower() in {'1','true','yes','on'}: return
     if partners.enabled:
         partner_worker = asyncio.create_task(partners.run())
+    if os.getenv("NODEMERE_SCHEDULED_CALLS", "").lower() in {"1", "true", "on"}:
+        scheduled_call_worker = asyncio.create_task(scheduled_calls.run())
     if elevenlabs_api_key and (elevenlabs_agent_id_inbound or elevenlabs_agent_id_intercom or elevenlabs_agent_id_outbound):
         try:
             BUSINESS_KNOWLEDGE_STARTUP_TASK = asyncio.create_task(delayed_startup_business_knowledge_sync())
@@ -2275,6 +2280,11 @@ async def shutdown_scenario_engine():
     global BUSINESS_KNOWLEDGE_STARTUP_TASK
     global BUSINESS_KNOWLEDGE_WATCH_TASK
     global partner_worker
+    global scheduled_call_worker
+    if scheduled_call_worker:
+        scheduled_call_worker.cancel()
+        await asyncio.gather(scheduled_call_worker, return_exceptions=True)
+        scheduled_call_worker = None
     if partner_worker:
         partner_worker.cancel()
         partner_worker = None
@@ -9530,6 +9540,46 @@ async def legacy_server_tool(
         if not mission:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Mission is required")
 
+        # An explicit schedule uses the same tool and never falls through to
+        # immediate dispatch, including when the date is invalid.
+        if "scheduled_at" in payload and payload["scheduled_at"] is not None:
+            if not person:
+                raise HTTPException(422, "Choose an existing customer before scheduling a call.")
+            if appointment and str(appointment.get("person_id") or "") != str(person["id"]):
+                raise HTTPException(422, "The appointment does not belong to the selected customer.")
+            try:
+                scheduled_at = datetime.fromisoformat(str(payload["scheduled_at"]).replace("Z", "+00:00"))
+                zone = business_zone(business)
+                if scheduled_at.tzinfo:
+                    scheduled_at = scheduled_at.astimezone(zone)
+                draft = ScheduleCall(
+                    person_id=person["id"], title=payload.get("task_title") or "Call customer",
+                    description=mission, date=scheduled_at.date(), time=scheduled_at.time(),
+                    repeat=payload.get("repeat") or "once",
+                )
+            except (ValueError, TypeError):
+                raise HTTPException(422, "Provide a valid future date and time, a short title and description, and a supported repeat option.") from None
+            if "T" not in str(payload["scheduled_at"]) and " " not in str(payload["scheduled_at"]):
+                raise HTTPException(422, "A scheduled call requires both a date and a time.")
+            claims = getattr(request.state, "internal_claims", None) or {}
+            intercom_id = claims.get("intercom_id")
+            actor_id = claims.get("intercom_user_id")
+            if claims.get("channel") != "intercom" or not intercom_id or not actor_id:
+                raise HTTPException(403, "Scheduling requires an authorized Intercom session.")
+            tenant = current_tenant.get()
+            actor = resolve_session_tenant(intercom_store(), actor_id, aal=claims.get("intercom_aal", "aal1"))
+            require_permission(actor, "operations.manage")
+            if str(actor.business_id) != str(tenant.business_id) or actor.owner_id != tenant.owner_id:
+                raise HTTPException(403, "Intercom scheduling is unavailable for this workspace.")
+            task_id = uuid5(NAMESPACE_URL, f"intercom-scheduled-call:{tenant.business_id}:{intercom_id}:"
+                            + intercom_write_fingerprint("schedule-call", payload))
+            task = scheduled_calls.create(tenant, draft, task_id=task_id, source="intercom", metadata={
+                "intercom_id": intercom_id, "appointment_id": (appointment or {}).get("id"),
+                "service_id": (service or {}).get("id"), "receptionist_id": (receptionist or {}).get("id"),
+            })
+            return {"ok": True, "success": True, "scheduled": True, "call_dispatched": False,
+                    "task_id": task["id"], "scheduled_at": task["due_at"], "time_zone": task["time_zone"]}
+
         customer_name = str(first_present(payload, "customer_name", "person_name", "name") or "").strip() or " ".join(filter(None, [
             str((person or {}).get("first_name") or "").strip(),
             str((person or {}).get("last_name") or "").strip(),
@@ -10876,6 +10926,14 @@ async def persist_elevenlabs_event(payload):
         drop_in_log = candidates[0]
         if drop_in_log.get('conversation_id') and str(drop_in_log['conversation_id']) != str(conversation_id):
             raise HTTPException(403, 'Conflicting drop-in conversation')
+    scheduled_log = None
+    if drop_dynamic.get('call_log_id') and str(drop_dynamic.get('scheduled_call')).lower() == 'true':
+        scheduled_log = first_query_row(supabase.table('call_logs').select('*')
+                                       .eq('id', str(drop_dynamic['call_log_id'])).eq('source', 'scheduled_call'))
+        if not scheduled_log or (scheduled_log.get('conversation_id') and
+                                 str(scheduled_log['conversation_id']) != str(conversation_id)):
+            raise HTTPException(403, 'Invalid scheduled call binding')
+    reserved_log = drop_in_log or scheduled_log
     if webhook_type == "post_call_audio":
         audio_storage_path = upload_call_recording(
             str(conversation_id) if conversation_id else "",
@@ -10895,7 +10953,7 @@ async def persist_elevenlabs_event(payload):
         }
         updates = {key: value for key, value in updates.items() if value is not None}
         try:
-            existing = [drop_in_log] if drop_in_log else []
+            existing = [reserved_log] if reserved_log else []
             if not existing and conversation_id:
                 existing = (
                     supabase.table("call_logs")
@@ -10935,7 +10993,7 @@ async def persist_elevenlabs_event(payload):
         user_id=business_context.get("user_id"),
     )
     try:
-        existing = [drop_in_log] if drop_in_log else []
+        existing = [reserved_log] if reserved_log else []
         if not existing and call_log.get("conversation_id"):
             existing = (
                 supabase.table("call_logs")
@@ -10970,6 +11028,9 @@ async def persist_elevenlabs_event(payload):
             )
             existing = [row for row in candidates if row.get("from_number") == call_log["from_number"]][:1]
         if existing:
+            if scheduled_log:
+                for field in ('source', 'person_id', 'hired_receptionist_id', 'receptionist_name'):
+                    call_log[field] = scheduled_log.get(field)
             saved_drop = drop_in_log
             if not saved_drop:
                 saved_rows = supabase.table('call_logs').select('*').eq('id', existing[0]['id']).limit(1).execute().data or []
@@ -11737,7 +11798,8 @@ async def create_intercom_session(payload: dict, current_user: dict = Depends(ge
     capability = issue_internal_context(
         internal_tool_secret,
         business,
-        claims={"channel": "intercom", "intercom_id": intercom_id, "intercom_user_id": user_id},
+        claims={"channel": "intercom", "intercom_id": intercom_id, "intercom_user_id": user_id,
+                "intercom_aal": getattr(current_tenant.get(), "aal", "aal1")},
     )
     response = requests.get(
         "https://api.elevenlabs.io/v1/convai/conversation/get-signed-url",
@@ -15634,6 +15696,82 @@ from .drop_ins import build_router as build_drop_ins_router
 app.include_router(build_drop_ins_router(supabase, get_current_user, load_business_by_user_id,
                                         scenario_engine.action_executor,
                                         find_outbound_receptionist_for_business))
+
+def load_scheduled_call_person(person_id, business_id):
+    return first_query_row(supabase.table("people").select("*").eq("id", person_id).eq("business_id", business_id))
+
+
+async def dispatch_scheduled_call(task, attempt_id):
+    # Re-read contact, consent, plan, and receptionist settings at dispatch.
+    from .scenario_engine import has_documented_call_consent
+
+    business_id = task["business_id"]
+    business = load_business_by_id(business_id) or {}
+    owner = task["user_id"]
+    person = load_scheduled_call_person(task["person_id"], business_id)
+    number = normalize_phone_number((person or {}).get("phone") or (person or {}).get("phone_number"))
+    if not person or not number:
+        raise DispatchRejected("This customer no longer has a callable number.")
+    if not has_documented_call_consent(person):
+        raise DispatchRejected("Outbound AI calls are disabled for this customer.")
+    try:
+        enforce_call_minutes(owner, business, direction="outbound")
+    except HTTPException as exc:
+        detail = exc.detail if isinstance(exc.detail, str) else exc.detail.get("message")
+        raise DispatchRejected(detail or "Outbound calling is unavailable for this workspace.") from None
+    details = task["details"]
+    receptionist = (load_receptionist_by_id(details["receptionist_id"]) if details.get("receptionist_id")
+                    else find_outbound_receptionist_for_business(business_id, owner))
+    if (not receptionist or str(receptionist.get("business_id")) != str(business_id)
+            or receptionist.get("is_active") is False
+            or not receptionist_direction_allows("outbound", receptionist.get("direction"))):
+        raise DispatchRejected("No eligible outbound receptionist is available.")
+
+    appointment = {}
+    if details.get("appointment_id"):
+        appointment = first_query_row(supabase.table("appointments").select("*")
+                                      .eq("id", details["appointment_id"])) or {}
+        if str(appointment.get("person_id")) != str(person["id"]):
+            appointment = {}
+    service_id = appointment.get("service_id") or details.get("service_id")
+    service = first_query_row(supabase.table("services").select("*").eq("id", service_id)) if service_id else {}
+    context = {
+        "business": business, "business_id": business_id, "user_id": owner,
+        "person": person, "customer": person, "receptionist": receptionist,
+        "appointment": appointment, "service": service or {}, "_scheduled_call_log_id": attempt_id,
+        "knowledge_snapshot": cached_business_knowledge(business_id, elevenlabs_agent_id_outbound)
+                              if elevenlabs_agent_id_outbound else None,
+    }
+    if task["source"] == "intercom":
+        context["_intercom_outbound"] = {
+            "person": person, "appointment": appointment, "service": service or {},
+            "requested_by_intercom": True, "intercom_id": details.get("intercom_id"),
+        }
+    supabase.table("call_logs").insert({
+        "id": attempt_id, "business_id": business_id, "user_id": owner, "person_id": person["id"],
+        "hired_receptionist_id": receptionist["id"], "direction": "outgoing",
+        "receptionist_name": receptionist.get("full_name") or receptionist.get("first_name"),
+        "source": "scheduled_call", "status": "dispatching", "to_number": number,
+    }).execute()
+    node = {"id": "scheduled-outbound-call", "actionConfig": {"to_phone": number, "main_content": details["description"]}}
+
+    def send_call():
+        return asyncio.run(scenario_engine.action_executor._call_customer(node, context))
+
+    result = await asyncio.to_thread(send_call)
+    if not result.get("success"):
+        failure_status = "dispatch-unknown" if result.get("dispatch_unknown") else "failed"
+        supabase.table("call_logs").update({
+            "status": failure_status, "failure_reason": result.get("error") or "The call could not be started.",
+        }).eq("id", attempt_id).eq("status", "dispatching").execute()
+
+
+scheduled_calls = ScheduledCalls(
+    supabase, load_business=load_business_by_id, load_person=load_scheduled_call_person,
+    dispatch=dispatch_scheduled_call, scheduler_enabled=get_system_scheduler_run_enabled,
+)
+app.include_router(build_tasks_router(scheduled_calls, get_current_user, update_sonar_scenario, search_sonar_people))
+
 
 @app.post("/api/sonar/update-payment", tags=["Sonar Payments"])
 async def update_payment(request: PaymentUpdateRequest, current_user: dict = Depends(get_current_user)):

@@ -44,6 +44,7 @@ FIELDS = {
         'schedule_config': True,
     },
     'jobs': {'schedule_config': True, 'payload': True, 'last_error': False},
+    'scheduled_call_tasks': {'details': True, 'failure_reason': False},
     'scenario_events': {'payload': True},
     'payments': {
         'description': False, 'receipt_url': False, 'error_message': False,

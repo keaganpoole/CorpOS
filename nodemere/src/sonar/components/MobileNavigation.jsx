@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Users, CalendarFold, BookUser, BarChart3, Ellipsis, Phone, Settings, Webhook, CircleQuestionMark, ChevronRight, History, MessagesSquare, Gauge } from 'lucide-react';
+import { Users, CalendarFold, BookUser, BarChart3, Ellipsis, Phone, Settings, Webhook, CircleQuestionMark, ChevronRight, History, MessagesSquare, Gauge, ListTodo } from 'lucide-react';
 import MobileSheet from './MobileSheet';
 
 const destinations = [
@@ -45,6 +45,7 @@ export default function MobileNavigation({ currentRoute, onNavigate, onReportPro
         { label: 'Usage & billing', icon: Gauge, action: () => accountSection('billing', onUsage) },
         { label: 'Settings', icon: Settings, action: () => go('settings') },
         { label: 'Scenarios', icon: Webhook, action: () => go('scenarios') },
+        { label: 'Tasks', icon: ListTodo, action: () => go('tasks') },
         { label: 'Nest history', icon: History, action: () => { setOpen(false); document.querySelector('button[aria-label="Open Nest activity history"]')?.click(); } },
         { label: 'Voice conversations', icon: MessagesSquare, action: () => { setOpen(false); document.querySelector('button[aria-label="Open voice conversations"]')?.click(); } },
         { label: 'Report a problem', icon: CircleQuestionMark, action: () => { setOpen(false); onReportProblem(); } },

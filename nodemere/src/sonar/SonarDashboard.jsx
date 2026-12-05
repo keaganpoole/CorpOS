@@ -41,6 +41,7 @@ import {
   X,
   Webhook,
   CalendarFold,
+  ListTodo,
   Phone,
   Copy,
   CheckCircle2,
@@ -67,6 +68,7 @@ import SettingsPage from './pages/SettingsPage';
 import { StaffManager } from './pages/SettingsPage';
 import ReportProblemModal from './components/ReportProblemModal';
 import CalendarPage from './pages/CalendarPage';
+import TasksPage from './pages/TasksPage';
 import CallLogsPage, { normalizeCall } from './pages/CallLogsPage';
 import BusinessIntelligenceReport from './pages/BusinessIntelligenceReport';
 import CubePreloader from './components/CubePreloader';
@@ -115,7 +117,7 @@ const teamCardVariants = {
   visible: { opacity: 1, y: 0, scale: 1, transition: { duration: 0.26, ease: [0.22, 1, 0.36, 1] } },
 };
 const DEFAULT_DASHBOARD_ROUTE = 'receptionists';
-const DASHBOARD_ROUTES = ['live-monitoring', 'receptionists', 'scenarios', 'calendar', 'call-logs', 'pipeline', 'stats', 'settings'];
+const DASHBOARD_ROUTES = ['live-monitoring', 'receptionists', 'scenarios', 'calendar', 'tasks', 'call-logs', 'pipeline', 'stats', 'settings'];
 const SHOW_AUTOMATIC_DASHBOARD_POPUPS = true;
 
 const formatPlanName = (plan) => {
@@ -1951,6 +1953,8 @@ const SonarDashboard = () => {
   const { isPhone, isCompact } = useDashboardViewport();
   const { session: authSession, profile, refreshProfile, workforce } = useAuth();
   const [currentRoute, setCurrentRoute] = useState(getInitialDashboardRoute);
+  const [scenarioFromTasks, setScenarioFromTasks] = useState(null);
+  const clearScenarioFromTasks = useCallback(() => setScenarioFromTasks(null), []);
   const responsiveEnabled = currentRoute !== 'scenarios' || isPhone;
   useEffect(() => {
     if (responsiveEnabled && isCompact) document.body.dataset.nodemereResponsive = 'true';
@@ -2005,6 +2009,13 @@ const SonarDashboard = () => {
     const resume = () => requestStudioExit(() => { studioDirty.current = false; setTeamExperience('team'); setCurrentRoute(route); });
     if (isPhone && route !== currentRoute && !window.dispatchEvent(new CustomEvent('sonar:before-navigate', { cancelable: true, detail: { resume } }))) return;
     resume();
+  };
+  const openTaskScenario = async (id) => {
+    const scenarios = await api.getScenarios();
+    const scenario = scenarios?.find((item) => String(item.id) === String(id));
+    if (!scenario) throw new Error('Could not open this Scenario.');
+    setScenarioFromTasks(scenario);
+    navigateDashboard('scenarios');
   };
   useEffect(() => {
     if (teamExperience !== 'studio') return;
@@ -2600,6 +2611,7 @@ const SonarDashboard = () => {
   const navItems = [
     { id: 'receptionists', icon: <IdCardLanyard size={18} />, label: 'Team' },
     { id: 'calendar', icon: <CalendarFold size={18} />, label: 'Calendar' },
+    { id: 'tasks', icon: <ListTodo size={18} />, label: 'Tasks' },
     { id: 'pipeline', icon: <BookUser size={18} />, label: 'People' },
     { id: 'scenarios', icon: <Webhook size={18} />, label: 'Scenarios', beta: true },
     { id: 'live-monitoring', icon: <Activity size={18} />, label: 'Reports' },
@@ -2864,6 +2876,8 @@ const SonarDashboard = () => {
         return (
           <ScenariosPage
             onToolbarMetaChange={setScenariosToolbarMeta}
+            scenarioFromTasks={scenarioFromTasks}
+            onOpenedFromTasks={clearScenarioFromTasks}
             hideInitialIntroNode={activePopup?.id === 'scenarios_intro'}
             isActive={currentRoute === 'scenarios'}
             onOpenIntegrations={(provider) => {
@@ -2880,6 +2894,8 @@ const SonarDashboard = () => {
         return <SettingsPage mobileUsage={businessUsage} onMobileUpgrade={() => { window.location.href = '/pricing'; }} />;
       case 'calendar':
         return <CalendarPage onToolbarMetaChange={setCalendarToolbarMeta} />;
+      case 'tasks':
+        return <TasksPage isActive={currentRoute === 'tasks'} onOpenScenario={openTaskScenario} />;
       case 'call-logs':
         return <CallLogsPage onToolbarMetaChange={setCallLogsToolbarMeta} />;
       case 'pipeline':
@@ -2933,6 +2949,7 @@ const SonarDashboard = () => {
           count={calendarToolbarMeta.count}
           loading={calendarToolbarMeta.loading}
         />
+        <StaticToolbarTitle active={currentRoute === 'tasks'} title="Tasks" description="Scheduled calls and Scenario runs" />
         <StaticToolbarTitle
           active={currentRoute === 'live-monitoring'}
           title="Live Monitoring"

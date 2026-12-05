@@ -730,7 +730,7 @@ const sbModeToggleActiveStyle = {
   background: 'rgba(24,24,27,0.9)',
 };
 
-export default function ScenariosPage({ onToolbarMetaChange = null, hideInitialIntroNode = false, onOpenIntegrations = null, isActive = true } = {}) {
+export default function ScenariosPage({ onToolbarMetaChange = null, hideInitialIntroNode = false, onOpenIntegrations = null, isActive = true, scenarioFromTasks = null, onOpenedFromTasks = null } = {}) {
   const { isPhone } = useDashboardViewport();
   const [viewMode, setViewMode] = useState('list'); // 'list' or 'builder'
   const { session, profile, refreshProfile } = useAuth();
@@ -2611,6 +2611,14 @@ export default function ScenariosPage({ onToolbarMetaChange = null, hideInitialI
       console.error("Scenarios.jsx:event_2852");
     }
   };
+
+  const openFromTasks = useRef(handleLoadScenario);
+  openFromTasks.current = handleLoadScenario;
+  useEffect(() => {
+    if (!isActive || !scenarioFromTasks) return;
+    openFromTasks.current(scenarioFromTasks);
+    onOpenedFromTasks?.();
+  }, [isActive, scenarioFromTasks, onOpenedFromTasks]);
 
   const importScenarioFromRawJson = useCallback((rawText) => {
     try {

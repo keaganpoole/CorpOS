@@ -1896,6 +1896,9 @@ class ScenarioActionExecutor:
 
     async def _call_customer(self, node: dict, context: dict):
         provider_attempted = False
+        scheduled_log_id = context.get("_scheduled_call_log_id")
+        drop_in = context.get("_drop_in") or {}
+        reserved_log_id = scheduled_log_id or drop_in.get("call_log_id")
         try:
             business = context.get("business") or {}
             business_id = (context.get("business") or {}).get("id") or context.get("business_id")
@@ -1960,7 +1963,7 @@ class ScenarioActionExecutor:
             required_agent_fields = self._infer_required_agent_fields(context.get("_scenario"), node.get("id"), context)
             downstream_data = self._build_downstream_data(context.get("_scenario"), node.get("id"), context, required_agent_fields)
             mission_text = self._resolve_variables(config.get("main_content") or "", context)
-            if context.get('_drop_in'):
+            if drop_in or scheduled_log_id:
                 # Freeform instructions are literal, never a template-variable editor.
                 mission_text = str(config.get('main_content') or '')
             assistant_name = (context.get("receptionist") or {}).get("first_name") or "Nodemere assistant"
@@ -1992,6 +1995,9 @@ class ScenarioActionExecutor:
                 "required_opening_disclosure": required_opening,
                 "recording_enabled": True,
             }
+            if scheduled_log_id:
+                scenario_context["call_log_id"] = scheduled_log_id
+                scenario_context["scheduled_call"] = True
             if context.get('_drop_in'):
                 appointment = context.get('appointment') or {}
                 appointment_context = {
@@ -2100,14 +2106,15 @@ class ScenarioActionExecutor:
                     "error": 'The calling provider could not start the call.',
                     "provider_status": response.status_code,
                     "provider_response": response.text,
-                    'dispatch_unknown': bool(context.get('_drop_in') and response.status_code >= 500),
+                    'dispatch_unknown': bool(reserved_log_id and response.status_code >= 500
+                                             or scheduled_log_id and response.status_code == 408),
                 }
             result = response.json()
             saved_call_log_id = None
-            if context.get('_drop_in'):
+            if reserved_log_id:
                 if not result.get('conversation_id'):
                     return {'success': False, 'dispatch_unknown': True, 'error': 'Call confirmation is pending. Do not retry yet.'}
-                log_id = context['_drop_in']['call_log_id']
+                log_id = reserved_log_id
                 self.supabase.table('call_logs').update({
                     'conversation_id': result['conversation_id'], 'provider_call_sid': result.get('callSid'),
                     'elevenlabs_agent_id': agent_id,
@@ -2140,9 +2147,10 @@ class ScenarioActionExecutor:
                     "agent_collection": self._build_agent_collection_state(context, required_agent_fields, node.get("id")),
                 },
             }
-        except Exception as exc:
-            return {"success": False, "error": 'Call confirmation is pending. Do not retry yet.' if context.get('_drop_in') and provider_attempted else 'The call could not be started.',
-                    'dispatch_unknown': bool(context.get('_drop_in') and provider_attempted)}
+        except Exception:
+            unknown = bool(reserved_log_id and provider_attempted)
+            return {"success": False, "error": 'Call confirmation is pending. Do not retry yet.' if unknown else 'The call could not be started.',
+                    'dispatch_unknown': unknown}
 
     async def _transfer_call(self, node: dict, context: dict):
         config = node.get("actionConfig") or {}
@@ -2829,7 +2837,12 @@ class ScenarioFlowExecutor:
                 "status": "running",
                 "current_node_id": trigger_node_id,
                 "flow_context": workflow_snapshot(context),
-                "trigger_event": event_metadata(trigger_event.get("payload", trigger_event)),
+                "trigger_event": {
+                    **event_metadata(trigger_event.get("payload", trigger_event)),
+                    **({"job_id": trigger_event["payload"]["job_id"]}
+                       if trigger_event.get("event_type") == SCHEDULE_TRIGGER_EVENT
+                       and (trigger_event.get("payload") or {}).get("job_id") else {}),
+                },
                 "started_at": datetime.now(timezone.utc).isoformat(),
             }).execute()
             return response.data[0].get("id") if response.data else None
@@ -3067,6 +3080,8 @@ class ScenarioEngine:
             update_row = dict(job_row)
             existing_schedule = self._coerce_dict(existing.get("schedule_config"))
             schedule_changed = existing_schedule != schedule_config
+            if not schedule_changed and existing.get("status") in {"failed", "running"}:
+                return
             update_row["next_run_at"] = next_run_at.isoformat() if schedule_changed else (existing.get("next_run_at") or next_run_at.isoformat())
             if existing.get("status") in {"cancelled", "completed"}:
                 update_row["next_run_at"] = next_run_at.isoformat()
@@ -3481,6 +3496,7 @@ class ScenarioEngine:
         job_id = job.get("id")
         scenario_id = job.get("scenario_id")
         now_iso = datetime.now(timezone.utc).isoformat()
+        schedule_config = self._coerce_dict(job.get("schedule_config"))
         try:
             response = self.supabase.table("scenarios").select("*").eq("id", scenario_id).limit(1).execute()
             scenario = response.data[0] if response.data else None
@@ -3512,12 +3528,15 @@ class ScenarioEngine:
                 "business_id": scenario.get("business_id") or job.get("business_id"),
                 "job_id": job_id,
             })
-            result = await self.trigger_scenario(str(scenario_id), payload, event_type=SCHEDULE_TRIGGER_EVENT)
+            schedule_config = self._coerce_dict(scenario.get("schedule_config") or schedule_config)
+            occurrence_key = f"scheduled:{job_id}:{job.get('next_run_at')}"
+            result = await self.trigger_scenario(
+                str(scenario_id), payload, event_type=SCHEDULE_TRIGGER_EVENT, event_key=occurrence_key,
+            )
             flow_result = result.get("result") if isinstance(result, dict) else None
             if not result.get("ok") or not isinstance(flow_result, dict) or not flow_result.get("success"):
                 raise RuntimeError((flow_result or result).get("error") or "Scheduled scenario failed")
 
-            schedule_config = self._coerce_dict(scenario.get("schedule_config") or job.get("schedule_config"))
             frequency = str(schedule_config.get("frequency") or "once").lower()
             if frequency == "once":
                 update = {
@@ -3539,10 +3558,26 @@ class ScenarioEngine:
                     "last_error": None,
                     "updated_at": now_iso,
                 }
-            self.supabase.table("jobs").update(update).eq("id", job_id).execute()
+            self.supabase.table("jobs").update(update).eq("id", job_id).eq("status", "running").execute()
             return {"ok": True, "scenario_id": scenario_id, "result": result}
         except Exception as exc:
-            return self._mark_job_failed(job_id, str(exc))
+            next_run = None
+            if str(schedule_config.get("frequency") or "once").lower() != "once":
+                next_run = self._calculate_next_run_at(schedule_config, after=datetime.now(timezone.utc))
+            try:
+                self.supabase.table("jobs").update({
+                    "status": "active" if next_run else "failed",
+                    "next_run_at": next_run.isoformat() if next_run else job.get("next_run_at"),
+                    "last_run_at": now_iso,
+                    "last_error": str(exc),
+                    "locked_at": None,
+                    "locked_by": None,
+                    "attempt_count": 0,
+                    "updated_at": now_iso,
+                }).eq("id", job_id).eq("status", "running").execute()
+            except Exception:
+                logging.exception("Could not record the failed Scenario occurrence")
+            return {"ok": False, "error": str(exc)}
 
     def _mark_job_failed(self, job_id: Optional[str], error: str):
         if job_id:
