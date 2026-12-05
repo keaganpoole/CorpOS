@@ -4,8 +4,8 @@ import { api } from '../lib/api';
 import './tasks.css';
 
 const DATE_OPTIONS = [
-  ['today', 'Today'], ['tomorrow', 'Tomorrow'], ['week', 'This week'],
-  ['yesterday', 'Yesterday'], ['last_week', 'Last week'], ['last_month', 'Last month'],
+  ['last_month', 'Last month'], ['last_week', 'Last week'], ['yesterday', 'Yesterday'],
+  ['today', 'Today'], ['tomorrow', 'Tomorrow'], ['next_week', 'Next week'], ['next_month', 'Next month'],
 ];
 const HISTORY_VIEWS = new Set(['yesterday', 'last_week', 'last_month']);
 const SOURCE = { intercom: 'Intercom', scenario: 'Scenario', tasks: 'Tasks' };
@@ -45,13 +45,21 @@ function range(today, view) {
     const last = shiftDay(`${today.slice(0, 7)}-01`, -1);
     return [`${last.slice(0, 7)}-01`, last];
   }
-  if (view === 'week') {
+  if (view === 'week' || view === 'next_week') {
     const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();
     const first = shiftDay(today, -((weekday + 6) % 7));
-    return [first, shiftDay(first, 6)];
+    const weekStart = shiftDay(first, view === 'next_week' ? 7 : 0);
+    return [weekStart, shiftDay(weekStart, 6)];
+  }
+  if (view === 'next_month') {
+    const firstDate = new Date(`${today.slice(0, 7)}-01T12:00:00Z`);
+    firstDate.setUTCMonth(firstDate.getUTCMonth() + 1);
+    const first = firstDate.toISOString().slice(0, 10);
+    const lastDate = new Date(Date.UTC(firstDate.getUTCFullYear(), firstDate.getUTCMonth() + 1, 0));
+    return [first, lastDate.toISOString().slice(0, 10)];
   }
   const first = shiftDay(today, Number(view === 'tomorrow'));
-  return [first, view === 'today' ? shiftDay(first, 1) : first];
+  return [first, first];
 }
 
 function useDismiss(open, close) {
@@ -282,8 +290,16 @@ export default function TasksPage({ isActive = true, onOpenScenario, apiClient =
   const [notice, setNotice] = useState('');
   const [pending, setPending] = useState({});
   const [refresh, setRefresh] = useState(0);
+  const dateTabs = useRef(null);
   const [first, last] = range(today, view);
   const update = () => setRefresh((version) => version + 1);
+
+  useEffect(() => {
+    const tabs = dateTabs.current;
+    const active = tabs?.querySelector('[aria-pressed="true"]');
+    if (!tabs || !active) return;
+    tabs.scrollLeft = Math.max(0, active.offsetLeft - (tabs.clientWidth - active.offsetWidth) / 2);
+  }, [view]);
 
   useEffect(() => {
     if (!isActive) return undefined;
@@ -350,7 +366,7 @@ export default function TasksPage({ isActive = true, onOpenScenario, apiClient =
     <main className="tasks-page" aria-label="Tasks agenda">
       <div className="tasks-toolbar">
         <div className="tasks-date-navigation">
-          <div className="tasks-date-tabs" aria-label="Date range">
+          <div ref={dateTabs} className="tasks-date-tabs" aria-label="Date range">
             {DATE_OPTIONS.map(([id, label]) => <button key={id} type="button" aria-pressed={view === id}
               onClick={() => setView(id)}>{label}</button>)}
           </div>
