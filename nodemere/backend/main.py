@@ -15768,7 +15768,7 @@ async def dispatch_scheduled_call(task, attempt_id):
 
 scheduled_calls = ScheduledCalls(
     supabase, load_business=load_business_by_id, load_person=load_scheduled_call_person,
-    dispatch=dispatch_scheduled_call, scheduler_enabled=get_system_scheduler_run_enabled,
+    dispatch=dispatch_scheduled_call,
 )
 app.include_router(build_tasks_router(scheduled_calls, get_current_user, update_sonar_scenario, search_sonar_people))
 

@@ -7,8 +7,15 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from backend.scheduled_calls import at_local_time, next_occurrence, outcome
+from backend.scheduled_calls import ScheduledCalls, at_local_time, next_occurrence, outcome
 from backend.update_intercom_scheduled_calls import IMMEDIATE, update_dispatch_prompt, update_dispatch_tool
+
+
+@pytest.mark.parametrize(("flag", "expected"), [("true", True), ("false", False), ("", False)])
+def test_tasks_dispatch_uses_its_own_switch(monkeypatch, flag, expected):
+    service = ScheduledCalls(None, load_business=None, load_person=None, dispatch=None)
+    monkeypatch.setenv("NODEMERE_SCHEDULED_CALLS", flag)
+    assert service.enabled() is expected
 
 
 def test_recurring_calls_preserve_business_wall_time_across_daylight_saving():

@@ -124,15 +124,14 @@ def public_task(task, log=None):
 
 
 class ScheduledCalls:
-    def __init__(self, db, *, load_business, load_person, dispatch, scheduler_enabled):
+    def __init__(self, db, *, load_business, load_person, dispatch):
         self.db = db
         self.load_business = load_business
         self.load_person = load_person
         self.dispatch = dispatch
-        self.scheduler_enabled = scheduler_enabled
 
     def enabled(self):
-        return os.getenv("NODEMERE_SCHEDULED_CALLS", "").lower() in {"1", "true", "on"} and self.scheduler_enabled()
+        return os.getenv("NODEMERE_SCHEDULED_CALLS", "").lower() in {"1", "true", "on"}
 
     def require_enabled(self):
         if not self.enabled():
