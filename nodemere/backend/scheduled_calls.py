@@ -55,6 +55,36 @@ def business_zone(business):
         raise HTTPException(422, "Set a valid business time zone before scheduling calls.") from None
 
 
+def resolve_intercom_schedule(payload, zone, *, now=None):
+    scheduled_at = payload.get("scheduled_at")
+    relative_minutes = payload.get("scheduled_in_minutes")
+    if isinstance(scheduled_at, str) and not scheduled_at.strip():
+        scheduled_at = None
+    if relative_minutes == "":
+        relative_minutes = None
+    if scheduled_at is not None and relative_minutes is not None:
+        raise HTTPException(422, "Provide either a relative delay or a date and time, not both.")
+    if relative_minutes is not None:
+        try:
+            if isinstance(relative_minutes, bool):
+                raise ValueError
+            minutes = int(relative_minutes)
+            if str(minutes) != str(relative_minutes).strip():
+                raise ValueError
+        except (TypeError, ValueError):
+            raise HTTPException(422, "Provide a whole number of minutes from now.") from None
+        if not 1 <= minutes <= 10080:
+            raise HTTPException(422, "A relative call time must be between 1 minute and 7 days from now.")
+        return ((now or utcnow()) + timedelta(minutes=minutes)).astimezone(zone)
+    if scheduled_at is None:
+        return None
+    try:
+        result = datetime.fromisoformat(str(scheduled_at).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        raise HTTPException(422, "Provide a valid future date and time.") from None
+    return result.astimezone(zone) if result.tzinfo else result
+
+
 def at_local_time(wall, zone):
     # Pick the first occurrence on fall-back and reject nonexistent times.
     local = wall.replace(tzinfo=zone, fold=0)

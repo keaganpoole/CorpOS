@@ -146,7 +146,7 @@ from .authorization import (Tenant, current_tenant, current_identity, resolve_te
 from .config import new_auth_client
 from .permissions import require_permission, route_permission
 from .scenario_engine import ScenarioEngine, validate_scenario_definition
-from .scheduled_calls import DispatchRejected, ScheduleCall, ScheduledCalls, build_tasks_router, business_zone
+from .scheduled_calls import DispatchRejected, ScheduleCall, ScheduledCalls, build_tasks_router, business_zone, resolve_intercom_schedule
 from .verification_service import (
     complete_verification,
     create_verification_session,
@@ -9542,16 +9542,18 @@ async def legacy_server_tool(
 
         # An explicit schedule uses the same tool and never falls through to
         # immediate dispatch, including when the date is invalid.
-        if "scheduled_at" in payload and payload["scheduled_at"] is not None:
+        if ("scheduled_at" in payload and payload["scheduled_at"] is not None) or (
+            "scheduled_in_minutes" in payload and payload["scheduled_in_minutes"] is not None
+        ):
             if not person:
                 raise HTTPException(422, "Choose an existing customer before scheduling a call.")
             if appointment and str(appointment.get("person_id") or "") != str(person["id"]):
                 raise HTTPException(422, "The appointment does not belong to the selected customer.")
             try:
-                scheduled_at = datetime.fromisoformat(str(payload["scheduled_at"]).replace("Z", "+00:00"))
                 zone = business_zone(business)
-                if scheduled_at.tzinfo:
-                    scheduled_at = scheduled_at.astimezone(zone)
+                scheduled_at = resolve_intercom_schedule(payload, zone)
+                if scheduled_at is None:
+                    raise ValueError
                 draft = ScheduleCall(
                     person_id=person["id"], title=payload.get("task_title") or "Call customer",
                     description=mission, date=scheduled_at.date(), time=scheduled_at.time(),
@@ -9559,7 +9561,8 @@ async def legacy_server_tool(
                 )
             except (ValueError, TypeError):
                 raise HTTPException(422, "Provide a valid future date and time, a short title and description, and a supported repeat option.") from None
-            if "T" not in str(payload["scheduled_at"]) and " " not in str(payload["scheduled_at"]):
+            scheduled_value = payload.get("scheduled_at")
+            if scheduled_value is not None and str(scheduled_value).strip() and "T" not in str(scheduled_value) and " " not in str(scheduled_value):
                 raise HTTPException(422, "A scheduled call requires both a date and a time.")
             claims = getattr(request.state, "internal_claims", None) or {}
             intercom_id = claims.get("intercom_id")
@@ -9571,8 +9574,12 @@ async def legacy_server_tool(
             require_permission(actor, "operations.manage")
             if str(actor.business_id) != str(tenant.business_id) or actor.owner_id != tenant.owner_id:
                 raise HTTPException(403, "Intercom scheduling is unavailable for this workspace.")
+            fingerprint_payload = payload
+            if payload.get("scheduled_in_minutes") is not None:
+                fingerprint_payload = {**payload, "scheduled_at": scheduled_at.replace(second=0, microsecond=0).isoformat()}
+                fingerprint_payload.pop("scheduled_in_minutes", None)
             task_id = uuid5(NAMESPACE_URL, f"intercom-scheduled-call:{tenant.business_id}:{intercom_id}:"
-                            + intercom_write_fingerprint("schedule-call", payload))
+                            + intercom_write_fingerprint("schedule-call", fingerprint_payload))
             task = scheduled_calls.create(tenant, draft, task_id=task_id, source="intercom", metadata={
                 "intercom_id": intercom_id, "appointment_id": (appointment or {}).get("id"),
                 "service_id": (service or {}).get("id"), "receptionist_id": (receptionist or {}).get("id"),

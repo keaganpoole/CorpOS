@@ -11,7 +11,9 @@ from .env_loader import load_project_env
 IMMEDIATE = 'Once the objective is clear, say something natural like "Got it, calling him now," use `dispatch_call`, and hang up after dispatching.'
 SCHEDULED = (
     'If the user asks for a call at a future date or time, resolve when in the business time zone '
-    'and look up the saved customer first. Call `dispatch_call` with `person_id`, `scheduled_at`, '
+    'and look up the saved customer first. For a relative delay such as "in 10 minutes", send the '
+    'whole number in `scheduled_in_minutes`; the backend calculates the exact business-local time. '
+    'For a specific date and time, send `scheduled_at`. Never send both. Call `dispatch_call` with `person_id`, '
     '`task_title`, and `repeat` for a recurring request. Keep the mission brief and leave the '
     'customer phone number out of the title and mission. Clarify an ambiguous time. '
     'When the tool returns `scheduled: true`, confirm the date and time that it returned.'
@@ -27,15 +29,17 @@ def update_dispatch_tool(original):
     if not {"mission", "to_phone"}.issubset(schema["required"]):
         raise ValueError("The existing dispatch schema changed.")
     fields = {
-        "scheduled_at": "Future call date and time in ISO 8601. Without an offset, use the business's local time. Omit entirely for an immediate call.",
-        "task_title": "Short title for a scheduled call, without the customer's phone number. Omit for immediate calls.",
-        "repeat": "For scheduled calls only: once, daily, or weekly. Omit for a one-time call.",
+        "scheduled_in_minutes": {"type": "integer", "description": "For a relative delay from now, the whole number of minutes. Omit for an immediate call or when using scheduled_at."},
+        "scheduled_at": {"type": "string", "description": "Future call date and time in ISO 8601. Without an offset, use the business's local time. Omit entirely for an immediate or relative-delay call."},
+        "task_title": {"type": "string", "description": "Short title for a scheduled call, without the customer's phone number. Omit for immediate calls."},
+        "repeat": {"type": "string", "description": "For scheduled calls only: once, daily, or weekly. Omit for a one-time call."},
     }
-    for name, description in fields.items():
-        schema["properties"][name] = {"type": "string", "description": description}
+    for name, definition in fields.items():
+        schema["properties"][name] = definition
     config["description"] = (
-        "Dispatch an outbound call for a specific mission. For requests to call later, supply "
-        "scheduled_at and a saved customer's person_id. Omit scheduling fields for an immediate call."
+        "Dispatch an outbound call for a specific mission. For a relative delay, supply scheduled_in_minutes; "
+        "for a specific future date and time, supply scheduled_at. Include a saved customer's person_id. "
+        "Omit scheduling fields for an immediate call."
     )
     return config
 

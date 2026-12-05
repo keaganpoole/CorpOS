@@ -6,8 +6,9 @@ from unittest.mock import MagicMock
 from zoneinfo import ZoneInfo
 
 import pytest
+from fastapi import HTTPException
 
-from backend.scheduled_calls import ScheduledCalls, at_local_time, next_occurrence, outcome
+from backend.scheduled_calls import ScheduledCalls, at_local_time, next_occurrence, outcome, resolve_intercom_schedule
 from backend.update_intercom_scheduled_calls import IMMEDIATE, update_dispatch_prompt, update_dispatch_tool
 
 
@@ -16,6 +17,30 @@ def test_tasks_dispatch_uses_its_own_switch(monkeypatch, flag, expected):
     service = ScheduledCalls(None, load_business=None, load_person=None, dispatch=None)
     monkeypatch.setenv("NODEMERE_SCHEDULED_CALLS", flag)
     assert service.enabled() is expected
+
+
+def test_intercom_relative_schedule_uses_server_time_in_business_timezone():
+    now = datetime(2026, 12, 5, 21, 41, 24, tzinfo=timezone.utc)
+    scheduled = resolve_intercom_schedule({"scheduled_in_minutes": 10}, ZoneInfo("America/New_York"), now=now)
+    assert scheduled == datetime(2026, 12, 5, 16, 51, 24, tzinfo=ZoneInfo("America/New_York"))
+
+
+def test_intercom_schedule_rejects_both_absolute_and_relative_times():
+    with pytest.raises(HTTPException, match="either a relative delay or a date and time"):
+        resolve_intercom_schedule({"scheduled_in_minutes": 10, "scheduled_at": "2026-12-05T17:00:00"},
+                                  ZoneInfo("America/New_York"))
+
+
+@pytest.mark.parametrize("minutes", [0, -1, 10081, 1.5, True])
+def test_intercom_relative_schedule_rejects_invalid_delays(minutes):
+    with pytest.raises(HTTPException):
+        resolve_intercom_schedule({"scheduled_in_minutes": minutes}, ZoneInfo("America/New_York"))
+
+
+def test_intercom_absolute_schedule_remains_business_local():
+    scheduled = resolve_intercom_schedule(
+        {"scheduled_at": "2026-12-06T14:00:00-05:00"}, ZoneInfo("America/New_York"))
+    assert scheduled == datetime(2026, 12, 6, 14, 0, tzinfo=ZoneInfo("America/New_York"))
 
 
 def test_recurring_calls_preserve_business_wall_time_across_daylight_saving():
@@ -64,7 +89,8 @@ def test_intercom_change_preserves_immediate_inputs_and_unrelated_prompt_text():
     changed = update_dispatch_tool(tool)
     schema = changed["api_schema"]["request_body_schema"]
     assert schema["required"] == ["mission", "to_phone"]
-    assert set(schema["properties"]) == {"mission", "to_phone", "scheduled_at", "repeat", "task_title"}
+    assert set(schema["properties"]) == {"mission", "to_phone", "scheduled_at", "scheduled_in_minutes", "repeat", "task_title"}
+    assert schema["properties"]["scheduled_in_minutes"]["type"] == "integer"
     assert "scheduled_at" not in tool["api_schema"]["request_body_schema"]["properties"]
     prompt = update_dispatch_prompt("Start.\n" + IMMEDIATE + "\nEnd.")
     assert prompt.startswith("Start.\n") and prompt.endswith("\nEnd.")
