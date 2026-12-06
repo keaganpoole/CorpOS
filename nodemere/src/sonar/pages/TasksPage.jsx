@@ -4,10 +4,10 @@ import { api } from '../lib/api';
 import './tasks.css';
 
 const DATE_OPTIONS = [
-  ['last_month', 'Last month'], ['last_week', 'Last week'], ['yesterday', 'Yesterday'],
-  ['today', 'Today'], ['tomorrow', 'Tomorrow'], ['next_week', 'Next week'], ['next_month', 'Next month'],
+  ['last_month', 'Last month'], ['last_week', 'Last week'], ['today', 'Today'],
+  ['this_week', 'This week'], ['this_month', 'This month'],
 ];
-const HISTORY_VIEWS = new Set(['yesterday', 'last_week', 'last_month']);
+const HISTORY_VIEWS = new Set(['last_week', 'last_month']);
 const SOURCE = { intercom: 'Intercom', scenario: 'Scenario', tasks: 'Tasks' };
 const STATUS = {
   scheduled: 'Scheduled', starting: 'Starting', in_progress: 'In progress', completed: 'Completed',
@@ -31,10 +31,6 @@ function dateLabel(day, options = { month: 'short', day: 'numeric' }) {
 }
 
 function range(today, view) {
-  if (view === 'yesterday') {
-    const yesterday = shiftDay(today, -1);
-    return [yesterday, yesterday];
-  }
   if (view === 'last_week') {
     const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();
     const currentWeekStart = shiftDay(today, -((weekday + 6) % 7));
@@ -45,18 +41,17 @@ function range(today, view) {
     const last = shiftDay(`${today.slice(0, 7)}-01`, -1);
     return [`${last.slice(0, 7)}-01`, last];
   }
-  if (view === 'week' || view === 'next_week') {
+  if (view === 'this_week') {
     const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();
     const first = shiftDay(today, -((weekday + 6) % 7));
-    const weekStart = shiftDay(first, view === 'next_week' ? 7 : 0);
-    return [weekStart, shiftDay(weekStart, 6)];
+    return [first, shiftDay(first, 6)];
   }
-  if (view === 'next_month') {
-    const firstDate = new Date(`${today.slice(0, 7)}-01T12:00:00Z`);
-    firstDate.setUTCMonth(firstDate.getUTCMonth() + 1);
-    const first = firstDate.toISOString().slice(0, 10);
-    const lastDate = new Date(Date.UTC(firstDate.getUTCFullYear(), firstDate.getUTCMonth() + 1, 0));
-    return [first, lastDate.toISOString().slice(0, 10)];
+  if (view === 'this_month') {
+    const first = `${today.slice(0, 7)}-01`;
+    const nextMonth = new Date(`${first}T12:00:00Z`);
+    nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
+    const last = shiftDay(nextMonth.toISOString().slice(0, 10), -1);
+    return [first, last];
   }
   const first = shiftDay(today, Number(view === 'tomorrow'));
   return [first, first];
@@ -285,6 +280,7 @@ export default function TasksPage({ isActive = true, onOpenScenario, apiClient =
   const [today, setToday] = useState(() => calendarDay(new Date(), 'UTC'));
   const [view, setView] = useState('today');
   const history = HISTORY_VIEWS.has(view);
+  const includeCompleted = view === 'this_week' || view === 'this_month';
   const [error, setError] = useState('');
   const [modal, setModal] = useState(null);
   const [notice, setNotice] = useState('');
@@ -326,13 +322,13 @@ export default function TasksPage({ isActive = true, onOpenScenario, apiClient =
     const byDate = new Map();
     for (const task of history ? [...list].reverse() : list) {
       if (history ? (!task.history && (task.status === 'scheduled' || task.kind === 'scenario' && task.status === 'in_progress'))
-        : (task.history || !PENDING.has(task.status))) continue;
+        : (!includeCompleted && (task.history || !PENDING.has(task.status)))) continue;
       const day = calendarDay(new Date((history && task.history_at) || task.due_at), zone);
       if (!byDate.has(day)) byDate.set(day, []);
       byDate.get(day).push(task);
     }
     return [...byDate];
-  }, [data, first, last, history, zone]);
+  }, [data, first, last, history, includeCompleted, zone]);
 
   async function act(action, task) {
     if (action === 'edit') {
