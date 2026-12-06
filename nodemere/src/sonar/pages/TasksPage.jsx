@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CalendarDays, Check, ChevronDown, Ellipsis, Plus, Repeat2, Search, X } from 'lucide-react';
 import { api } from '../lib/api';
+import { APPOINTMENT_STATUS_COLORS } from '../lib/appointmentSchema';
 import './tasks.css';
 
 const DATE_OPTIONS = [
@@ -14,6 +15,12 @@ const STATUS = {
   unanswered: 'Unanswered', failed: 'Failed', missed: 'Missed', cancelled: 'Cancelled', unconfirmed: 'Unconfirmed',
 };
 const PENDING = new Set(['scheduled', 'starting', 'in_progress', 'unconfirmed']);
+const STATUS_DOT_COLORS = {
+  scheduled: APPOINTMENT_STATUS_COLORS.Pending,
+  completed: APPOINTMENT_STATUS_COLORS.Completed,
+  missed: APPOINTMENT_STATUS_COLORS.Missed,
+  cancelled: APPOINTMENT_STATUS_COLORS.Cancelled,
+};
 const fieldStyle = 'w-full rounded-lg border border-white/[0.06] bg-white/[0.025] px-2.5 py-2 text-[12px] text-zinc-200 outline-none transition focus-visible:border-white/25';
 
 function calendarDay(instant, zone) {
@@ -256,7 +263,9 @@ function TaskRow({ task, zone, history, enabled, busy, onAction }) {
         </div>
         <div className="task-row-actions">
           {task.repeat && task.repeat !== 'once' && <span title="Recurring" aria-label="Recurring"><Repeat2 size={13} /></span>}
-          <span className="task-status" data-status={task.status}>{STATUS[task.status] || task.status}</span>
+          <span className="task-status" data-status={task.status} style={{ '--task-status-dot': STATUS_DOT_COLORS[task.status] }}>
+            {STATUS[task.status] || task.status}
+          </span>
           <div className="relative task-menu-anchor" ref={menu}>
             {!!actions.length && (
               <button type="button" className="task-icon-button" aria-label={`Actions for ${task.title}`}
@@ -389,7 +398,7 @@ export default function TasksPage({ isActive = true, onOpenScenario, apiClient =
       </div>}
       {modal && <ScheduleCallDialog task={modal.task} apiClient={apiClient} today={today}
         timeZone={zone} onClose={() => setModal(null)} onSaved={() => {
-          setNotice(modal.task ? 'Scheduled call updated.' : 'Call scheduled.');
+          setNotice(modal.task ? '' : 'Call scheduled.');
           setModal(null);
           update();
         }} />}

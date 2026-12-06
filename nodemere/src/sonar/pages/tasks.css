@@ -78,8 +78,7 @@
 .task-reason { color: #a1a1aa; overflow-wrap: anywhere; }
 .task-row-actions { gap: 11px; color: #71717a; }
 .task-status { display: flex; align-items: center; gap: 6px; color: #a1a1aa; font-size: 11px; white-space: nowrap; }
-.task-status::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: #71717a; flex: none; }
-.task-status[data-status="scheduled"]::before { background: linear-gradient(135deg, var(--brandGradientStart), var(--brandGradientEnd)); }
+.task-status::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: var(--task-status-dot, #71717a); flex: none; }
 .task-menu-anchor { width: 32px; flex: none; }
 .task-dropdown { position: absolute; z-index: 5; top: calc(100% + 6px); left: 0; right: 0; border: 1px solid #ffffff14; border-radius: 12px; background: #0a0a0a; padding: 4px 0; box-shadow: 0 16px 48px #000b; }
 .task-actions-menu { width: max-content; min-width: 128px; left: auto; }
