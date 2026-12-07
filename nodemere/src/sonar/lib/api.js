@@ -123,6 +123,7 @@ export const api = {
   getDropIns: () => strictGetJSON('/api/sonar/drop-ins', 30000),
   getTasks: (first, last, history) => strictGetJSON(`/api/sonar/tasks?first=${first}&last=${last}&history=${history}`),
   searchTaskCustomers: (query) => strictGetJSON(`/api/sonar/tasks/customers?q=${encodeURIComponent(query)}`),
+  getTaskCustomerRecords: (personId) => strictGetJSON(`/api/sonar/tasks/customers/${encodeURIComponent(personId)}/records`),
   scheduleTaskCall: (id, draft) => postJSON(`/api/sonar/tasks/${id}`, draft),
   editTaskCall: (id, draft) => putJSON(`/api/sonar/tasks/${id}`, draft),
   cancelTaskCall: (id, revision) => postJSON(`/api/sonar/tasks/${id}/cancel`, { revision }),

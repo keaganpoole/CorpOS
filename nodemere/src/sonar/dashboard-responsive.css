@@ -444,9 +444,9 @@
   .mobile-schedule-times select:disabled { opacity: .4; }
   .mobile-schedule-totals { font-size: 12px; line-height: 1.8; color: #a1a1aa; }
   .dashboard-mobile-nav { flex: 0 0 auto; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); padding: 6px 8px max(8px, env(safe-area-inset-bottom)); border-top: 1px solid #ffffff12; background: #080808; z-index: 35; }
-  .dashboard-mobile-nav button { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-width: 0; min-height: 52px; color: #85858e; font-size: 10px; font-weight: 600; border-radius: 12px; }
+  .dashboard-mobile-nav button { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-width: 0; min-height: 48px; color: #85858e; font-size: 10px; font-weight: 600; border-radius: 12px; }
   .dashboard-mobile-nav button[aria-current="page"] { color: #fafafa; background: #ffffff08; }
-  .dashboard-mobile-nav button[aria-current="page"]::before { content: ''; position: absolute; top: 0; width: 24px; height: 2px; border-radius: 2px; background: linear-gradient(90deg, var(--brandGradientStart), var(--brandGradientEnd)); }
+  .dashboard-mobile-nav-indicator { position: absolute; top: 0; width: 24px; height: 2px; border-radius: 2px; background: linear-gradient(90deg, var(--brandGradientStart), var(--brandGradientEnd)); }
   .dashboard-mobile-nav button:focus-visible, .dashboard-mobile-sheet button:focus-visible, .mobile-records button:focus-visible { outline: 2px solid var(--brandGradientEnd); outline-offset: -2px; }
   .dashboard-mobile-overlay { position: fixed; inset: 0; z-index: 180; display: flex; align-items: flex-end; background: #000a; backdrop-filter: blur(8px); }
   .dashboard-mobile-sheet { display: flex; flex-direction: column; width: 100%; max-height: min(90dvh, 800px); padding-bottom: env(safe-area-inset-bottom); background: #0a0a0c; border: 1px solid #ffffff16; border-radius: 24px 24px 0 0; color: #e4e4e7; outline: none; box-shadow: 0 -16px 70px #0008; }

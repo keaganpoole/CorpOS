@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { CalendarDays, Check, ChevronDown, Ellipsis, Plus, Repeat2, Search, X } from 'lucide-react';
+import { CalendarDays, Check, ChevronDown, ChevronRight, CreditCard, Database, Ellipsis, Repeat2, Search, User, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { APPOINTMENT_STATUS_COLORS } from '../lib/appointmentSchema';
+import CubePreloader from '../components/CubePreloader';
+import './Scenarios/Scenarios.css';
 import './tasks.css';
 
 const DATE_OPTIONS = [
@@ -87,6 +89,222 @@ function useDismiss(open, close) {
   return ref;
 }
 
+function customerChoice(person) {
+  const name = [person.first_name, person.last_name].filter(Boolean).join(' ');
+  return { id: person.id, name: name || person.company_name || 'Unnamed customer' };
+}
+
+function appointmentChoice(appointment) {
+  const time = new Date(`2000-01-01T${String(appointment.time).slice(0, 5)}:00Z`);
+  const clock = Number.isNaN(time.getTime()) ? '' : new Intl.DateTimeFormat('en-US', {
+    timeZone: 'UTC', hour: 'numeric', minute: '2-digit',
+  }).format(time);
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(appointment.date)
+    ? dateLabel(appointment.date, { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+  return {
+    id: appointment.id,
+    name: appointment.service_name || 'Appointment',
+    detail: [day, clock].filter(Boolean).join(' · '),
+  };
+}
+
+const RECORD_TABLES = {
+  people: { label: 'People', color: '#32f0d9', icon: User },
+  appointments: { label: 'Appointments', singular: 'Appointment', color: '#38bdf8', icon: CalendarDays },
+  payments: { label: 'Payments', singular: 'Payment', color: '#f472b6', icon: CreditCard },
+  invoices: { label: 'Invoices', singular: 'Invoice', color: '#f59e0b', icon: CreditCard },
+};
+
+function moneyLabel(amount, currency) {
+  if (amount == null || !/^[a-z]{3}$/i.test(currency || '')) return '';
+  const formatter = new Intl.NumberFormat('en-US', { style: 'currency', currency });
+  return formatter.format(amount / (10 ** formatter.resolvedOptions().maximumFractionDigits));
+}
+
+function recordChoice(kind, record) {
+  if (kind === 'appointments') return appointmentChoice(record);
+  const invoice = kind === 'invoices';
+  const amount = moneyLabel(invoice ? record.amount_due : record.amount, record.currency);
+  const day = record.created_at?.slice(0, 10);
+  const created = /^\d{4}-\d{2}-\d{2}$/.test(day)
+    ? dateLabel(day, { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+  const status = record.status?.replaceAll('_', ' ');
+  return {
+    id: record.id,
+    name: [invoice ? 'Invoice' : 'Payment', amount].filter(Boolean).join(' · '),
+    detail: [created, status].filter(Boolean).join(' · '),
+  };
+}
+
+function sameAttachment(a, b) {
+  return (a?.kind === b?.kind && String(a?.id) === String(b?.id));
+}
+
+function ScheduleRecordTable({ kind, initialChoices, selectedIds, apiClient, onSelect }) {
+  const [query, setQuery] = useState('');
+  const [expanded, setExpanded] = useState(true);
+  const [searching, setSearching] = useState(false);
+  const searchButton = useRef(null);
+  const [people, setPeople] = useState({ state: 'loading', choices: [] });
+  const rowsId = useId();
+  const isPeople = kind === 'people';
+  const { label: table, color, icon: TableIcon } = RECORD_TABLES[kind];
+  const { state, choices } = isPeople ? people : { state: 'ready', choices: initialChoices };
+  const trimmedQuery = query.trim();
+  const visibleChoices = isPeople ? choices : choices.filter(({ name, detail }) => (
+    `${name} ${detail}`.toLowerCase().includes(query.trim().toLowerCase())
+  ));
+  useEffect(() => {
+    if (!isPeople) return undefined;
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        const results = await apiClient.searchTaskCustomers(trimmedQuery);
+        if (active) setPeople({ state: 'ready', choices: results.map(customerChoice) });
+      } catch {
+        if (active) setPeople({ state: 'error', choices: [] });
+      }
+    }, 180);
+    return () => { active = false; clearTimeout(timer); };
+  }, [apiClient, isPeople, trimmedQuery]);
+
+  function closeSearch() {
+    updateQuery('');
+    setSearching(false);
+    requestAnimationFrame(() => searchButton.current?.focus());
+  }
+
+  function updateQuery(value) {
+    if (isPeople && value.trim() !== query.trim()) setPeople({ state: 'loading', choices: [] });
+    setQuery(value);
+  }
+
+  return (
+    <div className="sb-vars-table-group" style={{ '--table-color': color, '--table-bg': `${color}14` }}>
+      <div className={`sb-vars-table-header${searching ? ' sb-vars-header-searching' : ''}`}>
+        {searching ? (
+          <div className="schedule-record-search">
+            <Search size={11} aria-hidden="true" />
+            <input autoFocus className="sb-vars-search-input" aria-label={`Search ${table}`}
+              placeholder={`Search ${table.toLowerCase()}...`} value={query}
+              onChange={(event) => updateQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') event.preventDefault();
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  closeSearch();
+                }
+              }} />
+            <button type="button" className="schedule-record-search-action" aria-label="Close search"
+              onClick={closeSearch}><X size={11} /></button>
+          </div>
+        ) : (
+          <>
+            <button type="button" className="sb-vars-table-chevron" aria-label={table}
+              aria-controls={rowsId} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+              {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+            </button>
+            <span className="sb-vars-table-icon" aria-hidden="true"><TableIcon size={11} /></span>
+            <span className="sb-vars-table-label">{table}</span>
+            <button ref={searchButton} type="button" className="schedule-record-search-action"
+              aria-label={`Search ${table}`} onClick={() => {
+                setExpanded(true);
+                setSearching(true);
+              }}><Search size={11} /></button>
+          </>
+        )}
+      </div>
+      <div id={rowsId} className="sb-vars-fields sb-vars-source-panel" hidden={!expanded}>
+        {visibleChoices.map((choice) => {
+          const selected = selectedIds.some((id) => String(id) === String(choice.id));
+          return (
+            <button key={choice.id} type="button" className="sb-vars-field"
+              aria-pressed={selected} onClick={() => onSelect(choice)}>
+              <span className="sb-vars-field-name">{choice.name}</span>
+              {choice.detail && <span className="sb-vars-field-value">{choice.detail}</span>}
+              {selected && <Check size={12} aria-hidden="true" />}
+            </button>
+          );
+        })}
+        {state !== 'ready' || !visibleChoices.length ? (
+          <p className="sb-vars-empty" role="status">
+            {state === 'loading' ? 'Loading…' : state === 'error' ? `Could not load ${table.toLowerCase()}.`
+              : `No matching ${table.toLowerCase()}.`}
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function ScheduleRecordPicker({
+  step, customer, attachments, apiClient, records, onCustomerChange, onChooseCustomer, onRecordSelect, onClose,
+}) {
+  const dialog = useRef(null);
+  const titleId = useId();
+  const isPeople = step === 'people';
+  const heading = isPeople ? 'Choose customer' : 'Customer records';
+  const changeCustomer = useRef(null);
+  useEffect(() => {
+    const element = dialog.current;
+    element.showModal();
+    const mobile = window.matchMedia('(max-width: 767px)');
+    const closeOnDesktop = (event) => { if (!event.matches) onClose(); };
+    mobile.addEventListener('change', closeOnDesktop);
+    return () => {
+      mobile.removeEventListener('change', closeOnDesktop);
+      element.close();
+    };
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!isPeople) changeCustomer.current?.focus();
+  }, [isPeople]);
+
+  return (
+    <dialog ref={dialog} className="sb-variables-pane schedule-record-picker" aria-labelledby={titleId}
+      onCancel={(event) => { event.preventDefault(); event.stopPropagation(); onClose(); }}>
+      <div className="sb-vars-header">
+        <span id={titleId} className="sb-vars-title">{heading}</span>
+        <span className="sb-vars-field-label">for Scheduled call</span>
+        <button type="button" className="sb-vars-close" aria-label={`Close ${heading.toLowerCase()}`}
+          onClick={onClose}><X size={17} /></button>
+      </div>
+      <div className="sb-vars-scroll">
+        {isPeople ? (
+          <ScheduleRecordTable kind="people" selectedIds={customer ? [customer.id] : []}
+            apiClient={apiClient} onSelect={onChooseCustomer} />
+        ) : (
+          <>
+            <button ref={changeCustomer} type="button" className="sb-vars-field schedule-record-customer"
+              onClick={onCustomerChange} aria-label={`Change customer, ${customer.name}`}>
+              <span className="sb-vars-field-name">{customer.name}</span>
+              <span className="sb-vars-field-value">Change customer</span>
+            </button>
+            {Object.entries(records.tables).map(([table, choices]) => (
+              <ScheduleRecordTable key={table} kind={table} initialChoices={choices}
+                selectedIds={attachments.filter(({ kind }) => kind === table).map(({ id }) => id)}
+                onSelect={(choice) => onRecordSelect({ kind: table, id: choice.id })} />
+            ))}
+          </>
+        )}
+        {!isPeople && !Object.keys(records.tables).length && (
+          <p className="sb-vars-empty" role="status">
+            {records.state === 'loading' ? 'Loading records…' : records.state === 'error'
+              ? 'Could not load customer records.' : 'No records to attach for this customer.'}
+          </p>
+        )}
+      </div>
+      {!isPeople && (
+        <footer className="schedule-call-footer">
+          <button type="button" className="task-primary-button" onClick={onClose}>Done</button>
+        </footer>
+      )}
+    </dialog>
+  );
+}
+
 function CustomerPicker({ value, onChange, apiClient }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -135,11 +353,11 @@ function CustomerPicker({ value, onChange, apiClient }) {
           </label>
           <div className="max-h-36 overflow-y-auto">
             {state === 'ready' && people.map((person) => {
-              const name = [person.first_name, person.last_name].filter(Boolean).join(' ') || person.company_name || 'Unnamed customer';
+              const choice = customerChoice(person);
               return (
                 <button key={person.id} type="button" className="task-option"
-                  onClick={() => { onChange({ id: person.id, name }); close(); ref.current?.querySelector('button')?.focus(); }}>
-                  <span className="truncate">{name}</span>
+                  onClick={() => { onChange(choice); close(); ref.current?.querySelector('button')?.focus(); }}>
+                  <span className="truncate">{choice.name}</span>
                   {String(person.id) === String(value?.id) && <Check size={12} className="ml-auto shrink-0" />}
                 </button>
               );
@@ -156,12 +374,31 @@ function CustomerPicker({ value, onChange, apiClient }) {
   );
 }
 
-function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone }) {
+function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone, previewOnly = false }) {
   const dialog = useRef(null);
   const [requestId] = useState(() => crypto.randomUUID());
   const [customer, setCustomer] = useState(task ? { id: task.person_id, name: task.customer_name || 'Selected customer' } : null);
+  const originalAttachments = task?.attachments ?? (task?.attachment ? [task.attachment] : []);
+  const [attachments, setAttachments] = useState(originalAttachments);
+  const [picker, setPicker] = useState(null);
+  const [recordData, setRecordData] = useState(null);
+  const closePicker = useCallback(() => setPicker(null), []);
+  const personId = customer?.id;
+  const loadRecords = picker === 'records';
+  const records = recordData && recordData.personId === personId
+    ? recordData : { state: 'loading', tables: {} };
   const [title, setTitle] = useState(task?.title || '');
   const [description, setDescription] = useState(task?.description || '');
+  const attachedKinds = [...new Set(attachments.map((attachment) => attachment.kind))];
+  const promptPlaceholder = attachedKinds.length > 1
+    ? 'Use the attached records as context. What should the agent accomplish on this call?'
+    : attachedKinds[0] === 'appointments'
+      ? 'Ask about this appointment or explain the change needed…'
+      : attachedKinds[0] === 'payments'
+        ? 'Ask about this payment or explain the issue…'
+        : attachedKinds[0] === 'invoices'
+          ? 'Discuss this invoice or the next steps…'
+          : 'Tell the agent what to accomplish on this call…';
   const [day, setDay] = useState(task?.wall_time?.slice(0, 10) || today);
   const [clock, setClock] = useState(task?.wall_time?.slice(11, 16) || '');
   const [repeat, setRepeat] = useState(task?.repeat || 'once');
@@ -174,12 +411,37 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
     return () => { element.close(); };
   }, []);
 
+  useEffect(() => {
+    if (!loadRecords || !personId) return undefined;
+    let active = true;
+    apiClient.getTaskCustomerRecords(personId).then((result) => {
+      if (!active) return;
+      const tables = Object.fromEntries(Object.entries(result)
+        .filter(([kind, items]) => Object.hasOwn(RECORD_TABLES, kind) && items.length)
+        .map(([kind, items]) => [kind, items.map((item) => recordChoice(kind, item))]));
+      setRecordData({ personId, state: 'ready', tables });
+    }).catch(() => {
+      if (active) setRecordData({ personId, state: 'error', tables: {} });
+    });
+    return () => { active = false; };
+  }, [apiClient, loadRecords, personId]);
+
+  function chooseCustomer(choice) {
+    if (String(choice.id) !== String(personId)) setAttachments([]);
+    setCustomer(choice);
+  }
+
   async function submit(event) {
     event.preventDefault();
+    if (previewOnly) return;
     if (busy || !customer || !title.trim() || !description.trim()) return;
     setBusy(true);
     setError('');
     const draft = { person_id: customer.id, title, description, date: day, time: clock, repeat };
+    if (attachments.length !== originalAttachments.length ||
+      attachments.some((choice) => !originalAttachments.some((record) => sameAttachment(choice, record)))) {
+      draft.attachments = attachments;
+    }
     try {
       if (task) await apiClient.editTaskCall(task.id, { ...draft, revision: task.revision });
       else await apiClient.scheduleTaskCall(requestId, draft);
@@ -200,12 +462,33 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
           <button type="button" className="task-icon-button" aria-label="Close" disabled={busy} onClick={onClose}><X size={16} /></button>
         </div>
         <div className="schedule-call-fields">
-          <div><span className="schedule-call-label">Customer</span><CustomerPicker apiClient={apiClient} value={customer} onChange={setCustomer} /></div>
+          <div>
+            <span className="schedule-call-label">Customer</span>
+            <div className="schedule-desktop-customer">
+              <CustomerPicker apiClient={apiClient} value={customer} onChange={chooseCustomer} />
+            </div>
+            <button type="button" className="sb-mobile-insert-variable schedule-mobile-record-trigger"
+              data-selected={Boolean(customer)} aria-haspopup="dialog" disabled={busy}
+              onClick={() => setPicker(customer ? 'records' : 'people')}>
+              {!customer && <Database size={14} aria-hidden="true" />}
+              <span className="min-w-0 truncate">{customer?.name || 'Choose customer'}</span>
+              {attachments.length > 0 && (
+                <span className="schedule-record-trigger-tag">
+                  {attachments.length === 1 ? (
+                    <>
+                      {RECORD_TABLES[attachments[0].kind]?.singular || 'Record'}
+                      <span className="sr-only"> attached</span>
+                    </>
+                  ) : `${attachments.length} attached`}
+                </span>
+              )}
+            </button>
+          </div>
           <label className="schedule-call-label">Task title
             <input className={fieldStyle} maxLength={100} required value={title} onChange={(event) => setTitle(event.target.value)} />
           </label>
-          <label className="schedule-call-label">Description
-            <textarea className={fieldStyle} rows={2} maxLength={400} required value={description} onChange={(event) => setDescription(event.target.value)} />
+          <label className="schedule-call-label">Prompt
+            <textarea className={`${fieldStyle} placeholder:text-[13px] placeholder:text-zinc-700`} rows={2} maxLength={400} required value={description} placeholder={promptPlaceholder} onChange={(event) => setDescription(event.target.value)} />
           </label>
           <div className="schedule-call-when">
             <label className="schedule-call-label">Date
@@ -231,11 +514,24 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
         </div>
         <footer className="schedule-call-footer">
           <button type="button" className="task-cancel-button" onClick={onClose} disabled={busy}>Cancel</button>
-          <button type="submit" className="task-primary-button" disabled={busy || !customer || !title.trim() || !description.trim() || !day || !clock}>
-            {busy ? 'Saving…' : task ? 'Save changes' : 'Schedule call'}
+          <button type="submit" className="task-primary-button" disabled={previewOnly || busy || !customer || !title.trim() || !description.trim() || !day || !clock}>
+            {previewOnly ? 'Preview only' : busy ? 'Saving…' : task ? 'Save changes' : 'Schedule call'}
           </button>
         </footer>
       </form>
+      {picker && (
+        <ScheduleRecordPicker step={picker} customer={customer} apiClient={apiClient} records={records}
+          attachments={attachments} onClose={closePicker} onCustomerChange={() => setPicker('people')}
+          onChooseCustomer={(choice) => {
+            chooseCustomer(choice);
+            setPicker('records');
+          }}
+          onRecordSelect={(choice) => setAttachments((current) => (
+            current.some((record) => sameAttachment(record, choice))
+              ? current.filter((record) => !sameAttachment(record, choice))
+              : [...current, choice]
+          ))} />
+      )}
     </dialog>
   );
 }
@@ -253,8 +549,11 @@ function TaskRow({ task, zone, history, enabled, busy, onAction }) {
 
   return (
     <li className="task-agenda-row">
-      <time className="task-time" dateTime={instant}>{time}</time>
-      <div className="task-timeline" aria-hidden="true"><i /></div>
+      <div className="task-time-column">
+        <time className="task-time" dateTime={instant}>{time}</time>
+        <span className="task-time-status">{STATUS[task.status] || task.status}</span>
+      </div>
+      <div className="task-timeline" aria-hidden="true"><i style={{ background: STATUS_DOT_COLORS[task.status] }} /></div>
       <div className="task-card">
         <div className="min-w-0">
           <p className="task-title">{task.title}</p>
@@ -292,11 +591,12 @@ export default function TasksPage({ isActive = true, onOpenScenario, apiClient =
   const includeCompleted = view === 'this_week' || view === 'this_month';
   const [error, setError] = useState('');
   const [modal, setModal] = useState(null);
-  const [notice, setNotice] = useState('');
   const [pending, setPending] = useState({});
   const [refresh, setRefresh] = useState(0);
+  const taskCache = useRef(new Map());
   const dateTabs = useRef(null);
   const [first, last] = range(today, view);
+  const cacheKey = `${first}:${last}:${history}`;
   const update = () => setRefresh((version) => version + 1);
 
   useEffect(() => {
@@ -309,25 +609,28 @@ export default function TasksPage({ isActive = true, onOpenScenario, apiClient =
   useEffect(() => {
     if (!isActive) return undefined;
     let alive = true;
+    const cached = taskCache.current.get(cacheKey);
+    if (cached && refresh === 0) setData(cached);
     const load = async () => {
       try {
         const next = await apiClient.getTasks(first, last, history);
         if (!alive) return;
-        setData({ ...next, first, last, history });
+        const result = { ...next, first, last, history };
+        taskCache.current.set(cacheKey, result);
+        setData(result);
         setToday(next.today);
-        setError('');
-      } catch (e) {
-        if (alive) setError(e.message || 'Could not load tasks.');
-      }
+      } catch { }
     };
-    load();
+    if (!cached || refresh > 0) load();
     const timer = setInterval(load, 15000);
     return () => { alive = false; clearInterval(timer); };
-  }, [apiClient, first, last, history, isActive, refresh]);
+  }, [apiClient, first, last, history, cacheKey, isActive, refresh]);
 
-  const zone = data?.time_zone || 'UTC';
+  const activeData = taskCache.current.get(cacheKey)
+    || (data?.first === first && data?.last === last && data?.history === history ? data : null);
+  const zone = activeData?.time_zone || 'UTC';
   const groups = useMemo(() => {
-    const list = data?.first === first && data?.last === last && data?.history === history ? data.tasks : [];
+    const list = activeData?.tasks || [];
     const byDate = new Map();
     for (const task of history ? [...list].reverse() : list) {
       if (history ? (!task.history && (task.status === 'scheduled' || task.kind === 'scenario' && task.status === 'in_progress'))
@@ -337,30 +640,24 @@ export default function TasksPage({ isActive = true, onOpenScenario, apiClient =
       byDate.get(day).push(task);
     }
     return [...byDate];
-  }, [data, first, last, history, includeCompleted, zone]);
+  }, [activeData, first, last, history, includeCompleted, zone]);
 
   async function act(action, task) {
     if (action === 'edit') {
       if (task.kind === 'scenario') {
         try { await onOpenScenario?.(task.scenario_id); }
-        catch (e) { setNotice(e.message || 'Could not open this Scenario.'); }
+        catch { }
       }
       else setModal({ task });
       return;
     }
-    setNotice('');
     setPending((value) => ({ ...value, [task.id]: true }));
     try {
       if (action === 'stop') await apiClient.stopTaskScenario(task.scenario_id);
       if (action === 'cancel') await apiClient.cancelTaskCall(task.id, task.revision);
       if (action === 'retry') {
         const result = await apiClient.retryTaskCall(task.id, task.revision);
-        setNotice(result.status === 'failed' ? (result.reason || 'The retry failed.') : 'Call attempt updated.');
       }
-      if (action === 'stop') setNotice('Future Scenario runs stopped.');
-      if (action === 'cancel') setNotice('Call cancelled.');
-    } catch (e) {
-      setNotice(e.message || 'Could not update the task.');
     } finally {
       update();
       setPending((value) => ({ ...value, [task.id]: false }));
@@ -376,29 +673,26 @@ export default function TasksPage({ isActive = true, onOpenScenario, apiClient =
               onClick={() => setView(id)}>{label}</button>)}
           </div>
         </div>
-        <button type="button" className="task-schedule-button" disabled={!data?.dispatch_enabled}
-          onClick={() => setModal({ task: null })}><Plus size={16} /><span>Schedule call</span></button>
+        <button type="button" className="task-schedule-button dashboard-neutral-button flex items-center gap-2 px-5 py-2.5 rounded-xl text-[11px] font-bold tracking-wider transition-all active:scale-95" disabled={!data?.dispatch_enabled && !import.meta.env.DEV}
+          onClick={() => setModal({ task: null })}><span>Schedule call</span></button>
       </div>
       {groups.length > 0 && <div className="tasks-zone">{data && zone.replaceAll('_', ' ')}</div>}
-      {notice && groups.length > 0 && <p className="task-feedback" role="status">{notice}</p>}
-      {error && <p className="task-feedback" role="alert">{error} <button className="task-quiet-button" onClick={update}>Reload</button></p>}
-      {data && groups.length > 0 && !data.dispatch_enabled && <p className="task-feedback" role="status">Scheduled call dispatch is paused.</p>}
       {groups.map(([day, tasks]) => (
         <section key={day} className="task-day">
           <h2>{day === today ? 'Today · ' : day === shiftDay(today, 1) ? 'Tomorrow · ' : ''}{dateLabel(day)}</h2>
           <ol>{tasks.map((task) => <TaskRow key={`${task.kind}:${task.id}`} task={task} zone={zone}
-            history={history} enabled={data.dispatch_enabled} busy={pending[task.id]} onAction={act} />)}</ol>
+            history={history} enabled={activeData.dispatch_enabled} busy={pending[task.id]} onAction={act} />)}</ol>
         </section>
       ))}
-      {!error && !groups.length && <div className="tasks-empty-container" role="status">
-        <p className="tasks-empty-title">
-          {data?.first !== first || data?.last !== last || data?.history !== history
-            ? 'Loading tasks…' : history ? 'No tasks for these dates.' : 'No upcoming tasks for these dates.'}
-        </p>
+      {!groups.length && <div className="tasks-empty-container" role="status">
+        {!activeData
+          ? <CubePreloader size={22} />
+          : <p className="tasks-empty-title">{history
+            ? `No tasks for ${DATE_OPTIONS.find(([id]) => id === view)?.[1].toLowerCase()}.`
+            : `No upcoming tasks for ${DATE_OPTIONS.find(([id]) => id === view)?.[1].toLowerCase()}.`}</p>}
       </div>}
-      {modal && <ScheduleCallDialog task={modal.task} apiClient={apiClient} today={today}
+      {modal && <ScheduleCallDialog task={modal.task} apiClient={apiClient} today={today} previewOnly={import.meta.env.DEV && !data?.dispatch_enabled}
         timeZone={zone} onClose={() => setModal(null)} onSaved={() => {
-          setNotice(modal.task ? '' : 'Call scheduled.');
           setModal(null);
           update();
         }} />}

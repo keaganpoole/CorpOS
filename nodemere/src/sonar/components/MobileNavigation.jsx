@@ -1,14 +1,15 @@
 import React, { useState } from 'react';
-import { Users, CalendarFold, BookUser, BarChart3, Ellipsis, Phone, Settings, Webhook, CircleQuestionMark, ChevronRight, History, MessagesSquare, Gauge, ListTodo } from 'lucide-react';
+import { motion } from 'framer-motion';
+import { IdCardLanyard, CalendarFold, BookUser, Activity, Ellipsis, Phone, Settings, Webhook, CircleQuestionMark, ChevronRight, History, MessagesSquare, Gauge, ListTodo } from 'lucide-react';
 import MobileSheet from './MobileSheet';
 
 const destinations = [
-  { id: 'receptionists', label: 'Team', icon: Users },
+  { id: 'receptionists', label: 'Team', icon: IdCardLanyard },
   { id: 'calendar', label: 'Calendar', icon: CalendarFold },
+  { id: 'tasks', label: 'Tasks', icon: ListTodo },
   { id: 'pipeline', label: 'People', icon: BookUser },
-  { id: 'live-monitoring', label: 'Reports', icon: BarChart3 },
+  { id: 'live-monitoring', label: 'Reports', icon: Activity },
   { id: 'call-logs', label: 'Calls', icon: Phone },
-  { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
 export default function MobileNavigation({ currentRoute, onNavigate, onReportProblem, profile, usage, business, onUsage, onAccount }) {
@@ -25,7 +26,10 @@ export default function MobileNavigation({ currentRoute, onNavigate, onReportPro
     <nav className="dashboard-mobile-nav" aria-label="Dashboard navigation">
       {destinations.map(({ id, label, icon: Icon }) => {
         const active = !open && (currentRoute === id || id === 'live-monitoring' && currentRoute === 'stats');
-        return <button key={id} type="button" onClick={() => go(id)} aria-current={active ? 'page' : undefined}><Icon size={21} /><span>{label}</span></button>;
+        return <button key={id} type="button" onClick={() => go(id)} aria-current={active ? 'page' : undefined}>
+          {active && <motion.i layoutId="nav-active" transition={{ layout: { duration: 0.22, ease: [0.22, 1, 0.36, 1] } }} className="dashboard-mobile-nav-indicator" />}
+          <Icon size={21} /><span>{label}</span>
+        </button>;
       })}
       <button type="button" aria-label="More navigation" aria-expanded={open} aria-current={moreActive ? 'page' : undefined} onClick={() => setOpen(!open)}><Ellipsis size={23} /><span>More</span></button>
     </nav>

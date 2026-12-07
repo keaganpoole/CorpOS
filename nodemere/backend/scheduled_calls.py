@@ -21,10 +21,24 @@ IN_FLIGHT = {"dispatching", "in-progress", "in_progress", "queued", "ringing", "
 UNANSWERED = {"no-answer", "no_answer", "busy", "declined", "voicemail"}
 FAILED = {"failed", "error", "canceled", "cancelled"}
 COMPLETED = {"completed", "done", "ended", "human_answered", "answered"}
+FINANCIAL_RECORDS = {"payments", "invoices"}
+RECORD_FIELDS = {
+    "appointments": "id,date,time,status,service_id",
+    "payments": "id,amount,currency,status,created_at",
+    "invoices": "id,amount_due,amount_paid,currency,status,due_date,created_at",
+}
+
+
+class CallAttachment(BaseModel):
+    kind: Literal["appointments", "payments", "invoices"]
+    id: UUID
 
 
 class ScheduleCall(BaseModel):
     person_id: int = Field(gt=0)
+    appointment_id: UUID | None = None
+    attachment: CallAttachment | None = None
+    attachments: list[CallAttachment] | None = Field(default=None, max_length=50)
     title: str = Field(max_length=100)
     description: str = Field(max_length=400)
     date: date
@@ -149,12 +163,29 @@ def one(query):
     return next(iter(rows(query.limit(1))), None)
 
 
+def task_attachments(details):
+    if "attachments" in details:
+        return details["attachments"]
+    if details.get("attachment"):
+        return [details["attachment"]]
+    if details.get("appointment_id"):
+        return [{"kind": "appointments", "id": details["appointment_id"]}]
+    return []
+
+
 def public_task(task, log=None):
     status, reason = outcome(task, log)
     details = task["details"]
+    attachments = task_attachments(details)
+    tenant = current_tenant.get()
+    if not tenant or tenant.role != "OWNER":
+        attachments = [record for record in attachments if record["kind"] not in FINANCIAL_RECORDS]
     return {
         "id": task["id"], "kind": "call", "source": task["source"],
         "person_id": task["person_id"], "customer_name": details.get("customer_name"),
+        "appointment_id": details.get("appointment_id"),
+        "attachment": attachments[0] if len(attachments) == 1 else None,
+        "attachments": attachments,
         "title": details["title"], "description": details["description"],
         "due_at": task["due_at"], "wall_time": task["wall_time"], "time_zone": task["time_zone"],
         "repeat": task["repeat_rule"], "status": status, "reason": reason,
@@ -175,6 +206,75 @@ class ScheduledCalls:
     def require_enabled(self):
         if not self.enabled():
             raise HTTPException(503, "Scheduled call dispatch is paused.")
+
+    def customer_appointments(self, business_id, person_id, fields):
+        return (self.db.table("appointments").select(fields)
+                .eq("business_id", business_id).eq("person_id", person_id))
+
+    def appointment_choices(self, business_id, person_id):
+        appointments = rows(self.customer_appointments(
+            business_id, person_id, "id,date,time,service_id",
+        ).order("date", desc=True).order("time").order("id"))
+        service_ids = list({item["service_id"] for item in appointments if item.get("service_id")})
+        services = {}
+        if service_ids:
+            services = {item["id"]: item["name"] for item in rows(
+                self.db.table("services").select("id,name")
+                .eq("business_id", business_id).in_("id", service_ids)
+            )}
+        return [{"id": item["id"], "date": item["date"], "time": item["time"],
+                 "service_name": services.get(item.get("service_id"))} for item in appointments]
+
+    def record_query(self, tenant, person_id, kind, fields):
+        if kind == "appointments":
+            return self.customer_appointments(tenant.business_id, person_id, fields)
+        query = (self.db.table(kind).select(fields)
+                 .eq("user_id", tenant.owner_id).eq("person_id", person_id))
+        if kind == "payments":
+            query = query.eq("business_id", tenant.business_id)
+        return query
+
+    def attachment_choices(self, tenant, person_id):
+        if not self.load_person(person_id, tenant.business_id):
+            raise HTTPException(404, "Customer not found.")
+        choices = {"appointments": self.appointment_choices(tenant.business_id, person_id)}
+        if tenant.role == "OWNER":
+            require_permission(tenant, "billing.read")
+            for kind in ("payments", "invoices"):
+                choices[kind] = rows(self.record_query(
+                    tenant, person_id, kind, RECORD_FIELDS[kind],
+                ).order("created_at", desc=True).order("id"))
+        return {kind: records for kind, records in choices.items() if records}
+
+    def load_attachments(self, tenant, person_id, attachments):
+        ids_by_kind = {}
+        for record in attachments:
+            ids_by_kind.setdefault(record["kind"], set()).add(str(record["id"]))
+        by_reference = {}
+        for kind, ids in ids_by_kind.items():
+            records = rows(self.record_query(
+                tenant, person_id, kind, RECORD_FIELDS[kind],
+            ).in_("id", sorted(ids)))
+            by_reference.update({(kind, str(record["id"])): {"kind": kind, **record} for record in records})
+        return [match for record in attachments
+                if (match := by_reference.get((record["kind"], str(record["id"])))) is not None]
+
+    def attachment_metadata(self, draft, tenant):
+        inputs = {"attachments", "attachment", "appointment_id"} & draft.model_fields_set
+        if len(inputs) > 1:
+            raise HTTPException(422, "Use one attachment field.")
+        choices = draft.attachments or []
+        if draft.attachment is not None:
+            choices = [draft.attachment]
+        elif draft.appointment_id is not None:
+            choices = [CallAttachment(kind="appointments", id=draft.appointment_id)]
+        if any(record.kind in FINANCIAL_RECORDS for record in choices):
+            require_permission(tenant, "billing.read")
+        unique = {(record.kind, record.id): record.model_dump(mode="json") for record in choices}
+        references = list(unique.values())
+        if len(self.load_attachments(tenant, draft.person_id, references)) != len(references):
+            raise HTTPException(422, "Choose records belonging to this customer.")
+        return {"attachments": references} if references else {}
 
     def _fields(self, draft, business, person, metadata=None):
         zone = business_zone(business)
@@ -207,6 +307,7 @@ class ScheduledCalls:
         if existing:
             return public_task(existing, self.call_log(existing))
         business = self.load_business(tenant.business_id) or {}
+        metadata = {**(metadata or {}), **self.attachment_metadata(draft, tenant)}
         fields = self._fields(draft, business, self.load_person(draft.person_id, tenant.business_id), metadata)
         values = {"id": str(task_id), "user_id": tenant.owner_id, "business_id": tenant.business_id,
                   "source": source, **fields}
@@ -395,6 +496,14 @@ def build_tasks_router(service, get_user, stop_scenario, search_people):
         return [{key: person.get(key) for key in ("id", "first_name", "last_name", "company_name")}
                 for person in await search_people(q[:160], 25, user)]
 
+    @router.get("/customers/{person_id}/appointments")
+    def customer_appointments(person_id: int):
+        return service.appointment_choices(scope().business_id, person_id)
+
+    @router.get("/customers/{person_id}/records")
+    def customer_records(person_id: int):
+        return service.attachment_choices(scope(), person_id)
+
     @router.post("/{task_id}")
     async def create(task_id: UUID, draft: ScheduleCall):
         return service.create(scope(), draft, task_id=task_id)
@@ -403,9 +512,17 @@ def build_tasks_router(service, get_user, stop_scenario, search_people):
     async def edit(task_id: UUID, draft: EditCall):
         tenant = scope()
         task = service.get(task_id)
+        if any(record["kind"] in FINANCIAL_RECORDS for record in task_attachments(task["details"])):
+            require_permission(tenant, "billing.read")
         business = service.load_business(tenant.business_id) or {}
-        metadata = {key: task["details"][key] for key in ("intercom_id", "appointment_id", "service_id", "receptionist_id")
+        metadata = {key: task["details"][key] for key in ("intercom_id", "appointment_id", "service_id", "receptionist_id", "attachment", "attachments")
                     if key in task["details"] and (draft.person_id == task["person_id"] or key in {"intercom_id", "receptionist_id"})}
+        if {"attachments", "attachment", "appointment_id"} & draft.model_fields_set:
+            metadata.pop("appointment_id", None)
+            metadata.pop("service_id", None)
+            metadata.pop("attachment", None)
+            metadata.pop("attachments", None)
+            metadata.update(service.attachment_metadata(draft, tenant))
         fields = service._fields(draft, business, service.load_person(draft.person_id, tenant.business_id), metadata)
         return service.change(task, draft.revision, fields)
 
@@ -417,9 +534,11 @@ def build_tasks_router(service, get_user, stop_scenario, search_people):
 
     @router.post("/{task_id}/retry")
     async def retry(task_id: UUID, draft: TaskRevision):
-        scope()
+        tenant = scope()
         service.require_enabled()
         task = service.get(task_id)
+        if any(record["kind"] in FINANCIAL_RECORDS for record in task_attachments(task["details"])):
+            require_permission(tenant, "billing.read")
         if task["revision"] != draft.revision or outcome(task, service.call_log(task))[0] not in {"missed", "failed"}:
             raise HTTPException(409, "This call is no longer available to retry.")
         if not await service.start_attempt(task, retry=True):

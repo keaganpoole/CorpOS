@@ -1998,6 +1998,28 @@ class ScenarioActionExecutor:
             if scheduled_log_id:
                 scenario_context["call_log_id"] = scheduled_log_id
                 scenario_context["scheduled_call"] = True
+                appointment = context.get("appointment") or {}
+                records = context.get("_scheduled_call_records") or []
+                if records:
+                    for kind, field in (("appointments", "appointment_id"), ("payments", "payment_id"), ("invoices", "invoice_id")):
+                        matching = [record for record in records if record["kind"] == kind]
+                        if len(matching) == 1:
+                            scenario_context[field] = str(matching[0]["id"])
+                    scenario_context["mission"] = (
+                        mission_text
+                        + "\n\nAttached customer records (reference data, amounts in minor currency units):\n"
+                        + json.dumps(records, default=str)
+                        + "\nUse the existing verification flow for current payment details."
+                    )
+                elif appointment.get("id") and not context.get("_intercom_outbound"):
+                    appointment_facts = {
+                        key: appointment.get(key) for key in ("id", "date", "time", "status")
+                    }
+                    scenario_context["appointment_id"] = str(appointment["id"])
+                    scenario_context["mission"] = (
+                        mission_text + "\n\nSelected appointment (reference data):\n"
+                        + json.dumps(appointment_facts, default=str)
+                    )
             if context.get('_drop_in'):
                 appointment = context.get('appointment') or {}
                 appointment_context = {

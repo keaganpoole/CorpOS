@@ -29,25 +29,9 @@
 .task-icon-button { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; color: #a1a1aa; }
 .task-icon-button:hover { color: #fff; background: #ffffff08; }
 .task-date-arrow { border: 1px solid #ffffff0f; }
-.task-schedule-button {
-  grid-column: 3;
-  justify-self: end;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  border: 1px solid #ffffff14;
-  border-radius: 999px;
-  padding: 8px 13px;
-  background: #ffffff07;
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.task-schedule-button svg { color: var(--brandGradientStart); }
-.task-schedule-button:hover { background: #ffffff10; }
+.task-schedule-button { grid-column: 3; justify-self: end; white-space: nowrap; }
 .tasks-page button:disabled, .schedule-call-dialog button:disabled { opacity: .4; cursor: default; }
 .tasks-zone { flex: none; text-align: center; min-height: 16px; margin-top: 8px; color: #71717a; font-size: 11px; }
-.task-feedback { margin: 12px 0; color: #a1a1aa; font-size: 12px; }
 .tasks-empty-container { display: flex; flex: 1; min-height: 320px; align-items: center; justify-content: center; padding-bottom: 80px; text-align: center; }
 .tasks-empty-title { margin: 0; color: #a1a1aa; font-size: 13px; font-weight: 400; line-height: 1.4; letter-spacing: 0; }
 .task-day { margin-top: 28px; }
@@ -55,7 +39,11 @@
 .task-day h2 { margin: 0 0 14px; color: #d4d4d8; text-transform: uppercase; letter-spacing: .13em; font-size: 11px; font-weight: 600; }
 .task-day ol { margin: 0; padding: 0; list-style: none; }
 .task-agenda-row { display: grid; grid-template-columns: 78px 18px minmax(0, 1fr); align-items: stretch; column-gap: 10px; }
+.task-agenda-row { animation: task-row-enter 280ms cubic-bezier(.2,.75,.25,1) both; animation-delay: calc(var(--task-row-index, 0) * 45ms); }
+@keyframes task-row-enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
 .task-time { align-self: center; text-align: right; padding-bottom: 8px; font-size: 12px; color: #a1a1aa; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.task-time-column { display: flex; flex-direction: column; align-items: flex-end; justify-content: center; padding-bottom: 8px; }
+.task-time-status { display: none; }
 .task-timeline { position: relative; display: flex; align-items: center; justify-content: center; padding-bottom: 8px; }
 .task-timeline::before { content: ''; position: absolute; top: 0; bottom: 0; left: calc(50% - .5px); width: 1px; background: #ffffff16; }
 .task-timeline i { position: relative; width: 7px; height: 7px; border-radius: 50%; background: linear-gradient(135deg, var(--brandGradientStart), var(--brandGradientEnd)); }
@@ -85,13 +73,18 @@
 .task-option { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 12px; text-align: left; color: #a1a1aa; font-size: 11px; font-weight: 600; }
 .task-option:hover, .task-option:focus-visible { background: #ffffff0f; color: #fff; }
 
+@media (prefers-reduced-motion: reduce) {
+  .task-agenda-row { animation: none; }
+}
+
 .schedule-call-dialog {
+  --schedule-call-background: #0d0d0f;
   width: min(460px, calc(100% - 32px));
   max-height: calc(100dvh - 32px);
   padding: 0;
   border: 1px solid #ffffff12;
   border-radius: 16px;
-  background: #0d0d0f;
+  background: var(--schedule-call-background);
   color: #f5f5f7;
   color-scheme: dark;
   font-family: Inter, system-ui, sans-serif;
@@ -116,19 +109,117 @@
 .task-primary-button { background: var(--buttonBackground, #fff); color: var(--buttonText, #000); }
 .task-cancel-button { color: #a1a1aa; }
 .task-cancel-button:hover { background: #ffffff08; color: #fff; }
+@media (min-width: 768px) {
+  .schedule-call-fields .schedule-mobile-record-trigger { display: none; }
+}
+
+@media (max-width: 767px) {
+  .schedule-desktop-customer { display: none; }
+  .schedule-call-fields .schedule-mobile-record-trigger[data-selected="true"] {
+    justify-content: space-between;
+    min-height: 38px;
+    padding-inline: 10px;
+    border-style: solid;
+    color: #e4e4e7;
+    text-align: left;
+  }
+  .schedule-record-trigger-tag {
+    flex: none;
+    padding: 3px 7px;
+    border-radius: 999px;
+    background: #ffffff0b;
+    color: #a1a1aa;
+    font-size: 10px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .sb-variables-pane.schedule-record-picker {
+    margin: 0;
+    padding: 0;
+    background: var(--schedule-call-background);
+    color: #f4f4f5;
+    max-height: none;
+  }
+  .schedule-record-picker::backdrop { background: #0009; }
+  .schedule-record-picker .sb-vars-fields[hidden] { display: none; }
+  .schedule-record-picker .schedule-record-customer {
+    width: calc(100% - 12px);
+    margin: 0 6px 6px;
+    min-height: 34px;
+    background: #ffffff08;
+  }
+  .schedule-record-picker .sb-vars-table-label { text-align: left; flex: 1; }
+  .schedule-record-picker .sb-vars-table-icon { color: var(--table-color); }
+  .schedule-record-picker .sb-vars-field-value {
+    flex: 0 0 auto;
+    max-width: none;
+    color: #a1a1aa;
+  }
+  .schedule-record-picker .sb-vars-field[aria-pressed="true"] { background: #ffffff0a; }
+  .schedule-record-picker .sb-vars-empty { color: #a1a1aa; }
+  .schedule-record-search {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    gap: 4px;
+    color: var(--table-color);
+  }
+  .schedule-record-picker .sb-vars-header-searching { padding: 4px 6px; }
+  .schedule-record-picker .schedule-record-search input {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    padding: 2px 0;
+    border: 0;
+    background: transparent;
+    color: #f4f4f5;
+    font-size: 11px;
+    font-family: inherit;
+  }
+  .schedule-record-search-action {
+    display: flex;
+    flex: none;
+    padding: 0 2px;
+    border: 0;
+    background: transparent;
+    color: #ffffff4d;
+    opacity: .6;
+  }
+  .schedule-record-picker :is(button, input):focus-visible {
+    outline: 1px solid var(--table-color, #a1a1aa);
+    outline-offset: -1px;
+  }
+}
+
+@media (max-width: 1023px) {
+  .sonar-dashboard-shell[data-responsive="true"] .schedule-call-dialog .schedule-call-fields :is(input:not([type="checkbox"]), textarea, select) { font-size: 14px !important; }
+  .sonar-dashboard-shell[data-responsive="true"] .schedule-call-dialog .schedule-call-fields input[aria-label="Search People"] { font-size: 13px !important; }
+  .sonar-dashboard-shell[data-responsive="true"] .schedule-call-dialog .schedule-call-fields input[aria-label="Search People"]::placeholder { font-size: 13px; }
+  .sonar-dashboard-shell[data-responsive="true"] .schedule-call-dialog .schedule-call-fields :is(input[type="date"], input[type="time"])::-webkit-datetime-edit { font-size: 14px; }
+  .tasks-date-tabs { width: 100%; justify-content: center; gap: 2px; }
+  .tasks-date-tabs button { flex: 1 1 auto; min-width: 0; padding: 7px 5px; font-size: 11px; }
+  .task-title { font-size: 13px; line-height: 1.3; }
+  .tasks-page .task-card :is(.task-meta, .task-reason) { font-size: 11px; line-height: 1.3; }
+  .task-card { gap: 10px; padding: 9px 11px; }
+  .task-row-actions { gap: 8px; }
+  .task-status { font-size: 10px; }
+}
 
 @media (max-width: 680px) {
   .tasks-page { padding-top: 18px; }
-  .tasks-toolbar { grid-template-columns: 1fr 1fr; row-gap: 8px; }
-  .tasks-date-navigation { justify-self: center; grid-row: 2; grid-column: 1 / -1; }
-  .task-schedule-button { grid-row: 1; grid-column: 2; }
+  .tasks-toolbar { display: flex; flex-direction: column; align-items: stretch; gap: 12px; }
+  .tasks-date-navigation { width: 100%; justify-content: center; }
+  .task-schedule-button { width: 100%; justify-content: center; }
   .tasks-date-tabs { max-width: calc(100vw - 32px); }
   .tasks-date-tabs button { padding-inline: 10px; }
   .tasks-empty-title { font-size: 13px; }
   .task-agenda-row { grid-template-columns: 55px 10px minmax(0, 1fr); column-gap: 5px; }
   .task-card { grid-template-columns: minmax(0, 1fr); gap: 1px; padding: 8px 10px; }
   .task-row-actions { justify-content: flex-end; }
-  .task-time { font-size: 10px; }
+  .task-time { width: 100%; padding-bottom: 0; font-size: 10px; text-align: right; }
+  .task-time-column { width: 100%; align-items: stretch; }
+  .task-time-status { display: block; width: 100%; margin-top: 3px; color: #a1a1aa; font-size: 9px; line-height: 1.2; text-align: right; }
+  .task-row-actions .task-status { display: none; }
   .task-meta { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   .task-day { margin-top: 20px; }
 }

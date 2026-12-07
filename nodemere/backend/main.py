@@ -15736,17 +15736,29 @@ async def dispatch_scheduled_call(task, attempt_id):
         raise DispatchRejected("No eligible outbound receptionist is available.")
 
     appointment = {}
-    if details.get("appointment_id"):
-        appointment = first_query_row(supabase.table("appointments").select("*")
-                                      .eq("id", details["appointment_id"])) or {}
-        if str(appointment.get("person_id")) != str(person["id"]):
-            appointment = {}
+    records = []
+    if "attachments" in details or details.get("attachment"):
+        from .scheduled_calls import task_attachments
+        references = task_attachments(details)
+        records = scheduled_calls.load_attachments(current_tenant.get(), person["id"], references)
+        if len(records) != len(references):
+            raise DispatchRejected("An attached record no longer belongs to this customer.")
+        appointments = [record for record in records if record["kind"] == "appointments"]
+        if len(appointments) == 1:
+            appointment = {**appointments[0], "person_id": person["id"]}
+    elif details.get("appointment_id"):
+        appointment = first_query_row(scheduled_calls.customer_appointments(
+            business_id, person["id"], "*",
+        ).eq("id", details["appointment_id"])) or {}
+        if not appointment and task["source"] == "tasks":
+            raise DispatchRejected("The selected appointment no longer belongs to this customer.")
     service_id = appointment.get("service_id") or details.get("service_id")
     service = first_query_row(supabase.table("services").select("*").eq("id", service_id)) if service_id else {}
     context = {
         "business": business, "business_id": business_id, "user_id": owner,
         "person": person, "customer": person, "receptionist": receptionist,
         "appointment": appointment, "service": service or {}, "_scheduled_call_log_id": attempt_id,
+        "_scheduled_call_records": records,
         "knowledge_snapshot": cached_business_knowledge(business_id, elevenlabs_agent_id_outbound)
                               if elevenlabs_agent_id_outbound else None,
     }

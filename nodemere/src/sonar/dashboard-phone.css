@@ -60,8 +60,8 @@
     left: 50%;
     bottom: var(--phone-nav-offset);
     width: min(calc(100vw - 32px), 600px);
-    height: 62px;
-    padding: 6px 8px;
+    height: 58px;
+    padding: 5px 8px;
     transform: translateX(-50%);
     grid-template-columns: repeat(7, minmax(0, 1fr));
     gap: 4px;
@@ -75,7 +75,7 @@
   .sonar-dashboard-shell[data-responsive="true"]:not([data-studio="true"]) > div.flex.flex-1 > main { padding-bottom: var(--phone-nav-clearance); }
   .sonar-dashboard-shell[data-responsive="true"] .dashboard-mobile-nav button {
     min-height: 0;
-    height: 48px;
+    height: 44px;
     gap: 0;
     border-radius: 12px;
     background: transparent;
@@ -83,7 +83,7 @@
   }
   .sonar-dashboard-shell[data-responsive="true"] .dashboard-mobile-nav button > svg { width: 16px; height: 16px; }
   .sonar-dashboard-shell[data-responsive="true"] .dashboard-mobile-nav button[aria-current="page"] { background: transparent; color: #ededed; }
-  .sonar-dashboard-shell[data-responsive="true"] .dashboard-mobile-nav button[aria-current="page"]::before { top: auto; bottom: 2px; width: 20px; height: 2px; background: linear-gradient(90deg,var(--brandGradientStart),var(--brandGradientEnd)); }
+  .sonar-dashboard-shell[data-responsive="true"] .dashboard-mobile-nav-indicator { top: auto; bottom: 2px; width: 20px; }
   body[data-nodemere-responsive="true"] .dashboard-mobile-sheet > header button { background: transparent; }
   body[data-nodemere-responsive="true"] .responsive-dialog button[role="switch"] { position: relative; display: inline-flex; align-items: center; min-width: 36px; min-height: 20px; width: 36px; height: 20px; padding: 2px; border: 1px solid rgb(255 255 255 / .06); border-radius: 999px; background: #27272a !important; box-shadow: none !important; }
   body[data-nodemere-responsive="true"] .responsive-dialog button[role="switch"].dashboard-toggle-active { border-color: transparent; background: rgb(244 244 245 / .9) !important; box-shadow: 0 0 10px rgb(244 244 245 / .16) !important; }
