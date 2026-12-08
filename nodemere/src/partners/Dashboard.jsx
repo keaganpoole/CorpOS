@@ -545,7 +545,7 @@ function Profile({ user, signOut, settings, home }) {
   }, [])
   const initials = user.full_name.split(/\s+/).slice(0, 2).map(name => name[0]).join('').toUpperCase()
   return <details className="partner-profile" ref={menu}>
-    <summary aria-label="Profile menu">{initials}</summary>
+    <summary aria-label="Profile menu"><span className="partner-profile-avatar">{initials}</span></summary>
     <div className="partner-profile-menu">
       <button onClick={() => { menu.current.open = false; settings() }}>Account Settings</button>
       {user.is_admin && <a href={`${home}?view=admin`}>Program administration</a>}

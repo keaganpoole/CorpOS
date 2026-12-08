@@ -245,8 +245,12 @@
 .partner-directory .partner-button { flex: none; }
 .partner-pager { display: flex; justify-content: flex-end; align-items: center; gap: 8px; color: var(--partner-muted); font-size: 12px; margin-top: 10px; }
 .partner-pager .partner-button { width: 38px; padding: 0; }
-.partner-profile { position: relative; }
-.partner-profile summary { display: grid; place-items: center; list-style: none; min-width: 39px; min-height: 39px; border-radius: 50%; border: 1px solid #303033; background: #1c1c1c; cursor: pointer; color: var(--color-light-gray); font-size: 12px; font-weight: 650; }
+.partner-dashboard-header { position: relative; z-index: 20; }
+.partner-profile { position: relative; z-index: 21; }
+.partner-profile[open] { z-index: 22; }
+.partner-profile summary { display: grid; place-items: center; list-style: none; width: 36px; min-width: 36px; min-height: 36px; border: 0; border-radius: 50%; background: transparent; cursor: pointer; }
+.partner-profile-avatar { display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid #303033; border-radius: 50%; background: #1c1c1c; color: var(--color-light-gray); font-size: 11px; font-weight: 650; transition: background-color .18s ease, border-color .18s ease; }
+.partner-profile summary:hover .partner-profile-avatar, .partner-profile[open] .partner-profile-avatar { border-color: #444448; background: #262628; }
 .partner-profile summary::-webkit-details-marker { display: none; }
 .partner-profile-menu { z-index: 2; position: absolute; right: 0; top: calc(100% + 6px); width: max-content; display: grid; gap: 2px; padding: 5px; color: #d4d4d8; border: 1px solid #303033; border-radius: 12px; background: #101010; box-shadow: 0 14px 36px #000a; }
 .partner-profile-menu :is(button, a) { display: flex; align-items: center; min-height: 34px; text-align: left; padding: 4px 10px; border-radius: 8px; font-size: 13px; font-weight: 400; }
@@ -417,8 +421,8 @@
 
 /* Match the People CRM filters while retaining native select behavior. */
 .partner-member-dashboard .partner-panel-head .partner-select select {
-  min-height: 30px;
-  padding: 4px 26px 4px 10px;
+  min-height: 27px;
+  padding: 2px 26px 2px 10px;
   border-color: #ffffff14;
   border-radius: 8px;
   background: #ffffff0a;
@@ -478,7 +482,24 @@
 }
 
 @media (max-width: 580px) {
-  .partner-member-dashboard .partner-panel-head .partner-select select { min-height: 44px; }
+  .partner-member-dashboard .partner-panel-head .partner-select select { min-height: 36px; }
+}
+
+@media (max-width: 1024px) {
+  .partner-member-dashboard .partner-panel-head .partner-select select {
+    appearance: auto !important;
+    -webkit-appearance: menulist !important;
+    min-height: 34px;
+    padding: 2px 8px;
+    background: revert;
+    border: revert;
+    border-radius: revert;
+    color: revert;
+    font: revert;
+    letter-spacing: revert;
+  }
+
+  .partner-member-dashboard .partner-panel-head .partner-select > svg { display: none; }
 }
 
 #partner-root .partner-payout-modal {
