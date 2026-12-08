@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, Check, ChevronDown, ChevronRight, CreditCard, Database, Ellipsis, Repeat2, Search, User, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { APPOINTMENT_STATUS_COLORS } from '../lib/appointmentSchema';
@@ -249,11 +249,11 @@ function ScheduleRecordPicker({
   useEffect(() => {
     const element = dialog.current;
     element.showModal();
-    const mobile = window.matchMedia('(max-width: 767px)');
+    const compactViewport = window.matchMedia('(max-width: 1023px)');
     const closeOnDesktop = (event) => { if (!event.matches) onClose(); };
-    mobile.addEventListener('change', closeOnDesktop);
+    compactViewport.addEventListener('change', closeOnDesktop);
     return () => {
-      mobile.removeEventListener('change', closeOnDesktop);
+      compactViewport.removeEventListener('change', closeOnDesktop);
       element.close();
     };
   }, [onClose]);
@@ -595,9 +595,33 @@ export default function TasksPage({ isActive = true, onOpenScenario, apiClient =
   const [refresh, setRefresh] = useState(0);
   const taskCache = useRef(new Map());
   const dateTabs = useRef(null);
+  const [dateIndicator, setDateIndicator] = useState({ left: 0, width: 0 });
   const [first, last] = range(today, view);
   const cacheKey = `${first}:${last}:${history}`;
   const update = () => setRefresh((version) => version + 1);
+
+  useLayoutEffect(() => {
+    const tabs = dateTabs.current;
+    if (!tabs) return undefined;
+    const updateIndicator = () => {
+      const active = tabs.querySelector('button[aria-pressed="true"]');
+      if (!active) return;
+      const tabsRect = tabs.getBoundingClientRect();
+      const activeRect = active.getBoundingClientRect();
+      setDateIndicator({
+        left: activeRect.left - tabsRect.left - tabs.clientLeft + tabs.scrollLeft,
+        width: activeRect.width,
+      });
+    };
+    updateIndicator();
+    const observer = new ResizeObserver(updateIndicator);
+    observer.observe(tabs);
+    window.addEventListener('resize', updateIndicator);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', updateIndicator);
+    };
+  }, [view]);
 
   useEffect(() => {
     const tabs = dateTabs.current;
@@ -669,6 +693,8 @@ export default function TasksPage({ isActive = true, onOpenScenario, apiClient =
       <div className="tasks-toolbar">
         <div className="tasks-date-navigation">
           <div ref={dateTabs} className="tasks-date-tabs" aria-label="Date range">
+            <span className="task-date-active-pill" aria-hidden="true"
+              style={{ transform: `translateX(${dateIndicator.left}px)`, width: `${dateIndicator.width}px` }} />
             {DATE_OPTIONS.map(([id, label]) => <button key={id} type="button" aria-pressed={view === id}
               onClick={() => setView(id)}>{label}</button>)}
           </div>
