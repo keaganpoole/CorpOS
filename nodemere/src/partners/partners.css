@@ -167,6 +167,7 @@
 .partner-stat { padding: 14px; }
 .partner-stat > div { display: flex; align-items: center; justify-content: space-between; gap: 5px; color: var(--partner-muted); font-size: 12px; font-weight: 500; }
 .partner-stat > div > svg { flex: 0 1 16px; min-width: 0; color: var(--color-light-gray); }
+@media (min-width: 761px) { .partner-stat .partner-earned-icon { display: none; } }
 .partner-stat strong, .partner-earnings-overview .partner-earnings dd { display: block; font-size: clamp(21px, 2.3vw, 28px); line-height: 1.2; font-weight: 600; letter-spacing: -.035em; margin-top: 5px; overflow-wrap: anywhere; }
 .partner-stat small, .partner-earnings-overview .partner-earnings dd small { display: block; font-size: 11px; color: var(--partner-muted); margin-top: 4px; }
 .partner-panel { padding: 16px; }
@@ -444,6 +445,15 @@
   font-weight: 600;
   letter-spacing: -.02em;
   cursor: pointer;
+}
+
+@media (min-width: 1025px) {
+  .partner-member-dashboard .partner-panel-head .partner-select select:is(.partner-status-filter-select, .partner-date-range-select) {
+    height: 30px;
+    min-height: 30px;
+    padding-block: 0;
+    line-height: 28px;
+  }
 }
 
 .partner-member-dashboard .partner-panel-head .partner-select select:hover {

@@ -51,12 +51,12 @@ function EarningsCard({ label, value, hint, description }) {
 
 export function Totals({ cards }) {
   return <section className="partner-stats" aria-label="Summary">
-    {cards.map(({ title, value, detail, icon: Icon, description, highlightAmount }) => <article className="partner-card partner-stat" key={title}>
+    {cards.map(({ title, value, detail, icon: Icon, iconClassName, description, highlightAmount }) => <article className="partner-card partner-stat" key={title}>
       <div className="partner-card-heading">
         {description
           ? <span className="partner-card-label"><span>{title}</span><CardInfo label={title} description={description} /></span>
           : <span>{title}</span>}
-        {Icon && <Icon size={16} strokeWidth={1.7} aria-hidden />}
+        {Icon && <Icon className={iconClassName} size={16} strokeWidth={1.7} aria-hidden />}
       </div>
       <strong className={highlightAmount ? 'partner-earned-amount' : undefined}>{value}</strong>
       {detail && <small>{detail}</small>}
@@ -570,6 +570,7 @@ export default function Dashboard({ user, home, signOut }) {
     { title: 'Qualified referrals', value: count(rewards?.qualified), detail: showMetrics && lifetime ? 'Lifetime' : undefined, icon: Link2,
       description: 'Referrals that completed their 30th paid day in the selected date range and within the 180-day referral window.' },
     { title: lifetime ? 'Total earned' : 'Earned', value: rewards ? money(rewards.earned) : '—', icon: Wallet,
+      iconClassName: 'partner-earned-icon',
       highlightAmount: Boolean(rewards),
       description: 'Rewards for referrals that qualified in the selected date range, including rewards awaiting payout and those already paid.' },
   ]
@@ -582,7 +583,7 @@ export default function Dashboard({ user, home, signOut }) {
       <ShareCard link={account.referral_url} account={account} onAccountUpdate={setAccount} payoutSettingsRequest={payoutSettingsRequest} />
       <section className="partner-card partner-panel partner-referral-overview" aria-label="Referral overview">
         <div className="partner-panel-head partner-overview-range">
-          <Select label="Date range" value={days} onChange={e => setDays(Number(e.target.value))}>
+          <Select label="Date range" className="partner-date-range-select" value={days} onChange={e => setDays(Number(e.target.value))}>
             <option value={7}>Last 7 days</option><option value={30}>Last 30 days</option>
             <option value={90}>Last 90 days</option><option value={365}>Last year</option><option value={0}>Lifetime</option>
           </Select>
