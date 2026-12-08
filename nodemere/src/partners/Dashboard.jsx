@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { Check, ChevronRight, Copy, Info, Link2, MousePointer2, Share2, UserRound } from 'lucide-react'
+import { Check, ChevronRight, Copy, Info, Link2, MousePointer2, Share2, UserRound, Wallet } from 'lucide-react'
 import { curveMonotoneX, line } from 'd3'
 import { SiCashapp, SiVenmo } from 'react-icons/si'
 import CirclePreloader from '../sonar/components/CirclePreloader'
@@ -220,7 +220,7 @@ function ChangeReferralLink({ account, close, onAccountUpdate }) {
   </DashboardWelcomeModal>
 }
 
-function ShareCard({ link, account, onAccountUpdate, previewWelcome = false }) {
+function ShareCard({ link, account, onAccountUpdate, payoutSettingsRequest = 0, previewWelcome = false }) {
   const [feedback, setFeedback] = useState('')
   const [error, setError] = useState('')
   const field = useRef(null)
@@ -233,6 +233,15 @@ function ShareCard({ link, account, onAccountUpdate, previewWelcome = false }) {
   const [handle, setHandle] = useState('')
   const [saving, setSaving] = useState(false)
   const [setupError, setSetupError] = useState('')
+
+  useEffect(() => {
+    if (!payoutSettingsRequest) return
+    const existing = /^(Cash App): (\$[a-z0-9]+)$|^(Venmo): (@[a-z0-9_-]+)$/i.exec(account.payout_contact || '')
+    setMethod(existing ? (existing[1] ? 'Cash App' : 'Venmo') : '')
+    setHandle(existing?.[2] ?? existing?.[4] ?? '')
+    setSetupError('')
+    setOnboarding('payout-edit')
+  }, [payoutSettingsRequest])
 
   async function savePayout(event) {
     event.preventDefault()
@@ -272,6 +281,7 @@ function ShareCard({ link, account, onAccountUpdate, previewWelcome = false }) {
     }
   }
   const welcomePayout = onboarding === 'welcome-payout'
+  const editingPayout = onboarding === 'payout-edit'
   const welcomeLink = onboarding === 'welcome-link'
   const closeOnboarding = useCallback(() => {
     setOnboarding(null)
@@ -307,17 +317,17 @@ function ShareCard({ link, account, onAccountUpdate, previewWelcome = false }) {
   </form>
 
   return <section className="partner-card partner-share">
-    <DashboardWelcomeModal isOpen={onboarding === 'welcome' || welcomePayout || welcomeLink}
-      title={welcomeLink ? 'Choose your referral link' : welcomePayout ? 'Choose a payout method' : 'Welcome to Nodemere Partners'}
-      eyebrow={welcomeLink ? 'Step 3 of 3' : welcomePayout ? 'Step 2 of 3' : 'Welcome'}
+    <DashboardWelcomeModal isOpen={onboarding === 'welcome' || welcomePayout || editingPayout || welcomeLink}
+      title={welcomeLink ? 'Choose your referral link' : welcomePayout || editingPayout ? 'Choose a payout method' : 'Welcome to Nodemere Partners'}
+      eyebrow={welcomeLink ? 'Step 3 of 3' : welcomePayout || editingPayout ? 'Step 2 of 3' : 'Welcome'}
       description={welcomeLink ? 'Pick a name for your link or keep the one we created for you.'
-        : welcomePayout ? 'Choose where you’d like to receive your referral rewards.'
+        : welcomePayout || editingPayout ? 'Choose where you’d like to receive your referral rewards.'
           : 'Set up payouts to unlock your referral link and start earning rewards.'}
       actionLabel={onboarding === 'welcome' ? 'Continue' : null} focusAction animateSteps
-      spectrumAccent={{ color: CASH_APP_GREEN, active: welcomePayout || (welcomeLink && welcomeLinkActivated) }}
+      spectrumAccent={{ color: CASH_APP_GREEN, active: welcomePayout || editingPayout || (welcomeLink && welcomeLinkActivated) }}
       spectrumErrorPulse={welcomeLink && !welcomeLinkActivated ? welcomeRejectionPulse : 0}
       onClose={closeOnboarding} onContinue={() => setOnboarding('welcome-payout')}>
-      {welcomePayout && <div className="partner-welcome-payout mt-8">{payoutForm}</div>}
+      {(welcomePayout || editingPayout) && <div className="partner-welcome-payout mt-8">{payoutForm}</div>}
       {welcomeLink && <ReferralLinkForm account={previewWelcome ? { referral_url: 'https://nodemere.ai/r/1234' } : account}
           preview={previewWelcome} activated={welcomeLinkActivated} onCancel={closeOnboarding}
           onRejected={() => setWelcomeRejectionPulse(pulse => pulse + 1)}
@@ -416,12 +426,6 @@ function Chart({ analytics, days }) {
 function AccountSettings({ user, close, update, onDeleted }) {
   const [name, setName] = useState(user.full_name)
   const [updates, setUpdates] = useState(user.email_updates)
-  const existingHandle = /^(Cash App): (\$[a-z0-9]+)$|^(Venmo): (@[a-z0-9_-]+)$/i.exec(user.payout_contact || '')
-  const legacyContact = existingHandle ? '' : user.payout_contact
-  const [method, setMethod] = useState(existingHandle ? (existingHandle[1] ? 'Cash App' : 'Venmo') : (legacyContact ? 'existing' : ''))
-  const [handle, setHandle] = useState(existingHandle?.[2] ?? existingHandle?.[4] ?? '')
-  const usesHandle = method === 'Cash App' || method === 'Venmo'
-  const prefix = method === 'Cash App' ? '$' : '@'
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [info, setInfo] = useState('')
@@ -430,21 +434,11 @@ function AccountSettings({ user, close, update, onDeleted }) {
   const [deleteError, setDeleteError] = useState('')
   async function save(e) {
     e.preventDefault()
-    const input = handle.trim()
-    const username = input.startsWith(prefix) ? input.slice(1) : input
-    const validHandle = method === 'Cash App' ? /^[a-z0-9]+$/i : /^[a-z0-9_-]+$/i
-    if (usesHandle && !validHandle.test(username)) {
-      setError(method === 'Cash App' ? 'Enter your Cash App cashtag.' : 'Enter your Venmo username.')
-      return
-    }
-    let payoutContact = ''
-    if (usesHandle) payoutContact = method + ': ' + prefix + username
-    if (method === 'existing') payoutContact = legacyContact
     setBusy(true)
     setError('')
     try {
       update(await partnerApi('/account', { method: 'PATCH', body: JSON.stringify({
-        full_name: name, email_updates: updates, payout_contact: payoutContact,
+        full_name: name, email_updates: updates, payout_contact: user.payout_contact || '',
       }) }))
       close()
     } catch (reason) {
@@ -499,36 +493,23 @@ function AccountSettings({ user, close, update, onDeleted }) {
     </form>
   </Modal>
 
-  return <Modal title="Account Settings" onClose={close}>
-    <form className="modal-form partner-settings" onSubmit={save}>
+  return <DashboardWelcomeModal isOpen onClose={close} title="Account settings" eyebrow="Your account"
+    description="Manage your profile, email preferences and payouts." actionLabel={null}>
+    <form className="partner-settings partner-account-settings-form" onSubmit={save}>
       <label>Full name<input value={name} onChange={e => setName(e.target.value)} maxLength={120} required /></label>
-      <div className="partner-account-email"><div><span>Email address</span><strong>{user.email}</strong></div><span className="partner-status partner-status-paid">Verified</span></div>
-      <button type="button" className="partner-text-button" onClick={resetPassword} disabled={busy}>Change password by email</button>
-      <label className="partner-check"><input type="checkbox" checked={updates} onChange={e => setUpdates(e.target.checked)} /><span>Registration and subscription emails</span></label>
-      <label>Payout method
-        <Select label="Payout method" value={method} onChange={e => { setMethod(e.target.value); setHandle(''); setError('') }}>
-          <option value="">No payout method selected</option>
-          {legacyContact && <option value="existing">Keep existing payout details</option>}
-          <option value="Cash App">Cash App</option>
-          <option value="Venmo">Venmo</option>
-        </Select>
-      </label>
-      {method === 'existing' && <small>Current payout details · {legacyContact}</small>}
-      {usesHandle && <label>{method === 'Cash App' ? 'Cash App cashtag' : 'Venmo username'}
-        <input value={handle} onChange={e => setHandle(e.target.value)} placeholder={prefix + 'username'}
-          autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={64} required />
-      </label>}
-      {usesHandle && <small>Double-check your handle. Nodemere uses it to send your payout manually.</small>}
+      <div className="partner-account-email"><div><span>Email</span><strong>{user.email}</strong></div><span className="partner-status partner-status-paid">Verified</span></div>
+      <button type="button" className="partner-text-button" onClick={resetPassword} disabled={busy}>Reset password</button>
+      <label className="partner-check"><input type="checkbox" checked={updates} onChange={e => setUpdates(e.target.checked)} /><span>Referral and subscription updates</span></label>
       <ErrorMessage>{error}</ErrorMessage>{info && <p role="status">{info}</p>}
-      <Button primary type="submit" disabled={busy}>Save changes</Button>
+      <Button primary type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</Button>
     </form>
     <div className="partner-account-delete">
-      <Button className="partner-delete-button" disabled={busy} onClick={() => setConfirmingDeletion(true)}>Delete account</Button>
+      <button className="partner-text-button partner-account-delete-action" disabled={busy} onClick={() => setConfirmingDeletion(true)}>Delete partner account</button>
     </div>
-  </Modal>
+  </DashboardWelcomeModal>
 }
 
-function Profile({ user, signOut, settings, home }) {
+function Profile({ user, signOut, settings, payoutSettings, home }) {
   const menu = useRef(null)
   useEffect(() => {
     function close(event) {
@@ -548,6 +529,7 @@ function Profile({ user, signOut, settings, home }) {
     <summary aria-label="Profile menu"><span className="partner-profile-avatar">{initials}</span></summary>
     <div className="partner-profile-menu">
       <button onClick={() => { menu.current.open = false; settings() }}>Account Settings</button>
+      <button onClick={() => { menu.current.open = false; payoutSettings() }}>Payout settings</button>
       {user.is_admin && <a href={`${home}?view=admin`}>Program administration</a>}
       <button onClick={signOut}>Log Out</button>
     </div>
@@ -557,6 +539,7 @@ function Profile({ user, signOut, settings, home }) {
 export default function Dashboard({ user, home, signOut }) {
   const [account, setAccount] = useState(user)
   const [settings, setSettings] = useState(false)
+  const [payoutSettingsRequest, setPayoutSettingsRequest] = useState(0)
   const [days, setDays] = useState(30)
   const [state, setState] = useState('')
   const [page, setPage] = useState(0)
@@ -580,23 +563,23 @@ export default function Dashboard({ user, home, signOut }) {
   const count = value => value?.toLocaleString() ?? '—'
   const conversion = visitors ? analytics.registrations / visitors : 0
   const cards = [
-    { title: 'Link clicks', value: count(analytics?.clicks), detail: analytics && `${count(visitors)} unique visitors`, icon: MousePointer2,
-      description: 'Recorded visits to your referral link in the selected date range, including repeat visitors.' },
+    { title: 'Link clicks', value: count(analytics?.clicks), icon: MousePointer2,
+      description: 'Recorded visits to your referral link, including repeat clicks. Unique visitors are distinct browsers counted once in the selected date range.' },
     { title: 'Registrations', value: count(analytics?.registrations), detail: lifetime && analytics && `${(conversion * 100).toFixed(1)}% visitor conversion`, icon: UserRound,
       description: 'Businesses that signed up through your referral link in the selected date range.' },
     { title: 'Qualified referrals', value: count(rewards?.qualified), detail: showMetrics && lifetime ? 'Lifetime' : undefined, icon: Link2,
       description: 'Referrals that completed their 30th paid day in the selected date range and within the 180-day referral window.' },
-    { title: lifetime ? 'Total earned' : 'Earned', value: rewards ? money(rewards.earned) : '—',
-      detail: rewards && `${money(rewards.paid)} paid`, highlightAmount: Boolean(rewards),
+    { title: lifetime ? 'Total earned' : 'Earned', value: rewards ? money(rewards.earned) : '—', icon: Wallet,
+      highlightAmount: Boolean(rewards),
       description: 'Rewards for referrals that qualified in the selected date range, including rewards awaiting payout and those already paid.' },
   ]
 
   if (overview.loading && !totals) return <main className="partner-loading-screen"><CirclePreloader size={22} /></main>
 
   return <>
-    <header className="partner-header partner-dashboard-header"><Brand home={home} /><Profile user={account} signOut={signOut} settings={() => setSettings(true)} home={home} /></header>
+    <header className="partner-header partner-dashboard-header"><Brand home={home} /><Profile user={account} signOut={signOut} settings={() => setSettings(true)} payoutSettings={() => setPayoutSettingsRequest(request => request + 1)} home={home} /></header>
     <main className="partner-dashboard partner-member-dashboard">
-      <ShareCard link={account.referral_url} account={account} onAccountUpdate={setAccount} />
+      <ShareCard link={account.referral_url} account={account} onAccountUpdate={setAccount} payoutSettingsRequest={payoutSettingsRequest} />
       <section className="partner-card partner-panel partner-referral-overview" aria-label="Referral overview">
         <div className="partner-panel-head partner-overview-range">
           <Select label="Date range" value={days} onChange={e => setDays(Number(e.target.value))}>

@@ -279,6 +279,19 @@
 .partner-settings .partner-text-button { min-height: 34px; font-weight: 500; }
 .partner-settings .partner-check { display: flex; align-items: center; gap: 7px; min-height: 39px; }
 .partner-settings .partner-check input { width: 16px; height: 16px; padding: 0; accent-color: var(--brandGradientEnd); }
+.partner-account-settings-form { display: grid; gap: 14px; width: min(100%, 560px); margin: 24px auto 0; }
+.partner-account-settings-form label { display: grid; gap: 7px; color: #d4d4d8; font-size: 13px; font-weight: 500; }
+.partner-account-settings-form input:not([type="checkbox"]) {
+  width: 100%; min-height: 42px; padding: 8px 12px; border: 1px solid #303033; border-radius: 12px;
+  background: #101011; color: #f5f5f7; font-size: 14px; font-weight: 400;
+}
+.partner-account-settings-form input:not([type="checkbox"]):focus { border-color: #55555b; outline: none; }
+.partner-account-settings-form .partner-check { min-height: 32px; color: #d4d4d8; }
+.partner-account-settings-form .partner-account-email { min-height: 46px; }
+.partner-account-settings-form > .partner-button { width: 100%; min-height: 44px; margin-top: 3px; }
+.partner-account-delete { display: flex; justify-content: center; margin-top: 4px; padding: 0; border: 0; }
+.partner-account-delete-action.partner-text-button { min-height: 34px; color: #a1a1aa; font-size: 12px; }
+.partner-account-delete-action.partner-text-button:hover:not(:disabled) { color: #ff9598; text-decoration: none; }
 .partner-terms, .partner-review { display: grid; gap: 12px; font-size: 13px; color: #d4d4d8; }
 .partner-terms { max-height: min(72vh, 760px); overflow: auto; padding: 0 4px 4px 0; line-height: 1.65; }
 .partner-terms p, .partner-terms ul { margin: 0; }
@@ -622,6 +635,119 @@
 .partner-payout-choice { display: flex; flex: 1; flex-direction: column; align-items: flex-start; padding: 20px; border-radius: inherit; text-align: left; }
 .partner-payout-option[data-selected="true"] .partner-payout-choice { flex: none; }
 .partner-payout-category { color: var(--partner-muted); font-size: 10px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; }
+
+@media (max-width: 580px) {
+  .partner-member-dashboard .partner-referral-overview { padding: 16px; }
+  .partner-member-dashboard .partner-referral-overview .partner-stats {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    margin-bottom: 20px;
+  }
+  .partner-member-dashboard .partner-referral-overview .partner-stat {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 12px;
+    row-gap: 2px;
+    min-width: 0;
+    padding: 0;
+  }
+  .partner-member-dashboard .partner-referral-overview .partner-stat > .partner-card-heading {
+    display: grid;
+    grid-template-columns: 14px minmax(0, 1fr);
+    grid-column: 1;
+    grid-row: 1;
+    align-items: center;
+    justify-content: initial;
+    gap: 7px;
+    min-width: 0;
+    font-size: 12px;
+    line-height: 1.3;
+  }
+  .partner-member-dashboard .partner-referral-overview .partner-stat > .partner-card-heading > svg {
+    grid-column: 1;
+    grid-row: 1;
+    flex: none;
+    width: 14px;
+    height: 14px;
+  }
+  .partner-member-dashboard .partner-referral-overview .partner-stat .partner-card-label {
+    grid-column: 2;
+    grid-row: 1;
+    flex: initial;
+    flex-shrink: 1;
+    align-items: center;
+    min-width: 0;
+    max-width: none;
+    gap: 4px;
+  }
+  .partner-member-dashboard .partner-referral-overview .partner-stat .partner-card-label > span:first-child {
+    min-width: 0;
+    overflow-wrap: normal;
+  }
+  .partner-member-dashboard .partner-referral-overview .partner-card-info {
+    align-self: center;
+    width: 18px;
+    height: 18px;
+  }
+  .partner-member-dashboard .partner-referral-overview .partner-card-info-button {
+    width: 18px;
+    height: 18px;
+  }
+  .partner-member-dashboard .partner-referral-overview .partner-stat > strong {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: center;
+    justify-self: end;
+    margin: 0;
+    font-size: 23px;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  .partner-member-dashboard .partner-referral-overview .partner-stat > small {
+    grid-column: 1;
+    grid-row: 2;
+    margin: 1px 0 0 21px;
+    font-size: 10px;
+  }
+  .partner-member-dashboard .partner-earnings {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+  .partner-member-dashboard .partner-earnings > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-width: 0;
+  }
+  .partner-member-dashboard .partner-earnings dt { min-width: 0; }
+  .partner-member-dashboard .partner-earnings dd {
+    flex: none;
+    margin: 0;
+    font-size: 18px;
+    text-align: right;
+  }
+  .partner-member-dashboard .partner-payment-list li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 10px;
+    row-gap: 2px;
+  }
+  .partner-member-dashboard .partner-payment-list li > strong:first-child {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+  }
+  .partner-member-dashboard .partner-payment-list li > span { grid-column: 1; grid-row: 2; }
+  .partner-member-dashboard .partner-payment-list li > strong:last-child {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    white-space: nowrap;
+  }
+}
 .partner-payout-option[data-selected="true"] .partner-payout-category { color: #0009; }
 .partner-payout-name { display: flex; align-items: center; gap: 10px; margin-top: 20px; font-size: 26px; font-weight: 600; letter-spacing: -.05em; }
 .partner-payout-name svg { flex: none; }
@@ -642,6 +768,15 @@
   .partner-payout-name { margin-top: 12px; font-size: 24px; }
 }
 
-.partner-account-delete { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--partner-border); }
+@media (max-width: 1024px) {
+  .partner-profile-menu { gap: 1px; padding: 4px; }
+  .partner-profile-menu :is(button, a) {
+    min-height: 32px;
+    padding: 2px 9px;
+    font-size: 12px;
+  }
+}
+
+.partner-account-delete { margin-top: 4px; padding-top: 0; border-top: 0; }
 .partner-delete-button { color: #ff9598; border-color: #ff95984d; background: #ff5c640a; }
 .partner-delete-button:hover:not(:disabled) { color: #ffb6b9; border-color: #ff95988c; background: #ff5c6417; }
