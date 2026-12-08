@@ -51,7 +51,7 @@ export function ErrorMessage({ children }) {
   return children ? <p role="alert" className="partner-error">{children}</p> : null
 }
 
-export function Modal({ title, children, onClose }) {
+export function Modal({ title, children, onClose, className = "" }) {
   const titleId = useId()
   const dialog = useRef(null)
   useEffect(() => {
@@ -59,7 +59,7 @@ export function Modal({ title, children, onClose }) {
     element.showModal()
     return () => element.close()
   }, [])
-  return <dialog ref={dialog} className="modal-content partner-modal" aria-labelledby={titleId}
+  return <dialog ref={dialog} className={`modal-content partner-modal ${className}`.trim()} aria-labelledby={titleId}
     onCancel={e => { e.preventDefault(); onClose() }}
     onClick={e => { if (e.target === e.currentTarget) onClose() }}>
     <div className="partner-modal-inner">

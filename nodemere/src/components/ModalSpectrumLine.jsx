@@ -234,7 +234,7 @@ const REVEAL_DURATIONS = {
   report: 5800,
 };
 
-const ModalSpectrumLine = ({ variant = 'general' }) => {
+const ModalSpectrumLine = ({ variant = 'general', accentColor, accentActive = false, errorPulse = 0 }) => {
   const resolvedVariant = normalizeVariant(variant);
   const [revealReady, setRevealReady] = useState(false);
 
@@ -261,10 +261,18 @@ const ModalSpectrumLine = ({ variant = 'general' }) => {
             transformOrigin: resolvedVariant === 'error' ? 'left center' : 'center',
             animation: ANIMATIONS[resolvedVariant],
           }}
-        />
-        {resolvedVariant === 'report' && (
+        >
+          {accentColor && <div
+            aria-hidden="true"
+            className={`absolute inset-0 rounded-full transition-opacity ease-out motion-reduce:transition-none ${accentActive ? 'delay-500 duration-[1400ms]' : 'duration-500'}`}
+            style={{ backgroundColor: accentColor, opacity: accentActive ? 1 : 0 }}
+          />}
+        </div>
+        {(resolvedVariant === 'report' || errorPulse > 0) && (
           <div
-            className="absolute inset-0 rounded-full"
+            key={errorPulse}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 rounded-full"
             style={{
               background: 'linear-gradient(90deg, #ef4444, #fb7185, #ef4444)',
               animation: 'modal-report-danger-pulse 5.8s ease-in-out forwards',

@@ -1,12 +1,13 @@
 """Partner-only API, first-party attribution, and scheduled reward reconciliation."""
 
 import asyncio
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 import hmac
 import logging
 import os
 import re
+import unicodedata
 from uuid import UUID
 
 import requests
@@ -29,11 +30,21 @@ REFERRAL_FIELDS = (
     "expires_at,paid_seconds,paid_at,qualified_at,paid_on,status,amount_cents"
 )
 PARTNER_FIELDS = "id,full_name,email,code,short_code,email_updates,payout_contact,created_at"
+REFERRAL_SLUG = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
+REFERRAL_RACIAL_LABEL = re.compile(
+    r"(?:^|-)(?:white|black|asian|latino|latina|hispanic|african-american|native-american)"
+    r"-?(?:boy|girl|man|woman|men|women|guy|kid|person|people)(?=-|$)"
+)
+LEGACY_REFERRAL_CODE = re.compile(r"(?:[1-9][0-9]{3}|[a-f0-9]{12})")
+RESERVED_REFERRAL_SLUGS = {"admin", "api", "login", "nodemere", "official", "partners", "pricing", "signup", "support"}
+CHOOSE_ANOTHER_REFERRAL_NAME = "Please choose another referral name."
+REFERRAL_NAME_CHECK_UNAVAILABLE = "We couldn't check that name right now. Please try again."
+REFERRAL_NAME_MODERATION_PRESET = "@preset/nodemere-moderator"
 STATUSES = {"registered", "qualifying", "held", "ready", "owed", "paid", "expired", "rejected"}
 MAIL_COPY = {
     "registered": ("A business registered through your link", "A business you referred has registered for Nodemere."),
     "subscribed": ("A referred business subscribed", "A business you referred started a qualifying paid subscription."),
-    "qualified": ("You earned a $100 referral reward", "Your referral completed 30 paid days. Your $100 reward is ready for manual review."),
+    "qualified": ("You earned a referral reward", "Your referral completed 30 paid days. Your reward is ready for manual review."),
 }
 
 
@@ -41,6 +52,14 @@ class PartnerSettings(BaseModel):
     full_name: str = Field(min_length=1, max_length=120)
     email_updates: bool
     payout_contact: str = Field(default="", max_length=300)
+
+
+class PartnerReferralName(BaseModel):
+    slug: str = Field(max_length=80)
+
+
+class PartnerAccountDeletion(BaseModel):
+    password: SecretStr = Field(min_length=1, max_length=256)
 
 
 class PartnerSignup(BaseModel):
@@ -165,6 +184,8 @@ class Partners:
             except APIError as exc:
                 if exc.code == "P9000":
                     raise HTTPException(503, "No referral codes are currently available.") from None
+                if exc.code == "23503":
+                    raise HTTPException(401, "Your partner session has expired. Log in again.") from None
                 raise
             rows = self.db.table("partner_accounts").select(PARTNER_FIELDS).eq("id", user_id).execute().data
         account = rows[0]
@@ -176,6 +197,177 @@ class Partners:
         )
         account["referral_url"] = f"{self.referral_origin}/r/{account['short_code']}"
         return account
+
+    def account_with_referral_slug(self, account):
+        try:
+            settings = self.rpc("referral_link_settings", owner=account["id"])
+        except APIError as exc:
+            if exc.code in {"PGRST202", "42883"}:
+                return account
+            raise
+        account = {**account, "referral_link_editable": settings["can_edit"]}
+        if settings["last_change"]:
+            account["referral_link_last_change"] = True
+        if settings["slug"]:
+            slug = settings["slug"]
+            account.update(referral_slug=slug, referral_url=f"{self.referral_origin}/r/{slug}")
+        return account
+
+    def check_referral_name(self, slug):
+        api_key = os.getenv("OPENROUTER_API_KEY", "").strip()
+        if not api_key:
+            raise HTTPException(503, REFERRAL_NAME_CHECK_UNAVAILABLE)
+        try:
+            response = requests.post(
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers={"Authorization": f"Bearer {api_key}"},
+                json={
+                    "model": REFERRAL_NAME_MODERATION_PRESET,
+                    "messages": [{"role": "user", "content": slug}],
+                    "max_tokens": 512,
+                },
+                timeout=(3, 15),
+                allow_redirects=False,
+            )
+            response.raise_for_status()
+            choice = response.json()["choices"][0]
+            message = choice["message"].get("content")
+        except requests.HTTPError as exc:
+            logging.warning("partners.referral_moderation.provider_http_error status=%s", exc.response.status_code)
+            raise HTTPException(503, REFERRAL_NAME_CHECK_UNAVAILABLE) from None
+        except (requests.RequestException, ValueError, IndexError, KeyError, TypeError):
+            logging.warning("partners.referral_moderation.provider_response_unavailable")
+            raise HTTPException(503, REFERRAL_NAME_CHECK_UNAVAILABLE) from None
+        verdict = message.strip().upper() if isinstance(message, str) else ""
+        if verdict == "BLOCK" or choice.get("finish_reason") == "content_filter":
+            raise HTTPException(422, CHOOSE_ANOTHER_REFERRAL_NAME)
+        if verdict != "ALLOW":
+            logging.warning("partners.referral_moderation.no_verdict truncated=%s", choice.get("finish_reason") == "length")
+            raise HTTPException(503, REFERRAL_NAME_CHECK_UNAVAILABLE)
+
+    def suggest_referral_slug(self, user):
+        first_name = next(iter(user["full_name"].split()), "")
+        ascii_name = unicodedata.normalize("NFKD", first_name).encode("ascii", "ignore").decode()
+        base = re.sub(r"[^a-z0-9]+", "", ascii_name.lower()).lstrip("0123456789")[:24]
+        if not base or base in RESERVED_REFERRAL_SLUGS:
+            base = "partner"
+        candidates = []
+        if len(base) >= 3 and not LEGACY_REFERRAL_CODE.fullmatch(base):
+            candidates.append(base)
+        for number in range(2, 51):
+            suffix = f"-{number}"
+            candidates.append(base[:24 - len(suffix)] + suffix)
+        if user.get("short_code"):
+            candidates.append(f"{base[:19]}-{user['short_code']}")
+
+        try:
+            claims = (self.db.table("partner_referral_aliases").select("slug,partner_id")
+                      .in_("slug", candidates).execute().data)
+        except APIError as exc:
+            if exc.code in {"PGRST205", "42P01"}:
+                raise HTTPException(503, REFERRAL_NAME_CHECK_UNAVAILABLE) from None
+            raise
+        taken = {claim["slug"] for claim in claims if claim["partner_id"] != user["id"]}
+        return next((candidate for candidate in candidates if candidate not in taken), None)
+
+    def save_referral_slug(self, user, value):
+        if not user.get("payout_contact"):
+            raise HTTPException(409, "Set up payouts before editing your referral link.")
+        slug = re.sub(r"\s+", "-", value.strip().lower())
+        if (not 3 <= len(slug) <= 24 or not REFERRAL_SLUG.fullmatch(slug)
+                or LEGACY_REFERRAL_CODE.fullmatch(slug) or slug in RESERVED_REFERRAL_SLUGS
+                or REFERRAL_RACIAL_LABEL.search(slug)):
+            raise HTTPException(422, CHOOSE_ANOTHER_REFERRAL_NAME)
+        user = self.account_with_referral_slug(user)
+        if user.get("referral_slug") == slug:
+            return user
+        if user.get("referral_link_editable") is False:
+            raise HTTPException(409, "You can no longer change this referral link.")
+        try:
+            claims = (self.db.table("partner_referral_aliases").select("partner_id,is_current")
+                      .eq("slug", slug).limit(1).execute().data)
+        except APIError as exc:
+            if exc.code in {"PGRST205", "42P01"}:
+                raise HTTPException(503, REFERRAL_NAME_CHECK_UNAVAILABLE) from None
+            raise
+        if claims and claims[0]["partner_id"] != user["id"]:
+            raise HTTPException(409, CHOOSE_ANOTHER_REFERRAL_NAME)
+        if claims and claims[0]["is_current"]:
+            return self.account_with_referral_slug(user)
+
+        # An alias already owned by this account was moderated when first claimed.
+        if not claims:
+            self.check_referral_name(slug)
+        result = self.rpc("set_referral_slug", owner=user["id"], requested_slug=slug)
+        if result == "unavailable":
+            raise HTTPException(409, CHOOSE_ANOTHER_REFERRAL_NAME)
+        if result == "limit_reached":
+            raise HTTPException(409, "You can no longer change this referral link.")
+        if result == "payout_required":
+            raise HTTPException(409, "Set up payouts before editing your referral link.")
+        if result != "saved":
+            raise HTTPException(503, REFERRAL_NAME_CHECK_UNAVAILABLE)
+        return self.account_with_referral_slug(user)
+
+    def delete_account(self, user, password):
+        reward_message = "Contact support@nodemere.ai to resolve your outstanding rewards before deleting your account."
+        try:
+            has_unpaid_rewards = self.rpc("account_has_unpaid_rewards", owner=user["id"])
+        except APIError as exc:
+            if exc.code in {"PGRST202", "42883"}:
+                raise HTTPException(503, "Account deletion is temporarily unavailable.") from None
+            raise
+        if has_unpaid_rewards:
+            raise HTTPException(409, reward_message)
+        try:
+            verified = self.new_auth_client().auth.sign_in_with_password({
+                "email": user["email"], "password": password.get_secret_value(),
+            })
+        except AuthApiError as exc:
+            if exc.code == "invalid_credentials":
+                raise HTTPException(403, "The password is incorrect.") from None
+            if exc.status == 429:
+                raise HTTPException(429, "Too many attempts. Wait a few minutes and try again.") from None
+            raise HTTPException(503, "Account deletion is temporarily unavailable.") from None
+        if not verified.user or str(verified.user.id) != user["id"]:
+            raise HTTPException(403, "Could not verify this partner account.")
+
+        try:
+            # The Auth deletion trigger cleans up the profile in the same transaction.
+            self.db.auth.admin.delete_user(user["id"], should_soft_delete=False)
+        except AuthApiError:
+            if self.rpc("account_has_unpaid_rewards", owner=user["id"]):
+                raise HTTPException(409, reward_message) from None
+            logging.warning("partners.delete_account.failed")
+            raise HTTPException(503, "Account deletion is temporarily unavailable.") from None
+
+    def period_rewards(self, partner_id, days):
+        # Match the analytics RPC's UTC calendar window, including today.
+        today = datetime.now(timezone.utc).date()
+        start = today - timedelta(days=days - 1)
+        end = today + timedelta(days=1)
+        totals = {"qualified": 0, "earned": 0, "paid": 0}
+        cursor = None
+        batch_size = 250
+        while True:
+            query = (self.db.table("partner_referral_rows")
+                     .select("customer_id,status,amount_cents")
+                     .eq("partner_id", partner_id)
+                     .in_("status", ["ready", "owed", "paid"])
+                     .gte("qualified_at", f"{start}T00:00:00Z")
+                     .lt("qualified_at", f"{end}T00:00:00Z"))
+            if cursor is not None:
+                query = query.gt("customer_id", cursor)
+            rows = query.order("customer_id").limit(batch_size).execute().data
+            for row in rows:
+                amount = row["amount_cents"]
+                totals["qualified"] += 1
+                totals["earned"] += amount
+                if row["status"] == "paid":
+                    totals["paid"] += amount
+            if len(rows) < batch_size:
+                return totals
+            cursor = rows[-1]["customer_id"]
 
     def dashboard_rows(self, *, partner_id, state, page, paid_only=False, admin=False):
         columns = REFERRAL_FIELDS
@@ -330,7 +522,9 @@ class Partners:
         @router.get("/r/{code}", include_in_schema=False)
         def click(code: str, request: Request):
             response = RedirectResponse("/", status_code=302, headers={"Cache-Control": "private, no-store"})
-            if not self.enabled or not re.fullmatch(r"(?:[1-9][0-9]{3}|[a-f0-9]{12})", code):
+            if not self.enabled or len(code) > 24 or not (
+                LEGACY_REFERRAL_CODE.fullmatch(code) or (len(code) >= 3 and REFERRAL_SLUG.fullmatch(code))
+            ):
                 return response
             if (request.headers.get("sec-purpose") or request.headers.get("purpose")) or request.headers.get("sec-fetch-mode") not in {None, "navigate"}:
                 return response
@@ -368,7 +562,29 @@ class Partners:
 
         @router.get("/api/partners/account")
         def read_account(user=Depends(account)):
-            return user
+            return self.account_with_referral_slug(user)
+
+        @router.post("/api/partners/account/popups/welcome")
+        def claim_welcome_popup(user=Depends(account)):
+            try:
+                shown = self.rpc("claim_welcome_popup", owner=user["id"])
+            except APIError as exc:
+                if exc.code in {"PGRST202", "42883"}:
+                    return {"show": False}
+                raise
+            return {"show": bool(shown)}
+
+        @router.delete("/api/partners/account", status_code=204)
+        def delete_account(confirmation: PartnerAccountDeletion, user=Depends(account)):
+            self.delete_account(user, confirmation.password)
+
+        @router.get("/api/partners/referral-link/suggestion")
+        def suggest_referral_link(user=Depends(account)):
+            return {"slug": self.suggest_referral_slug(user)}
+
+        @router.patch("/api/partners/referral-link")
+        def change_referral_link(name: PartnerReferralName, user=Depends(account)):
+            return self.save_referral_slug(user, name.slug)
 
         @router.patch("/api/partners/account")
         def save_account(settings: PartnerSettings, user=Depends(account)):
@@ -378,15 +594,24 @@ class Partners:
             values = {"full_name": name, "email_updates": settings.email_updates,
                       "payout_contact": settings.payout_contact.strip()}
             self.db.table("partner_accounts").update(values).eq("id", user["id"]).execute()
-            return {**user, **values}
+            return self.account_with_referral_slug({**user, **values})
 
         @router.get("/api/partners/dashboard")
         def dashboard(days: int | None = Query(30), user=Depends(account)):
             if days not in {0, 7, 30, 90, 365}:
                 raise HTTPException(422, "Choose a supported date range.")
+            partner_id = user["id"]
+            totals = self.rpc("totals", owner=partner_id)
+            analytics = self.rpc("analytics", owner=partner_id, days=days or None)
             return {
-                "totals": self.rpc("totals", owner=user["id"]),
-                "analytics": self.rpc("analytics", owner=user["id"], days=days or None),
+                "days": days,
+                "totals": totals,
+                "analytics": analytics,
+                "period_rewards": self.period_rewards(partner_id, days) if days else {
+                    "qualified": totals["qualified"],
+                    "earned": totals["ready"] + totals["owed"] + totals["paid"],
+                    "paid": totals["paid"],
+                },
             }
 
         @router.get("/api/partners/referrals")
@@ -422,11 +647,11 @@ class Partners:
                 raise HTTPException(422, "Unknown referral status.")
             owner = str(partner) if partner else None
             result = self.dashboard_rows(partner_id=owner, state=state, page=page, admin=True)
-            ids = list({row["partner_id"] for row in result["rows"]})
+            ids = list({row["partner_id"] for row in result["rows"] if row["partner_id"] is not None})
             partners = self.db.table("partner_accounts").select("id,full_name").in_("id", ids).execute().data if ids else []
             names = {row["id"]: row["full_name"] for row in partners}
             for row in result["rows"]:
-                row["partner_name"] = names.get(row["partner_id"])
+                row["partner_name"] = names.get(row["partner_id"], "Deleted partner")
             return {**result, "totals": self.rpc("totals", owner=owner)}
 
         @router.get("/api/partners/admin/referrals/{target}")
