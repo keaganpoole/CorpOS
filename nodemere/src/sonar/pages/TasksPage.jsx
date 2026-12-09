@@ -1,8 +1,11 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { CalendarDays, Check, ChevronDown, ChevronRight, Clock, CreditCard, Database, Ellipsis, Repeat2, Search, User, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { APPOINTMENT_STATUS_COLORS } from '../lib/appointmentSchema';
 import CubePreloader from '../components/CubePreloader';
+import { useMediaQuery } from '../hooks/useDashboardViewport';
+import useInstrumentTilt from '../hooks/useInstrumentTilt';
 import './Scenarios/Scenarios.css';
 import './tasks.css';
 
@@ -150,6 +153,17 @@ function cachePickerValue(cache, key, value, limit) {
   while (cache.size > limit) cache.delete(cache.keys().next().value);
 }
 
+function SchedulePickerLoading({ label }) {
+  return (
+    <div className="schedule-picker-loading" role="status">
+      <p className="sb-vars-empty">{label}</p>
+      <div className="schedule-picker-loading-rows" aria-hidden="true">
+        <span /><span /><span />
+      </div>
+    </div>
+  );
+}
+
 function ScheduleRecordTable({
   kind, initialChoices, selectedIds, apiClient, onSelect, customer, onBrowse, headerRef, peopleCache,
 }) {
@@ -283,9 +297,9 @@ function ScheduleRecordTable({
             </button>
           );
         })}
-        {state !== 'ready' || !visibleChoices.length ? (
+        {state === 'loading' ? <SchedulePickerLoading label="Loading…" /> : state === 'error' || !visibleChoices.length ? (
           <p className="sb-vars-empty" role="status">
-            {state === 'loading' ? 'Loading…' : state === 'error' ? `Could not load ${table.toLowerCase()}.`
+            {state === 'error' ? `Could not load ${table.toLowerCase()}.`
               : `No matching ${table.toLowerCase()}.`}
           </p>
         ) : null}
@@ -295,18 +309,20 @@ function ScheduleRecordTable({
 }
 
 function ScheduleRecordPicker({
-  id, step, customer, attachments, apiClient, records, peopleCache, onCustomerChange, onChooseCustomer, onRecordSelect, onClose,
+  id, step, customer, attachments, apiClient, records, peopleCache, onCustomerChange, onChooseCustomer, onRecordSelect, onClose, isCompact,
 }) {
   const titleId = useId();
   const isPeople = step === 'people';
   const heading = isPeople ? 'Choose customer' : 'Customer records';
   const changeCustomer = useRef(null);
+  const paneRef = useRef(null);
+  useInstrumentTilt(paneRef, !isCompact);
   useEffect(() => {
-    if (!isPeople) changeCustomer.current?.focus();
-  }, [isPeople]);
+    if (!isPeople || !isCompact) changeCustomer.current?.focus();
+  }, [isPeople, isCompact]);
 
   return (
-    <section id={id} className="sb-variables-pane schedule-record-picker" aria-labelledby={titleId}>
+    <section ref={paneRef} id={id} className="sb-variables-pane schedule-record-picker" aria-labelledby={titleId}>
       <div className="sb-vars-header">
         <span id={titleId} className={`sb-vars-title${isPeople ? '' : ' schedule-records-title'}`}>{heading}</span>
         <span className="sb-vars-field-label">for Scheduled call</span>
@@ -326,12 +342,14 @@ function ScheduleRecordPicker({
             ))}
           </>
         )}
-        {!isPeople && !Object.keys(records.tables).length && (
+        {!isPeople && !Object.keys(records.tables).length && (records.state === 'loading' ? (
+          <SchedulePickerLoading label={`Loading ${customer?.name?.split(/\s+/)[0] || 'customer'}'s records…`} />
+        ) : (
           <p className="sb-vars-empty" role="status">
-            {records.state === 'loading' ? `Loading ${customer?.name?.split(/\s+/)[0] || 'customer'}'s records…` : records.state === 'error'
+            {records.state === 'error'
               ? 'Could not load customer records.' : 'No records to attach for this customer.'}
           </p>
-        )}
+        ))}
       </div>
       {!isPeople && (
         <footer className="schedule-call-footer">
@@ -342,76 +360,89 @@ function ScheduleRecordPicker({
   );
 }
 
-function CustomerPicker({ value, onChange, apiClient }) {
+const REPEAT_OPTIONS = [['once', 'Once'], ['daily', 'Daily'], ['weekly', 'Weekly']];
+const SCHEDULE_PICKER_DRAWER_QUERY = '(max-width: 839px), (max-width: 1023px) and (orientation: portrait), (pointer: coarse) and (orientation: portrait)';
+
+function ScheduleRepeatPicker({ value, onChange, disabled }) {
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const [people, setPeople] = useState([]);
-  const [state, setState] = useState('loading');
   const close = useCallback(() => setOpen(false), []);
   const ref = useDismiss(open, close);
-  const search = useRef(null);
+  const trigger = useRef(null);
+  const labelId = useId();
+  const valueId = useId();
   const menuId = useId();
-  useEffect(() => {
-    if (open) search.current?.focus();
-  }, [open]);
-  useEffect(() => {
-    if (!open) return undefined;
-    let cancelled = false;
-    setState('loading');
-    const timer = setTimeout(async () => {
-      try {
-        const results = await apiClient.searchTaskCustomers(query.trim());
-        if (!cancelled) {
-          setPeople(results);
-          setState('ready');
-        }
-      } catch {
-        if (!cancelled) setState('error');
-      }
-    }, 180);
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [apiClient, open, query]);
+  const reducedMotion = useReducedMotion();
+  const menuTransition = { opacity: 0, y: -4, scale: 0.96 };
+
+  useLayoutEffect(() => {
+    if (open) ref.current?.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
+  }, [open, ref]);
+
+  function moveFocus(event) {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    const options = Array.from(event.currentTarget.querySelectorAll('[role="option"]'));
+    const index = options.indexOf(event.target);
+    if (index < 0) return;
+    event.preventDefault();
+    const last = options.length - 1;
+    if (event.key === 'Home') options[0].focus();
+    else if (event.key === 'End') options[last].focus();
+    else if (event.key === 'ArrowDown') options[index === last ? 0 : index + 1].focus();
+    else options[index === 0 ? last : index - 1].focus();
+  }
 
   return (
-    <div className="relative" ref={ref}>
-      <button type="button" aria-label={value ? `Customer, ${value.name}` : 'Choose customer'}
-        aria-expanded={open} aria-controls={open ? menuId : undefined}
-        className="task-select-trigger" onClick={() => { setQuery(''); setOpen(!open); }}>
-        <span className="min-w-0 truncate">{value?.name || 'Choose a customer'}</span>
-        <ChevronDown size={12} className="shrink-0 text-zinc-500" />
-      </button>
-      {open && (
-        <div id={menuId} className="task-dropdown">
-          <label className="mx-2 mb-1 flex items-center gap-2 rounded-lg bg-white/[0.04] px-2.5 text-zinc-500">
-            <Search size={13} aria-hidden="true" />
-            <input ref={search} className="w-full bg-transparent py-2 text-[12px] text-zinc-200 outline-none"
-              aria-label="Search People" placeholder="Search People" value={query} onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={(event) => { if (event.key === 'Enter') event.preventDefault(); }} />
-          </label>
-          <div className="max-h-36 overflow-y-auto">
-            {state === 'ready' && people.map((person) => {
-              const choice = customerChoice(person);
-              return (
-                <button key={person.id} type="button" className="task-option"
-                  onClick={() => { onChange(choice); close(); ref.current?.querySelector('button')?.focus(); }}>
-                  <span className="truncate">{choice.name}</span>
-                  {String(person.id) === String(value?.id) && <Check size={12} className="ml-auto shrink-0" />}
-                </button>
-              );
-            })}
-            {(state !== 'ready' || !people.length) && (
-              <p className="m-0 px-3 py-2 text-[11px] text-zinc-500" role="status">
-                {state === 'loading' ? 'Searching…' : state === 'error' ? 'Could not load People.' : 'No matching customers.'}
-              </p>
-            )}
-          </div>
-        </div>
-      )}
+    <div ref={ref} className="relative" onBlur={(event) => {
+      if (!event.currentTarget.contains(event.relatedTarget)) close();
+    }}>
+      <span id={labelId} className="schedule-call-label mb-[5px]">Repeat</span>
+      <div className="relative">
+        <button ref={trigger} type="button" disabled={disabled} aria-haspopup="listbox"
+          aria-expanded={open} aria-controls={open ? menuId : undefined}
+          aria-labelledby={`${labelId} ${valueId}`}
+          className="schedule-repeat-trigger w-full inline-flex min-h-[34px] items-center justify-between gap-1.5 rounded-lg border border-white/[0.08] bg-[#ffffff0a] px-2.5 py-1 text-[10px] font-semibold tracking-[-0.02em] text-zinc-300"
+          onClick={() => setOpen(!open)}
+          onKeyDown={(event) => {
+            if (!open && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+              event.preventDefault();
+              setOpen(true);
+            }
+          }}>
+          <span id={valueId}>{REPEAT_OPTIONS.find(([option]) => option === value)?.[1] || 'Once'}</span>
+          <ChevronDown size={13} className="text-zinc-500" aria-hidden="true" />
+        </button>
+        <AnimatePresence>
+          {open && (
+            <motion.div id={menuId} role="listbox" aria-labelledby={labelId} onKeyDown={moveFocus}
+              initial={reducedMotion ? false : menuTransition}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={reducedMotion ? undefined : menuTransition}
+              className="absolute inset-x-0 bottom-[calc(100%_+_6px)] z-20 overflow-hidden rounded-xl border border-white/[0.08] bg-[var(--schedule-call-background)] py-1 shadow-[0_10px_28px_rgba(0,0,0,0.48)]">
+              {REPEAT_OPTIONS.map(([option, label], index) => (
+                <motion.button key={option} type="button" role="option" tabIndex={-1} aria-selected={option === value}
+                  initial={reducedMotion ? false : { opacity: 0, x: -8 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  transition={reducedMotion ? undefined : { delay: (index + 1) * 0.02 }}
+                  onClick={() => {
+                    onChange(option);
+                    close();
+                    trigger.current?.focus({ preventScroll: true });
+                  }}
+                  className={`flex w-full items-center gap-2 px-3 py-2 text-left text-[11px] font-semibold tracking-[-0.02em] hover:bg-white/[0.06] focus-visible:bg-white/[0.06] ${option === value ? 'text-white' : 'text-zinc-400'}`}>
+                  {label}
+                  {option === value && <Check size={11} className="ml-auto text-white" aria-hidden="true" />}
+                </motion.button>
+              ))}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
     </div>
   );
 }
 
 function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone }) {
+  const isCompact = useMediaQuery(SCHEDULE_PICKER_DRAWER_QUERY);
   const dialog = useRef(null);
   const headingRef = useRef(null);
   const [requestId] = useState(() => crypto.randomUUID());
@@ -429,12 +460,6 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
     pickerTrigger.current?.focus();
   };
 
-  useEffect(() => {
-    const compactViewport = window.matchMedia('(max-width: 1023px)');
-    const closeOnDesktop = (event) => { if (!event.matches) setPicker(null); };
-    compactViewport.addEventListener('change', closeOnDesktop);
-    return () => compactViewport.removeEventListener('change', closeOnDesktop);
-  }, []);
   const personId = customer?.id;
   const loadRecords = picker === 'records';
   const records = recordData && recordData.personId === personId
@@ -527,8 +552,24 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
     }
   }
 
+  const recordPicker = picker && (
+    <ScheduleRecordPicker id={pickerId} step={picker} customer={customer} apiClient={apiClient} records={records}
+      attachments={attachments} peopleCache={peopleCache.current} onClose={closePicker} isCompact={isCompact}
+      onCustomerChange={() => setPicker('people')}
+      onChooseCustomer={(choice) => {
+        chooseCustomer(choice);
+        setPicker('records');
+      }}
+      onRecordSelect={(choice) => setAttachments((current) => (
+        current.some((record) => sameAttachment(record, choice))
+          ? current.filter((record) => !sameAttachment(choice, record))
+          : [...current, choice]
+      ))} />
+  );
+
   return (
     <dialog ref={dialog} aria-labelledby={labelId} className="schedule-call-dialog"
+      data-picker-layout={isCompact ? 'drawer' : 'side'}
       data-picker-open={Boolean(picker)}
       onCancel={(event) => {
         event.preventDefault();
@@ -536,6 +577,7 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
         else if (!busy) onClose();
       }}
       onClick={(event) => { if (event.target === dialog.current && !busy) onClose(); }}>
+      {!isCompact && recordPicker}
       <form onSubmit={submit} className="schedule-call-form">
         <div className="schedule-call-header">
           <h2 id={labelId} ref={headingRef} tabIndex={-1}>{task ? 'Edit scheduled call' : 'Schedule call'}</h2>
@@ -544,10 +586,8 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
         <div className="schedule-call-fields schedule-call-customer-fields">
           <div>
             <span className="schedule-call-label">Customer</span>
-            <div className="schedule-desktop-customer">
-              <CustomerPicker apiClient={apiClient} value={customer} onChange={chooseCustomer} />
-            </div>
-            <button ref={pickerTrigger} type="button" className="sb-mobile-insert-variable schedule-mobile-record-trigger"
+            <button ref={pickerTrigger} type="button"
+              className={isCompact ? 'sb-mobile-insert-variable schedule-mobile-record-trigger' : 'task-select-trigger schedule-desktop-record-trigger'}
               data-selected={Boolean(customer)} aria-expanded={Boolean(picker)}
               aria-controls={picker ? pickerId : undefined} disabled={busy}
               onClick={() => (picker ? closePicker() : setPicker(customer ? 'records' : 'people'))}>
@@ -569,7 +609,7 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
           </div>
         </div>
         <div className="schedule-call-lower">
-          <div className="schedule-call-details" aria-hidden={picker ? true : undefined}>
+          <div className="schedule-call-details" aria-hidden={isCompact && picker ? true : undefined}>
             <div className="schedule-call-fields schedule-call-detail-fields">
               <label className="schedule-call-label">Task title
                 <input className={`${fieldStyle} schedule-call-text-input font-normal text-zinc-300`} maxLength={100} required value={title} onChange={(event) => setTitle(event.target.value)} />
@@ -615,34 +655,17 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
                 </label>
               </div>
               <p className="schedule-call-zone">{timeZone.replaceAll('_', ' ')}</p>
-              <label className="schedule-call-label">Repeat
-                <select className="task-select-trigger" value={repeat} onChange={(event) => setRepeat(event.target.value)}>
-                  <option value="once">Once</option><option value="daily">Daily</option><option value="weekly">Weekly</option>
-                </select>
-              </label>
+              <ScheduleRepeatPicker value={repeat} onChange={setRepeat} disabled={busy} />
               {error && <p role="alert" className="m-0 text-[12px] text-rose-300">{error}</p>}
             </div>
             <footer className="schedule-call-footer">
               <button type="button" className="task-cancel-button" onClick={onClose} disabled={busy}>Cancel</button>
-              <button type="submit" className="task-primary-button" disabled={busy || !customer || !title.trim() || !description.trim() || !day || !clock}>
+              <button type="submit" className="task-primary-button" disabled={Boolean(picker) || busy || !customer || !title.trim() || !description.trim() || !day || !clock}>
                 {busy ? 'Saving…' : task ? 'Save changes' : 'Schedule call'}
               </button>
             </footer>
           </div>
-          {picker && (
-            <ScheduleRecordPicker id={pickerId} step={picker} customer={customer} apiClient={apiClient} records={records}
-              attachments={attachments} peopleCache={peopleCache.current} onClose={closePicker}
-              onCustomerChange={() => setPicker('people')}
-              onChooseCustomer={(choice) => {
-                chooseCustomer(choice);
-                setPicker('records');
-              }}
-              onRecordSelect={(choice) => setAttachments((current) => (
-                current.some((record) => sameAttachment(record, choice))
-                  ? current.filter((record) => !sameAttachment(record, choice))
-                  : [...current, choice]
-              ))} />
-          )}
+          {isCompact && recordPicker}
         </div>
       </form>
     </dialog>
