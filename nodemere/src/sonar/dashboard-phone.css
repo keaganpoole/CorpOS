@@ -162,7 +162,17 @@
   .mobile-records-toolbar { padding: 10px 16px; }
   .mobile-records-heading { margin-bottom: 8px; }
   .mobile-records-heading > span { font-size: 11px; }
-  .sonar-dashboard-shell[data-responsive="true"] .mobile-records[data-kind="person"] .mobile-records-search input { height: 38px; font-size: 14px !important; }
+  .sonar-dashboard-shell[data-responsive="true"] .mobile-records[data-kind="person"] .mobile-records-search input { height: 38px; }
+  .sonar-dashboard-shell[data-responsive="true"] .mobile-records[data-kind="person"] .mobile-records-search input,
+  .sonar-dashboard-shell[data-responsive="true"] .schedule-call-dialog .schedule-call-fields :is(input, textarea).schedule-call-text-input {
+    font-family: Inter, system-ui, sans-serif;
+    font-size: 14px !important;
+    font-weight: 400;
+    line-height: 1.4;
+    letter-spacing: normal;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
   .sonar-dashboard-shell[data-responsive="true"] .mobile-records[data-kind="person"] .mobile-records-search input::placeholder { font-size: 13px; }
   .sonar-dashboard-shell[data-responsive="true"] .mobile-records[data-kind="appointment"] .mobile-records-search input { height: 38px; font-size: 14px !important; }
   .sonar-dashboard-shell[data-responsive="true"] .mobile-records[data-kind="appointment"] .mobile-records-search input::placeholder { font-size: 13px; }

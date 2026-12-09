@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { CalendarDays, Check, ChevronDown, ChevronRight, CreditCard, Database, Ellipsis, Repeat2, Search, User, X } from 'lucide-react';
+import { CalendarDays, Check, ChevronDown, ChevronRight, Clock, CreditCard, Database, Ellipsis, Repeat2, Search, User, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { APPOINTMENT_STATUS_COLORS } from '../lib/appointmentSchema';
 import CubePreloader from '../components/CubePreloader';
@@ -411,8 +411,9 @@ function CustomerPicker({ value, onChange, apiClient }) {
   );
 }
 
-function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone, previewOnly = false }) {
+function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone }) {
   const dialog = useRef(null);
+  const headingRef = useRef(null);
   const [requestId] = useState(() => crypto.randomUUID());
   const [customer, setCustomer] = useState(task ? { id: task.person_id, name: task.customer_name || 'Selected customer' } : null);
   const originalAttachments = task?.attachments ?? (task?.attachment ? [task.attachment] : []);
@@ -463,13 +464,18 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
           : 'Tell your receptionist what to accomplish on this call.';
   const [day, setDay] = useState(task?.wall_time?.slice(0, 10) || today);
   const [clock, setClock] = useState(task?.wall_time?.slice(11, 16) || '');
+  const displayDay = day ? dateLabel(day, { month: '2-digit', day: '2-digit', year: 'numeric' }) : 'mm/dd/yyyy';
+  const displayTime = clock ? new Intl.DateTimeFormat('en-US', {
+    timeZone: 'UTC', hour: 'numeric', minute: '2-digit',
+  }).format(new Date(`2000-01-01T${clock}:00Z`)) : '--:-- --';
   const [repeat, setRepeat] = useState(task?.repeat || 'once');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const labelId = useId();
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current;
     element.showModal();
+    headingRef.current?.focus({ preventScroll: true });
     return () => { element.close(); };
   }, []);
 
@@ -503,8 +509,7 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
 
   async function submit(event) {
     event.preventDefault();
-    if (previewOnly || picker) return;
-    if (busy || !customer || !title.trim() || !description.trim()) return;
+    if (picker || busy || !customer || !title.trim() || !description.trim() || !day || !clock) return;
     setBusy(true);
     setError('');
     const draft = { person_id: customer.id, title, description, date: day, time: clock, repeat };
@@ -533,7 +538,7 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
       onClick={(event) => { if (event.target === dialog.current && !busy) onClose(); }}>
       <form onSubmit={submit} className="schedule-call-form">
         <div className="schedule-call-header">
-          <h2 id={labelId}>{task ? 'Edit scheduled call' : 'Schedule call'}</h2>
+          <h2 id={labelId} ref={headingRef} tabIndex={-1}>{task ? 'Edit scheduled call' : 'Schedule call'}</h2>
           <button type="button" className="task-icon-button" aria-label="Close" disabled={busy} onClick={onClose}><X size={16} /></button>
         </div>
         <div className="schedule-call-fields schedule-call-customer-fields">
@@ -591,15 +596,21 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
               </label>
               <div className="schedule-call-when">
                 <label className="schedule-call-label">Date
-                  <span className="relative block">
+                  <span className="relative block schedule-call-native-field">
                     <input type="date" className={`${fieldStyle} task-date-input`} min={today}
                       required value={day} onInput={(event) => setDay(event.currentTarget.value)} />
                     <CalendarDays size={13} className="pointer-events-none absolute right-2.5 top-2.5 text-zinc-500" aria-hidden="true" />
+                    <span className={`${fieldStyle} schedule-call-clock-value`} aria-hidden="true">
+                      <span>{displayDay}</span><CalendarDays size={13} className="text-zinc-500" />
+                    </span>
                   </span>
                 </label>
                 <label className="schedule-call-label">Time
-                  <span className="block">
+                  <span className="relative block schedule-call-native-field">
                     <input type="time" className={fieldStyle} required value={clock} onInput={(event) => setClock(event.currentTarget.value)} />
+                    <span className={`${fieldStyle} schedule-call-clock-value`} aria-hidden="true">
+                      <span>{displayTime}</span><Clock size={13} />
+                    </span>
                   </span>
                 </label>
               </div>
@@ -613,8 +624,8 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
             </div>
             <footer className="schedule-call-footer">
               <button type="button" className="task-cancel-button" onClick={onClose} disabled={busy}>Cancel</button>
-              <button type="submit" className="task-primary-button" disabled={previewOnly || busy || !customer || !title.trim() || !description.trim() || !day || !clock}>
-                {previewOnly ? 'Preview only' : busy ? 'Saving…' : task ? 'Save changes' : 'Schedule call'}
+              <button type="submit" className="task-primary-button" disabled={busy || !customer || !title.trim() || !description.trim() || !day || !clock}>
+                {busy ? 'Saving…' : task ? 'Save changes' : 'Schedule call'}
               </button>
             </footer>
           </div>
@@ -801,13 +812,15 @@ export default function TasksPage({ isActive = true, onOpenScenario, apiClient =
               onClick={() => setView(id)}>{label}</button>)}
           </div>
         </div>
-        <button type="button" className="task-schedule-button dashboard-neutral-button flex items-center gap-2 px-5 py-2.5 rounded-xl text-[11px] font-bold tracking-wider transition-all active:scale-95" disabled={!data?.dispatch_enabled && !import.meta.env.DEV}
+        <button type="button" className="task-schedule-button dashboard-neutral-button flex items-center gap-2 px-5 py-2.5 rounded-xl text-[11px] font-bold tracking-wider transition-all active:scale-95"
           onClick={() => setModal({ task: null })}><span>Schedule call</span></button>
       </div>
-      {groups.length > 0 && <div className="tasks-zone">{data && zone.replaceAll('_', ' ')}</div>}
       {groups.map(([day, tasks]) => (
         <section key={day} className="task-day">
-          <h2>{day === today ? 'Today · ' : day === shiftDay(today, 1) ? 'Tomorrow · ' : ''}{dateLabel(day)}</h2>
+          <h2>
+            {day === today ? 'Today · ' : day === shiftDay(today, 1) ? 'Tomorrow · ' : ''}
+            <span className="task-day-date">{dateLabel(day, { month: 'long', day: 'numeric' })}</span>
+          </h2>
           <ol>{tasks.map((task) => <TaskRow key={`${task.kind}:${task.id}`} task={task} zone={zone}
             history={history} enabled={activeData.dispatch_enabled} busy={pending[task.id]} onAction={act} />)}</ol>
         </section>
@@ -819,7 +832,7 @@ export default function TasksPage({ isActive = true, onOpenScenario, apiClient =
             ? `No tasks for ${DATE_OPTIONS.find(([id]) => id === view)?.[1].toLowerCase()}.`
             : `No upcoming tasks for ${DATE_OPTIONS.find(([id]) => id === view)?.[1].toLowerCase()}.`}</p>}
       </div>}
-      {modal && <ScheduleCallDialog task={modal.task} apiClient={apiClient} today={today} previewOnly={import.meta.env.DEV && !data?.dispatch_enabled}
+      {modal && <ScheduleCallDialog task={modal.task} apiClient={apiClient} today={today}
         timeZone={zone} onClose={() => setModal(null)} onSaved={() => {
           setModal(null);
           update();

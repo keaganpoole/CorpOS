@@ -302,7 +302,8 @@ class ScheduledCalls:
         }
 
     def create(self, tenant, draft, *, task_id, source="tasks", metadata=None):
-        self.require_enabled()
+        if source != "tasks":
+            self.require_enabled()
         existing = one(self.db.table(TABLE).select("*").eq("id", str(task_id)))
         if existing:
             return public_task(existing, self.call_log(existing))
