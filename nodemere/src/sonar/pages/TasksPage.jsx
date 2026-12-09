@@ -651,8 +651,43 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
 
 function TaskRow({ task, zone, history, enabled, busy, onAction }) {
   const [open, setOpen] = useState(false);
+  const [menuPlacement, setMenuPlacement] = useState({ above: false, maxHeight: undefined });
   const close = useCallback(() => setOpen(false), []);
   const menu = useDismiss(open, close);
+  const menuPanel = useRef(null);
+
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    const anchor = menu.current;
+    const panel = menuPanel.current;
+    const scrollArea = anchor?.closest('.tasks-body');
+    if (!scrollArea || !panel) return undefined;
+
+    function placeMenu() {
+      const bounds = scrollArea.getBoundingClientRect();
+      const trigger = anchor.getBoundingClientRect();
+      if (trigger.bottom <= bounds.top || trigger.top >= bounds.bottom) {
+        close();
+        return;
+      }
+      const edgeGap = 10; // 6px from the trigger and 4px from the scroll area edge.
+      const roomAbove = Math.max(0, trigger.top - bounds.top - edgeGap);
+      const roomBelow = Math.max(0, bounds.bottom - trigger.bottom - edgeGap);
+      const menuHeight = panel.scrollHeight + panel.offsetHeight - panel.clientHeight;
+      const above = roomBelow < menuHeight && roomAbove > roomBelow;
+      setMenuPlacement({ above, maxHeight: Math.floor(above ? roomAbove : roomBelow) });
+    }
+
+    placeMenu();
+    const observer = new ResizeObserver(placeMenu);
+    observer.observe(scrollArea);
+    scrollArea.addEventListener('scroll', placeMenu, { passive: true });
+    return () => {
+      observer.disconnect();
+      scrollArea.removeEventListener('scroll', placeMenu);
+    };
+  }, [open, close, menu]);
+
   const instant = (history && task.history_at) || task.due_at;
   const time = new Intl.DateTimeFormat('en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit' }).format(new Date(instant));
   let actions = [];
@@ -684,7 +719,9 @@ function TaskRow({ task, zone, history, enabled, busy, onAction }) {
                 aria-expanded={open} onClick={() => setOpen(!open)} disabled={busy}><Ellipsis size={17} /></button>
             )}
             {open && (
-              <div className="task-dropdown task-actions-menu">
+              <div ref={menuPanel} className="task-dropdown task-actions-menu"
+                data-placement={menuPlacement.above ? 'above' : 'below'}
+                style={{ maxHeight: menuPlacement.maxHeight }}>
                 {actions.map(([action, label]) => <button key={action} type="button" className="task-option"
                   onClick={() => { close(); menu.current?.querySelector('button')?.focus(); onAction(action, task); }}>{label}</button>)}
               </div>
