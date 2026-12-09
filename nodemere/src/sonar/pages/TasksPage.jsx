@@ -815,23 +815,25 @@ export default function TasksPage({ isActive = true, onOpenScenario, apiClient =
         <button type="button" className="task-schedule-button dashboard-neutral-button flex items-center gap-2 px-5 py-2.5 rounded-xl text-[11px] font-bold tracking-wider transition-all active:scale-95"
           onClick={() => setModal({ task: null })}><span>Schedule call</span></button>
       </div>
-      {groups.map(([day, tasks]) => (
-        <section key={day} className="task-day">
-          <h2>
-            {day === today ? 'Today · ' : day === shiftDay(today, 1) ? 'Tomorrow · ' : ''}
-            <span className="task-day-date">{dateLabel(day, { month: 'long', day: 'numeric' })}</span>
-          </h2>
-          <ol>{tasks.map((task) => <TaskRow key={`${task.kind}:${task.id}`} task={task} zone={zone}
-            history={history} enabled={activeData.dispatch_enabled} busy={pending[task.id]} onAction={act} />)}</ol>
-        </section>
-      ))}
-      {!groups.length && <div className="tasks-empty-container" role="status">
-        {!activeData
-          ? <CubePreloader size={22} />
-          : <p className="tasks-empty-title">{history
-            ? `No tasks for ${DATE_OPTIONS.find(([id]) => id === view)?.[1].toLowerCase()}.`
-            : `No upcoming tasks for ${DATE_OPTIONS.find(([id]) => id === view)?.[1].toLowerCase()}.`}</p>}
-      </div>}
+      <div className="tasks-body" role="region" aria-label="Task list" tabIndex={groups.length ? 0 : undefined}>
+        {groups.map(([day, tasks]) => (
+          <section key={day} className="task-day">
+            <h2>
+              {day === today ? 'Today · ' : day === shiftDay(today, 1) ? 'Tomorrow · ' : ''}
+              <span className="task-day-date">{dateLabel(day, { month: 'long', day: 'numeric' })}</span>
+            </h2>
+            <ol>{tasks.map((task) => <TaskRow key={`${task.kind}:${task.id}`} task={task} zone={zone}
+              history={history} enabled={activeData.dispatch_enabled} busy={pending[task.id]} onAction={act} />)}</ol>
+          </section>
+        ))}
+        {!groups.length && <div className="tasks-empty-container" role="status">
+          {!activeData
+            ? <CubePreloader size={22} />
+            : <p className="tasks-empty-title">{history
+              ? `No tasks for ${DATE_OPTIONS.find(([id]) => id === view)?.[1].toLowerCase()}.`
+              : `No upcoming tasks for ${DATE_OPTIONS.find(([id]) => id === view)?.[1].toLowerCase()}.`}</p>}
+        </div>}
+      </div>
       {modal && <ScheduleCallDialog task={modal.task} apiClient={apiClient} today={today}
         timeZone={zone} onClose={() => setModal(null)} onSaved={() => {
           setModal(null);

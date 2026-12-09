@@ -3075,7 +3075,7 @@ const SonarDashboard = () => {
           </div>
         </aside>
 
-        <main className="flex-1 flex flex-col min-w-0 bg-[#020202] relative">
+        <main data-route={currentRoute} className="flex-1 flex flex-col min-w-0 bg-[#020202] relative">
           <div className="flex-1 overflow-hidden">
             <div className="relative h-full">
               {(mountedRoutes.includes(currentRoute)
