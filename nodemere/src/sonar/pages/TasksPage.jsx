@@ -94,13 +94,19 @@ function customerChoice(person) {
   return { id: person.id, name: name || person.company_name || 'Unnamed customer' };
 }
 
-function appointmentChoice(appointment) {
+function pickerDateLabel(day, today) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return '';
+  return day.slice(0, 4) === today.slice(0, 4)
+    ? dateLabel(day)
+    : dateLabel(day, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function appointmentChoice(appointment, today) {
   const time = new Date(`2000-01-01T${String(appointment.time).slice(0, 5)}:00Z`);
   const clock = Number.isNaN(time.getTime()) ? '' : new Intl.DateTimeFormat('en-US', {
     timeZone: 'UTC', hour: 'numeric', minute: '2-digit',
   }).format(time);
-  const day = /^\d{4}-\d{2}-\d{2}$/.test(appointment.date)
-    ? dateLabel(appointment.date, { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+  const day = pickerDateLabel(appointment.date, today);
   return {
     id: appointment.id,
     name: appointment.service_name || 'Appointment',
@@ -121,13 +127,11 @@ function moneyLabel(amount, currency) {
   return formatter.format(amount / (10 ** formatter.resolvedOptions().maximumFractionDigits));
 }
 
-function recordChoice(kind, record) {
-  if (kind === 'appointments') return appointmentChoice(record);
+function recordChoice(kind, record, today) {
+  if (kind === 'appointments') return appointmentChoice(record, today);
   const invoice = kind === 'invoices';
   const amount = moneyLabel(invoice ? record.amount_due : record.amount, record.currency);
-  const day = record.created_at?.slice(0, 10);
-  const created = /^\d{4}-\d{2}-\d{2}$/.test(day)
-    ? dateLabel(day, { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+  const created = pickerDateLabel(record.created_at?.slice(0, 10), today);
   const status = record.status?.replaceAll('_', ' ');
   return {
     id: record.id,
@@ -140,54 +144,88 @@ function sameAttachment(a, b) {
   return (a?.kind === b?.kind && String(a?.id) === String(b?.id));
 }
 
-function ScheduleRecordTable({ kind, initialChoices, selectedIds, apiClient, onSelect }) {
+function cachePickerValue(cache, key, value, limit) {
+  if (cache.has(key)) cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > limit) cache.delete(cache.keys().next().value);
+}
+
+function ScheduleRecordTable({
+  kind, initialChoices, selectedIds, apiClient, onSelect, customer, onBrowse, headerRef, peopleCache,
+}) {
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState(true);
   const [searching, setSearching] = useState(false);
   const searchButton = useRef(null);
-  const [people, setPeople] = useState({ state: 'loading', choices: [] });
+  const toggleButton = useRef(null);
+  const [people, setPeople] = useState(() => ({
+    state: peopleCache?.has('') ? 'ready' : 'loading', choices: peopleCache?.get('') || [],
+  }));
   const rowsId = useId();
   const isPeople = kind === 'people';
   const { label: table, color, icon: TableIcon } = RECORD_TABLES[kind];
-  const { state, choices } = isPeople ? people : { state: 'ready', choices: initialChoices };
   const trimmedQuery = query.trim();
+  const { state, choices } = isPeople ? people : { state: 'ready', choices: initialChoices };
+  const isSelected = (id) => selectedIds.some((value) => String(value) === String(id));
+  const selectedLabels = isPeople
+    ? (customer ? [customer.name] : [])
+    : choices.filter(({ id }) => isSelected(id)).map(({ name, detail }) => (
+      [name, detail].filter(Boolean).join(' · ')
+    ));
   const visibleChoices = isPeople ? choices : choices.filter(({ name, detail }) => (
-    `${name} ${detail}`.toLowerCase().includes(query.trim().toLowerCase())
+    `${name} ${detail}`.toLowerCase().includes(trimmedQuery.toLowerCase())
   ));
+
   useEffect(() => {
-    if (!isPeople) return undefined;
+    if (!isPeople || onBrowse) return undefined;
+    const cached = peopleCache.get(trimmedQuery);
+    if (cached) {
+      setPeople({ state: 'ready', choices: cached });
+      return undefined;
+    }
     let active = true;
     const timer = setTimeout(async () => {
       try {
         const results = await apiClient.searchTaskCustomers(trimmedQuery);
-        if (active) setPeople({ state: 'ready', choices: results.map(customerChoice) });
+        if (active) {
+          const choices = results.map(customerChoice);
+          cachePickerValue(peopleCache, trimmedQuery, choices, 10);
+          setPeople({ state: 'ready', choices });
+        }
       } catch {
         if (active) setPeople({ state: 'error', choices: [] });
       }
     }, 180);
-    return () => { active = false; clearTimeout(timer); };
-  }, [apiClient, isPeople, trimmedQuery]);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [apiClient, isPeople, onBrowse, peopleCache, trimmedQuery]);
 
   function closeSearch() {
-    updateQuery('');
+    setQuery('');
     setSearching(false);
     requestAnimationFrame(() => searchButton.current?.focus());
   }
 
-  function updateQuery(value) {
-    if (isPeople && value.trim() !== query.trim()) setPeople({ state: 'loading', choices: [] });
-    setQuery(value);
-  }
-
   return (
-    <div className="sb-vars-table-group" style={{ '--table-color': color, '--table-bg': `${color}14` }}>
-      <div className={`sb-vars-table-header${searching ? ' sb-vars-header-searching' : ''}`}>
-        {searching ? (
+    <div className="sb-vars-table-group" data-record-kind={kind}
+      style={{ '--table-color': color, '--table-bg': `${color}14` }}>
+      <div className={`sb-vars-table-header${searching && !onBrowse ? ' sb-vars-header-searching' : ' schedule-record-table-header'}`}>
+        {searching && !onBrowse ? (
           <div className="schedule-record-search">
             <Search size={11} aria-hidden="true" />
             <input autoFocus className="sb-vars-search-input" aria-label={`Search ${table}`}
               placeholder={`Search ${table.toLowerCase()}...`} value={query}
-              onChange={(event) => updateQuery(event.target.value)}
+              onChange={(event) => {
+                if (isPeople) {
+                  const cached = peopleCache.get(event.target.value.trim());
+                  setPeople(cached
+                    ? { state: 'ready', choices: cached }
+                    : { state: 'loading', choices: [] });
+                }
+                setQuery(event.target.value);
+              }}
               onKeyDown={(event) => {
                 if (event.key === 'Enter') event.preventDefault();
                 if (event.key === 'Escape') {
@@ -201,26 +239,44 @@ function ScheduleRecordTable({ kind, initialChoices, selectedIds, apiClient, onS
           </div>
         ) : (
           <>
-            <button type="button" className="sb-vars-table-chevron" aria-label={table}
-              aria-controls={rowsId} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-              {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+            <button ref={headerRef || toggleButton} type="button" className="schedule-record-table-toggle"
+              aria-label={onBrowse ? `Change customer, ${customer.name}` : undefined}
+              aria-controls={onBrowse ? undefined : rowsId} aria-expanded={!onBrowse && expanded}
+              onClick={onBrowse || (() => setExpanded((open) => !open))}>
+              {!onBrowse && expanded ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
+              <span className="sb-vars-table-icon" aria-hidden="true"><TableIcon size={11} /></span>
+              <span className="sb-vars-table-label">{table}</span>
+              {selectedLabels.length > 0 && (
+                <span className="sb-vars-table-source schedule-record-selection" title={selectedLabels.join('; ')}>
+                  <span className="sb-vars-table-source-name">{selectedLabels[0]}</span>
+                  {selectedLabels.length > 1 && <span>+{selectedLabels.length - 1}</span>}
+                </span>
+              )}
             </button>
-            <span className="sb-vars-table-icon" aria-hidden="true"><TableIcon size={11} /></span>
-            <span className="sb-vars-table-label">{table}</span>
-            <button ref={searchButton} type="button" className="schedule-record-search-action"
-              aria-label={`Search ${table}`} onClick={() => {
-                setExpanded(true);
-                setSearching(true);
-              }}><Search size={11} /></button>
+            {!onBrowse && (
+              <button ref={searchButton} type="button" className="schedule-record-search-action"
+                aria-label={`Search ${table}`} onClick={() => {
+                  setExpanded(true);
+                  setSearching(true);
+                }}><Search size={11} /></button>
+            )}
           </>
         )}
       </div>
-      <div id={rowsId} className="sb-vars-fields sb-vars-source-panel" hidden={!expanded}>
+      <div id={rowsId} className="sb-vars-fields sb-vars-source-panel" hidden={Boolean(onBrowse) || !expanded}>
         {visibleChoices.map((choice) => {
-          const selected = selectedIds.some((id) => String(id) === String(choice.id));
+          const selected = isSelected(choice.id);
           return (
             <button key={choice.id} type="button" className="sb-vars-field"
-              aria-pressed={selected} onClick={() => onSelect(choice)}>
+              aria-pressed={selected} onClick={() => {
+                if (!selected || isPeople) {
+                  setExpanded(false);
+                  setSearching(false);
+                  setQuery('');
+                  if (!isPeople) requestAnimationFrame(() => toggleButton.current?.focus());
+                }
+                onSelect(choice);
+              }}>
               <span className="sb-vars-field-name">{choice.name}</span>
               {choice.detail && <span className="sb-vars-field-value">{choice.detail}</span>}
               {selected && <Check size={12} aria-hidden="true" />}
@@ -239,49 +295,30 @@ function ScheduleRecordTable({ kind, initialChoices, selectedIds, apiClient, onS
 }
 
 function ScheduleRecordPicker({
-  step, customer, attachments, apiClient, records, onCustomerChange, onChooseCustomer, onRecordSelect, onClose,
+  id, step, customer, attachments, apiClient, records, peopleCache, onCustomerChange, onChooseCustomer, onRecordSelect, onClose,
 }) {
-  const dialog = useRef(null);
   const titleId = useId();
   const isPeople = step === 'people';
   const heading = isPeople ? 'Choose customer' : 'Customer records';
   const changeCustomer = useRef(null);
   useEffect(() => {
-    const element = dialog.current;
-    element.showModal();
-    const compactViewport = window.matchMedia('(max-width: 1023px)');
-    const closeOnDesktop = (event) => { if (!event.matches) onClose(); };
-    compactViewport.addEventListener('change', closeOnDesktop);
-    return () => {
-      compactViewport.removeEventListener('change', closeOnDesktop);
-      element.close();
-    };
-  }, [onClose]);
-
-  useEffect(() => {
     if (!isPeople) changeCustomer.current?.focus();
   }, [isPeople]);
 
   return (
-    <dialog ref={dialog} className="sb-variables-pane schedule-record-picker" aria-labelledby={titleId}
-      onCancel={(event) => { event.preventDefault(); event.stopPropagation(); onClose(); }}>
+    <section id={id} className="sb-variables-pane schedule-record-picker" aria-labelledby={titleId}>
       <div className="sb-vars-header">
-        <span id={titleId} className="sb-vars-title">{heading}</span>
+        <span id={titleId} className={`sb-vars-title${isPeople ? '' : ' schedule-records-title'}`}>{heading}</span>
         <span className="sb-vars-field-label">for Scheduled call</span>
         <button type="button" className="sb-vars-close" aria-label={`Close ${heading.toLowerCase()}`}
           onClick={onClose}><X size={17} /></button>
       </div>
       <div className="sb-vars-scroll">
-        {isPeople ? (
-          <ScheduleRecordTable kind="people" selectedIds={customer ? [customer.id] : []}
-            apiClient={apiClient} onSelect={onChooseCustomer} />
-        ) : (
+        <ScheduleRecordTable key={step} kind="people" customer={customer}
+          selectedIds={customer ? [customer.id] : []} apiClient={apiClient} onSelect={onChooseCustomer}
+          onBrowse={isPeople ? undefined : onCustomerChange} headerRef={changeCustomer} peopleCache={peopleCache} />
+        {!isPeople && (
           <>
-            <button ref={changeCustomer} type="button" className="sb-vars-field schedule-record-customer"
-              onClick={onCustomerChange} aria-label={`Change customer, ${customer.name}`}>
-              <span className="sb-vars-field-name">{customer.name}</span>
-              <span className="sb-vars-field-value">Change customer</span>
-            </button>
             {Object.entries(records.tables).map(([table, choices]) => (
               <ScheduleRecordTable key={table} kind={table} initialChoices={choices}
                 selectedIds={attachments.filter(({ kind }) => kind === table).map(({ id }) => id)}
@@ -291,7 +328,7 @@ function ScheduleRecordPicker({
         )}
         {!isPeople && !Object.keys(records.tables).length && (
           <p className="sb-vars-empty" role="status">
-            {records.state === 'loading' ? 'Loading records…' : records.state === 'error'
+            {records.state === 'loading' ? `Loading ${customer?.name?.split(/\s+/)[0] || 'customer'}'s records…` : records.state === 'error'
               ? 'Could not load customer records.' : 'No records to attach for this customer.'}
           </p>
         )}
@@ -301,7 +338,7 @@ function ScheduleRecordPicker({
           <button type="button" className="task-primary-button" onClick={onClose}>Done</button>
         </footer>
       )}
-    </dialog>
+    </section>
   );
 }
 
@@ -382,7 +419,21 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
   const [attachments, setAttachments] = useState(originalAttachments);
   const [picker, setPicker] = useState(null);
   const [recordData, setRecordData] = useState(null);
-  const closePicker = useCallback(() => setPicker(null), []);
+  const peopleCache = useRef(new Map());
+  const recordsCache = useRef(new Map());
+  const pickerId = useId();
+  const pickerTrigger = useRef(null);
+  const closePicker = () => {
+    setPicker(null);
+    pickerTrigger.current?.focus();
+  };
+
+  useEffect(() => {
+    const compactViewport = window.matchMedia('(max-width: 1023px)');
+    const closeOnDesktop = (event) => { if (!event.matches) setPicker(null); };
+    compactViewport.addEventListener('change', closeOnDesktop);
+    return () => compactViewport.removeEventListener('change', closeOnDesktop);
+  }, []);
   const personId = customer?.id;
   const loadRecords = picker === 'records';
   const records = recordData && recordData.personId === personId
@@ -390,15 +441,26 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
   const [title, setTitle] = useState(task?.title || '');
   const [description, setDescription] = useState(task?.description || '');
   const attachedKinds = [...new Set(attachments.map((attachment) => attachment.kind))];
+  const firstName = customer?.name?.trim().split(/\s+/)[0] || 'the customer';
+  const hasMultipleOf = (kind) => attachments.filter((attachment) => attachment.kind === kind).length > 1;
+  const promptActions = attachedKinds.length === 1 ? ({
+    appointments: [{ label: 'Reschedule', prompt: `Call ${firstName} to reschedule ${hasMultipleOf('appointments') ? 'these appointments' : 'this appointment'}. Ask what date and time work best.` }],
+    payments: [{ label: 'Resolve payment issue', prompt: `Call ${firstName} about ${hasMultipleOf('payments') ? 'these failed payments' : 'this failed payment issue'}. Explain what happened and ask how they’d like to resolve ${hasMultipleOf('payments') ? 'them' : 'it'}.` }],
+    invoices: [{ label: 'Discuss overdue invoice', prompt: `Call ${firstName} about ${hasMultipleOf('invoices') ? 'these overdue invoices' : 'this overdue invoice'}. Confirm ${hasMultipleOf('invoices') ? 'they received them' : 'they received it'}, answer any questions, and explain how they can pay.` }],
+  }[attachedKinds[0]] || []) : [];
   const promptPlaceholder = attachedKinds.length > 1
-    ? 'Use the attached records as context. What should the agent accomplish on this call?'
+    ? 'Tell your receptionist what to accomplish on this call.'
     : attachedKinds[0] === 'appointments'
-      ? 'Ask about this appointment or explain the change needed…'
+      ? `Call ${firstName} to reschedule ${hasMultipleOf('appointments') ? 'these appointments' : 'this appointment'}. Ask what date and time work best.`
       : attachedKinds[0] === 'payments'
-        ? 'Ask about this payment or explain the issue…'
+        ? hasMultipleOf('payments')
+          ? `Call ${firstName} about these failed payments. Explain what happened and ask how they’d like to resolve them.`
+          : `Call ${firstName} about this failed payment issue. Explain what happened and ask how they’d like to resolve it.`
         : attachedKinds[0] === 'invoices'
-          ? 'Discuss this invoice or the next steps…'
-          : 'Tell the agent what to accomplish on this call…';
+          ? hasMultipleOf('invoices')
+            ? `Call ${firstName} about these overdue invoices. Confirm they received them, answer any questions, and explain how they can pay.`
+            : `Call ${firstName} about this overdue invoice. Confirm they received it, answer any questions, and explain how they can pay.`
+          : 'Tell your receptionist what to accomplish on this call.';
   const [day, setDay] = useState(task?.wall_time?.slice(0, 10) || today);
   const [clock, setClock] = useState(task?.wall_time?.slice(11, 16) || '');
   const [repeat, setRepeat] = useState(task?.repeat || 'once');
@@ -413,18 +475,26 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
 
   useEffect(() => {
     if (!loadRecords || !personId) return undefined;
+    const cacheKey = String(personId);
+    const cached = recordsCache.current.get(cacheKey);
+    if (cached) {
+      setRecordData(cached);
+      return undefined;
+    }
     let active = true;
     apiClient.getTaskCustomerRecords(personId).then((result) => {
       if (!active) return;
       const tables = Object.fromEntries(Object.entries(result)
-        .filter(([kind, items]) => Object.hasOwn(RECORD_TABLES, kind) && items.length)
-        .map(([kind, items]) => [kind, items.map((item) => recordChoice(kind, item))]));
-      setRecordData({ personId, state: 'ready', tables });
+        .filter(([kind, items]) => Object.hasOwn(RECORD_TABLES, kind) && Array.isArray(items) && items.length)
+        .map(([kind, items]) => [kind, items.map((item) => recordChoice(kind, item, today))]));
+      const value = { personId, state: 'ready', tables };
+      cachePickerValue(recordsCache.current, cacheKey, value, 20);
+      setRecordData(value);
     }).catch(() => {
       if (active) setRecordData({ personId, state: 'error', tables: {} });
     });
     return () => { active = false; };
-  }, [apiClient, loadRecords, personId]);
+  }, [apiClient, loadRecords, personId, today]);
 
   function chooseCustomer(choice) {
     if (String(choice.id) !== String(personId)) setAttachments([]);
@@ -433,7 +503,7 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
 
   async function submit(event) {
     event.preventDefault();
-    if (previewOnly) return;
+    if (previewOnly || picker) return;
     if (busy || !customer || !title.trim() || !description.trim()) return;
     setBusy(true);
     setError('');
@@ -454,26 +524,33 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
 
   return (
     <dialog ref={dialog} aria-labelledby={labelId} className="schedule-call-dialog"
-      onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}
+      data-picker-open={Boolean(picker)}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (picker) closePicker();
+        else if (!busy) onClose();
+      }}
       onClick={(event) => { if (event.target === dialog.current && !busy) onClose(); }}>
       <form onSubmit={submit} className="schedule-call-form">
         <div className="schedule-call-header">
           <h2 id={labelId}>{task ? 'Edit scheduled call' : 'Schedule call'}</h2>
           <button type="button" className="task-icon-button" aria-label="Close" disabled={busy} onClick={onClose}><X size={16} /></button>
         </div>
-        <div className="schedule-call-fields">
+        <div className="schedule-call-fields schedule-call-customer-fields">
           <div>
             <span className="schedule-call-label">Customer</span>
             <div className="schedule-desktop-customer">
               <CustomerPicker apiClient={apiClient} value={customer} onChange={chooseCustomer} />
             </div>
-            <button type="button" className="sb-mobile-insert-variable schedule-mobile-record-trigger"
-              data-selected={Boolean(customer)} aria-haspopup="dialog" disabled={busy}
-              onClick={() => setPicker(customer ? 'records' : 'people')}>
+            <button ref={pickerTrigger} type="button" className="sb-mobile-insert-variable schedule-mobile-record-trigger"
+              data-selected={Boolean(customer)} aria-expanded={Boolean(picker)}
+              aria-controls={picker ? pickerId : undefined} disabled={busy}
+              onClick={() => (picker ? closePicker() : setPicker(customer ? 'records' : 'people'))}>
               {!customer && <Database size={14} aria-hidden="true" />}
               <span className="min-w-0 truncate">{customer?.name || 'Choose customer'}</span>
               {attachments.length > 0 && (
-                <span className="schedule-record-trigger-tag">
+                <span className="schedule-record-trigger-tag"
+                  style={{ '--table-color': RECORD_TABLES[attachments[0].kind]?.color || '#a1a1aa' }}>
                   {attachments.length === 1 ? (
                     <>
                       {RECORD_TABLES[attachments[0].kind]?.singular || 'Record'}
@@ -482,56 +559,81 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
                   ) : `${attachments.length} attached`}
                 </span>
               )}
+              <ChevronDown size={13} className="schedule-record-chevron" aria-hidden="true" />
             </button>
           </div>
-          <label className="schedule-call-label">Task title
-            <input className={fieldStyle} maxLength={100} required value={title} onChange={(event) => setTitle(event.target.value)} />
-          </label>
-          <label className="schedule-call-label">Prompt
-            <textarea className={`${fieldStyle} placeholder:text-[13px] placeholder:text-zinc-700`} rows={2} maxLength={400} required value={description} placeholder={promptPlaceholder} onChange={(event) => setDescription(event.target.value)} />
-          </label>
-          <div className="schedule-call-when">
-            <label className="schedule-call-label">Date
-              <span className="relative block">
-                <input type="date" className={`${fieldStyle} task-date-input`} min={today}
-                  required value={day} onInput={(event) => setDay(event.currentTarget.value)} />
-                <CalendarDays size={13} className="pointer-events-none absolute right-2.5 top-2.5 text-zinc-500" aria-hidden="true" />
-              </span>
-            </label>
-            <label className="schedule-call-label">Time
-              <span className="block">
-                <input type="time" className={fieldStyle} required value={clock} onInput={(event) => setClock(event.currentTarget.value)} />
-              </span>
-            </label>
-          </div>
-          <p className="schedule-call-zone">{timeZone.replaceAll('_', ' ')}</p>
-          <label className="schedule-call-label">Repeat
-            <select className="task-select-trigger" value={repeat} onChange={(event) => setRepeat(event.target.value)}>
-              <option value="once">Once</option><option value="daily">Daily</option><option value="weekly">Weekly</option>
-            </select>
-          </label>
-          {error && <p role="alert" className="m-0 text-[12px] text-rose-300">{error}</p>}
         </div>
-        <footer className="schedule-call-footer">
-          <button type="button" className="task-cancel-button" onClick={onClose} disabled={busy}>Cancel</button>
-          <button type="submit" className="task-primary-button" disabled={previewOnly || busy || !customer || !title.trim() || !description.trim() || !day || !clock}>
-            {previewOnly ? 'Preview only' : busy ? 'Saving…' : task ? 'Save changes' : 'Schedule call'}
-          </button>
-        </footer>
+        <div className="schedule-call-lower">
+          <div className="schedule-call-details" aria-hidden={picker ? true : undefined}>
+            <div className="schedule-call-fields schedule-call-detail-fields">
+              <label className="schedule-call-label">Task title
+                <input className={`${fieldStyle} schedule-call-text-input font-normal text-zinc-300`} maxLength={100} required value={title} onChange={(event) => setTitle(event.target.value)} />
+              </label>
+              <label className="schedule-call-label">
+                <div className="schedule-call-prompt-label-row">
+                  <span>Prompt</span>
+                  {promptActions.length > 0 && (
+                    <div className="custom-scrollbar schedule-call-prompt-presets" role="group" aria-label="Prompt suggestions">
+                      {promptActions.map((action, index) => (
+                        <React.Fragment key={action.label}>
+                          {index > 0 && <span className="schedule-call-prompt-preset-divider" aria-hidden="true" />}
+                          <button type="button" className="schedule-call-prompt-preset"
+                            onClick={() => setDescription((current) => current.trim()
+                              ? `${current.trim()}\n${action.prompt}` : action.prompt)}>
+                            {action.label}
+                          </button>
+                        </React.Fragment>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <textarea className={`${fieldStyle} schedule-call-text-input schedule-call-prompt-box font-normal text-zinc-300 placeholder:text-[13px] placeholder:text-zinc-700`} rows={2} maxLength={400} required value={description} placeholder={promptPlaceholder} onChange={(event) => setDescription(event.target.value)} />
+              </label>
+              <div className="schedule-call-when">
+                <label className="schedule-call-label">Date
+                  <span className="relative block">
+                    <input type="date" className={`${fieldStyle} task-date-input`} min={today}
+                      required value={day} onInput={(event) => setDay(event.currentTarget.value)} />
+                    <CalendarDays size={13} className="pointer-events-none absolute right-2.5 top-2.5 text-zinc-500" aria-hidden="true" />
+                  </span>
+                </label>
+                <label className="schedule-call-label">Time
+                  <span className="block">
+                    <input type="time" className={fieldStyle} required value={clock} onInput={(event) => setClock(event.currentTarget.value)} />
+                  </span>
+                </label>
+              </div>
+              <p className="schedule-call-zone">{timeZone.replaceAll('_', ' ')}</p>
+              <label className="schedule-call-label">Repeat
+                <select className="task-select-trigger" value={repeat} onChange={(event) => setRepeat(event.target.value)}>
+                  <option value="once">Once</option><option value="daily">Daily</option><option value="weekly">Weekly</option>
+                </select>
+              </label>
+              {error && <p role="alert" className="m-0 text-[12px] text-rose-300">{error}</p>}
+            </div>
+            <footer className="schedule-call-footer">
+              <button type="button" className="task-cancel-button" onClick={onClose} disabled={busy}>Cancel</button>
+              <button type="submit" className="task-primary-button" disabled={previewOnly || busy || !customer || !title.trim() || !description.trim() || !day || !clock}>
+                {previewOnly ? 'Preview only' : busy ? 'Saving…' : task ? 'Save changes' : 'Schedule call'}
+              </button>
+            </footer>
+          </div>
+          {picker && (
+            <ScheduleRecordPicker id={pickerId} step={picker} customer={customer} apiClient={apiClient} records={records}
+              attachments={attachments} peopleCache={peopleCache.current} onClose={closePicker}
+              onCustomerChange={() => setPicker('people')}
+              onChooseCustomer={(choice) => {
+                chooseCustomer(choice);
+                setPicker('records');
+              }}
+              onRecordSelect={(choice) => setAttachments((current) => (
+                current.some((record) => sameAttachment(record, choice))
+                  ? current.filter((record) => !sameAttachment(record, choice))
+                  : [...current, choice]
+              ))} />
+          )}
+        </div>
       </form>
-      {picker && (
-        <ScheduleRecordPicker step={picker} customer={customer} apiClient={apiClient} records={records}
-          attachments={attachments} onClose={closePicker} onCustomerChange={() => setPicker('people')}
-          onChooseCustomer={(choice) => {
-            chooseCustomer(choice);
-            setPicker('records');
-          }}
-          onRecordSelect={(choice) => setAttachments((current) => (
-            current.some((record) => sameAttachment(record, choice))
-              ? current.filter((record) => !sameAttachment(record, choice))
-              : [...current, choice]
-          ))} />
-      )}
     </dialog>
   );
 }
