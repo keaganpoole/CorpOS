@@ -138,8 +138,9 @@ function recordChoice(kind, record, today) {
   const status = record.status?.replaceAll('_', ' ');
   return {
     id: record.id,
-    name: [invoice ? 'Invoice' : 'Payment', amount].filter(Boolean).join(' · '),
+    name: invoice ? ['Invoice', amount].filter(Boolean).join(' · ') : amount,
     detail: [created, status].filter(Boolean).join(' · '),
+    selectedDetail: invoice ? undefined : created,
   };
 }
 
@@ -183,8 +184,8 @@ function ScheduleRecordTable({
   const isSelected = (id) => selectedIds.some((value) => String(value) === String(id));
   const selectedLabels = isPeople
     ? (customer ? [customer.name] : [])
-    : choices.filter(({ id }) => isSelected(id)).map(({ name, detail }) => (
-      [name, detail].filter(Boolean).join(' · ')
+    : choices.filter(({ id }) => isSelected(id)).map(({ name, detail, selectedDetail }) => (
+      [name, selectedDetail ?? detail].filter(Boolean).join(' · ')
     ));
   const visibleChoices = isPeople ? choices : choices.filter(({ name, detail }) => (
     `${name} ${detail}`.toLowerCase().includes(trimmedQuery.toLowerCase())
@@ -595,7 +596,7 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
               <span className="min-w-0 truncate">{customer?.name || 'Choose customer'}</span>
               {attachments.length > 0 && (
                 <span className="schedule-record-trigger-tag"
-                  style={{ '--table-color': RECORD_TABLES[attachments[0].kind]?.color || '#a1a1aa' }}>
+                  style={{ '--table-color': attachedKinds.length > 1 ? '#a1a1aa' : RECORD_TABLES[attachedKinds[0]]?.color || '#a1a1aa' }}>
                   {attachments.length === 1 ? (
                     <>
                       {RECORD_TABLES[attachments[0].kind]?.singular || 'Record'}
@@ -614,9 +615,9 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
               <label className="schedule-call-label">Task title
                 <input className={`${fieldStyle} schedule-call-text-input font-normal text-zinc-300`} maxLength={100} required value={title} onChange={(event) => setTitle(event.target.value)} />
               </label>
-              <label className="schedule-call-label">
+              <div className="schedule-call-label">
                 <div className="schedule-call-prompt-label-row">
-                  <span>Prompt</span>
+                  <label htmlFor={`${labelId}-prompt`}>Prompt</label>
                   {promptActions.length > 0 && (
                     <div className="custom-scrollbar schedule-call-prompt-presets" role="group" aria-label="Prompt suggestions">
                       {promptActions.map((action, index) => (
@@ -632,8 +633,8 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
                     </div>
                   )}
                 </div>
-                <textarea className={`${fieldStyle} schedule-call-text-input schedule-call-prompt-box font-normal text-zinc-300 placeholder:text-[13px] placeholder:text-zinc-700`} rows={2} maxLength={400} required value={description} placeholder={promptPlaceholder} onChange={(event) => setDescription(event.target.value)} />
-              </label>
+                <textarea id={`${labelId}-prompt`} className={`${fieldStyle} schedule-call-text-input schedule-call-prompt-box font-normal text-zinc-300 placeholder:text-[13px] placeholder:text-zinc-700`} rows={2} maxLength={400} required value={description} placeholder={promptPlaceholder} onChange={(event) => setDescription(event.target.value)} />
+              </div>
               <div className="schedule-call-when">
                 <label className="schedule-call-label">Date
                   <span className="relative block schedule-call-native-field">
