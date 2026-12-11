@@ -5,6 +5,8 @@ export const CHARACTERISTICS = [
   { key: 'tone', label: 'Personality', title: 'Set the vibe.', hint: 'Give their voice a personality people can feel and remember.', control: 'blend', options: ['Calm', 'Caring', 'Charming', 'Friendly', 'Motivational', 'Playful', 'Serious'], notes: ['Steady and reassuring', 'Attentive and warm', 'Polished with ease', 'Open and welcoming', 'Bright and encouraging', 'Light and expressive', 'Focused and composed'] },
 ];
 
+export const MAX_VOICE_PROMPT_LENGTH = 818;
+
 export const SUB_ACCENTS = {
   African: ['Nigerian', 'Ghanaian', 'Kenyan', 'South African', 'Ethiopian', 'Ugandan'],
   American: ['New York', 'New England', 'Texan', 'Midwest', 'Californian', 'Southern'],

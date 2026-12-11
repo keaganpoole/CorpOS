@@ -99,6 +99,8 @@ from .config import (
     elevenlabs_webhook_secret,
     elevenlabs_api_key,
     openai_api_key,
+    openrouter_api_key,
+    audition_portrait_preset,
     elevenlabs_agent_id_activation,
     elevenlabs_agent_id_inbound,
     elevenlabs_agent_id_outbound,
@@ -7597,7 +7599,13 @@ def studio_generate_portraits(payload: PortraitGenerationRequest, current_user: 
              .eq('design_candidate_id', f'generation:{generation_id}').limit(1).execute().data or [])
     if not usage or usage[0].get('state') != 'completed':
         raise HTTPException(403, 'This audition is unavailable. Generate a new voice set.')
-    return generate_portraits(payload, db=supabase, api_key=openai_api_key, owner_id=owner_id)
+    return generate_portraits(
+        payload,
+        db=supabase,
+        api_key=openrouter_api_key,
+        owner_id=owner_id,
+        preset=audition_portrait_preset,
+    )
 
 
 @app.post('/api/sonar/studio/save', tags=['Nodemere Studio'])

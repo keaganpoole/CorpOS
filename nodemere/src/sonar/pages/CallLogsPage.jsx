@@ -969,7 +969,7 @@ export default function CallLogsPage({ onToolbarMetaChange = null }) {
         </aside>
 
         <section className="call-detail-pane relative flex min-h-0 flex-col after:pointer-events-none after:absolute after:bottom-0 after:left-0 after:right-0 after:h-px after:bg-white/[0.05]">
-          {isSinglePane && (!isPhone || transcriptLoading || !selectedCall) && <button type="button" className="call-mobile-back" onClick={() => setMobileDetailOpen(false)}><ArrowLeft size={18} />All calls</button>}
+          {isSinglePane && (!isPhone || transcriptLoading || !selectedCall) && <button type="button" className="call-mobile-back" aria-label="All calls" onClick={() => setMobileDetailOpen(false)}><ArrowLeft size={18} />{!isPhone && 'All calls'}</button>}
           {transcriptLoading ? (
             <CallLogsLoader />
           ) : selectedCall ? (
@@ -977,24 +977,24 @@ export default function CallLogsPage({ onToolbarMetaChange = null }) {
           <div className="call-detail-header shrink-0 px-5 pb-5 pt-8 sm:px-6 sm:pb-6 sm:pt-8">
             <div className="call-detail-content flex flex-col gap-5">
               <div className="call-detail-content flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
-                <div className="min-w-0 flex-1">
+                <div className="call-detail-identity min-w-0 flex-1">
                   <div className="call-detail-title flex flex-wrap items-center gap-2">
-                    {isPhone && <button type="button" className="call-mobile-back" onClick={() => setMobileDetailOpen(false)}><ArrowLeft size={16} />All calls</button>}
                     <h3 className="text-[24px] font-black leading-none text-white">{selectedCall.name}</h3>
                     <span className="inline-flex items-center gap-1.5">
                       <span className="rounded-full bg-white/[0.045] px-2 py-1 text-[11px] text-zinc-300">{selectedCall.purpose}</span>
                     </span>
                   </div>
                   <div className="call-detail-metadata mt-3 flex flex-wrap items-center gap-3 text-[12px] text-zinc-500">
-                    <span className="inline-flex items-center gap-1.5">
+                    {isPhone && <button type="button" className="call-mobile-back" aria-label="All calls" onClick={() => setMobileDetailOpen(false)}><ArrowLeft size={16} /></button>}
+                    <span className="call-detail-phone inline-flex items-center gap-1.5">
                       <DirectionIcon direction={selectedCall.direction} compact gradient />
                       <span className="font-medium text-zinc-400">{selectedCall.phone}</span>
                     </span>
-                    <span className="inline-flex items-center gap-1.5">
+                    <span className="call-detail-date inline-flex items-center gap-1.5">
                       <Clock size={13} />
                       {isPhone ? formatMobileDateTime(selectedCall.time, { now: timeNow }) || 'Unknown time' : formatCallTime(selectedCall.time, timeNow)}
                     </span>
-                    <span className="inline-flex items-center gap-1.5">
+                    <span className="call-detail-duration inline-flex items-center gap-1.5">
                       <Timer size={13} />
                       {isPhone ? formatMobileDuration(selectedCall.duration) : formatCallDuration(selectedCall.duration)}
                     </span>

@@ -1,12 +1,12 @@
 """Generate premium, business-aware receptionist portraits for Nodemere Audition."""
 import base64
 import logging
-import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
+import requests
 from fastapi import HTTPException
-from openai import OpenAI, RateLimitError
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -89,55 +89,153 @@ COMPOSITION: Use a balanced 4:5 portrait composition with a dynamic, natural cam
 STRICT EXCLUSIONS — HARD IMAGE CONSTRAINT: The image must contain zero text. No words, letters, numbers, symbols, glyphs, typography, pseudo-text, scribbles, labels, logos, watermarks, signage, posters, certificates, documents, menus, packaging, badges, name tags, readable or unreadable UI, keyboard lettering, branded marks, framed portraits, wall photos of people, or business names. Do not place text anywhere in the foreground, background, clothing, accessories, screens, walls, props, or reflections. Do not create signs or screens that merely look like text. Screens must be blank, softly blurred, or replaced with abstract geometric color blocks only. If an object might normally contain writing, make it plain, blank, or omit it. If the business context conflicts with this rule, the no-text rule wins. Do not copy the reference characters or create an exact celebrity or real-person likeness."""
 
 
-def _generate_one(client: OpenAI, prompt: str, model: str) -> dict:
-    result = client.images.generate(model=model, prompt=prompt, size="1024x1536", quality="medium", n=1)
-    item = (result.data or [None])[0]
-    encoded = getattr(item, "b64_json", None) if item else None
-    if not encoded:
-        raise RuntimeError("OpenAI did not return a portrait image")
-    return {"data_url": f"data:image/png;base64,{encoded}"}
+_INLINE_IMAGE_RE = re.compile(r"^data:(image/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=\r\n]+)$")
 
 
-def generate_portraits(payload: PortraitGenerationRequest, *, db, api_key: str, owner_id: str) -> dict:
+def _inline_image_data_url(message: dict) -> Optional[str]:
+    """Find a supported inline image across OpenRouter's chat response shapes."""
+    candidates = []
+    for image in message.get("images") or []:
+        if not isinstance(image, dict):
+            continue
+        image_url = image.get("image_url")
+        if isinstance(image_url, dict):
+            candidates.append(image_url.get("url"))
+        elif isinstance(image_url, str):
+            candidates.append(image_url)
+        candidates.extend((image.get("url"), image.get("data_url")))
+        encoded = image.get("b64_json") or image.get("data")
+        media_type = image.get("media_type") or image.get("mime_type") or "image/png"
+        if isinstance(encoded, str) and media_type in {"image/png", "image/jpeg", "image/webp"}:
+            candidates.append(f"data:{media_type};base64,{encoded}")
+
+    content = message.get("content")
+    if isinstance(content, list):
+        for part in content:
+            if not isinstance(part, dict):
+                continue
+            image_url = part.get("image_url")
+            if isinstance(image_url, dict):
+                candidates.append(image_url.get("url"))
+            elif isinstance(image_url, str):
+                candidates.append(image_url)
+            image = part.get("image")
+            if isinstance(image, dict):
+                candidates.extend((image.get("url"), image.get("data_url")))
+                encoded = image.get("data") or image.get("b64_json")
+                media_type = image.get("media_type") or image.get("mime_type") or "image/png"
+                if isinstance(encoded, str) and media_type in {"image/png", "image/jpeg", "image/webp"}:
+                    candidates.append(f"data:{media_type};base64,{encoded}")
+            elif isinstance(image, str):
+                candidates.append(image)
+
+    for candidate in candidates:
+        match = _INLINE_IMAGE_RE.fullmatch(candidate) if isinstance(candidate, str) else None
+        if match:
+            media_type, encoded = match.groups()
+            encoded = "".join(encoded.split())
+            try:
+                decoded = base64.b64decode(encoded, validate=True)
+            except (ValueError, base64.binascii.Error):
+                continue
+            if decoded:
+                return f"data:{media_type};base64,{encoded}"
+    return None
+
+
+def _generate_one(api_key: str, prompt: str, preset: str) -> dict:
+    response = requests.post(
+        "https://openrouter.ai/api/v1/chat/completions",
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        json={
+            "model": preset,
+            "messages": [{"role": "user", "content": prompt}],
+            "modalities": ["image", "text"],
+            "image_config": {
+                "aspect_ratio": "4:5",
+                "resolution": "2K",
+                "output_format": "png",
+            },
+        },
+        timeout=150,
+        allow_redirects=False,
+    )
+    if not response.ok:
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        error = body.get("error") if isinstance(body, dict) else None
+        message = error.get("message") if isinstance(error, dict) else None
+        raise _OpenRouterError(response.status_code, message if isinstance(message, str) else "")
+
+    result = response.json()
+    choices = result.get("choices") if isinstance(result, dict) else None
+    message = choices[0].get("message") if choices and isinstance(choices[0], dict) else None
+    image_url = _inline_image_data_url(message) if isinstance(message, dict) else None
+    if not image_url:
+        raise RuntimeError("OpenRouter response did not contain a supported inline portrait image")
+    return {"data_url": image_url}
+
+
+class _OpenRouterError(RuntimeError):
+    def __init__(self, status_code: int, message: str):
+        self.status_code = status_code
+        super().__init__(message or f"OpenRouter image request failed ({status_code})")
+
+
+def generate_portraits(
+    payload: PortraitGenerationRequest,
+    *,
+    db,
+    api_key: str,
+    owner_id: str,
+    preset: str = "@preset/audition-portraits",
+) -> dict:
     logging.info("portrait generation configuration loaded=%s", bool(api_key))
     if not api_key:
         raise HTTPException(503, "Portrait generation is not configured on this server.")
     business_name, industry, brand_color, business_description = _business_context(db, owner_id)
-    # Medium quality keeps audition previews affordable while preserving the portrait dimensions.
-    model = os.environ.get("OPENAI_RECEPTIONIST_IMAGE_MODEL", "gpt-image-1-mini")
-    client = OpenAI(api_key=api_key, timeout=150)
     prompts = [_prompt(business_name=business_name, industry=industry, brand_color=brand_color, business_description=business_description, payload=payload, option=index) for index in range(2)]
     try:
         with ThreadPoolExecutor(max_workers=3) as executor:
-            images = list(executor.map(lambda prompt: _generate_one(client, prompt, model), prompts))
-    except RateLimitError as exc:
-        error_text = str(exc).lower()
-        if "insufficient_quota" in error_text or "credit_balance_exhausted" in error_text:
-            raise HTTPException(402, "OpenAI image generation has no credits remaining. Add credits to the OpenAI project and retry this portrait step.") from exc
-        raise HTTPException(429, "OpenAI image generation is temporarily rate-limited. Please wait a moment and retry.") from exc
+            images = list(executor.map(lambda prompt: _generate_one(api_key, prompt, preset), prompts))
+    except _OpenRouterError as exc:
+        if exc.status_code == 402 or exc.status_code == 403:
+            raise HTTPException(402, "OpenRouter image generation is unavailable because its credit or key limit has been reached.") from exc
+        if exc.status_code == 429:
+            raise HTTPException(429, "OpenRouter image generation is temporarily rate-limited. Please wait a moment and retry.") from exc
+        logging.warning("receptionist portrait generation upstream status=%s detail=%s", exc.status_code, _safe_provider_message(exc))
+        raise HTTPException(502, f"Portrait generation failed upstream ({exc.status_code}): {_safe_provider_message(exc)}") from exc
     except Exception as exc:
         logging.exception("receptionist portrait generation failed")
         provider_detail = _safe_provider_message(exc)
         raise HTTPException(502, f"Portrait generation failed upstream ({exc.__class__.__name__}): {provider_detail}") from exc
-    return {"images": [{"id": f"portrait-{index + 1}", **image} for index, image in enumerate(images)], "model": model}
+    return {"images": [{"id": f"portrait-{index + 1}", **image} for index, image in enumerate(images)], "model": preset}
 
 
 def upload_portrait(db, data_url: Optional[str], *, owner_id: str, voice_id: str) -> Optional[str]:
     if not data_url:
         return None
-    prefix = "data:image/png;base64,"
-    if not data_url.startswith(prefix) or len(data_url) > 12_000_000:
+    match = _INLINE_IMAGE_RE.fullmatch(data_url) if isinstance(data_url, str) else None
+    if not match or len(data_url) > 12_000_000:
         raise HTTPException(400, "The selected portrait is invalid.")
+    media_type, encoded = match.groups()
+    encoded = "".join(encoded.split())
     try:
-        content = base64.b64decode(data_url[len(prefix):], validate=True)
+        content = base64.b64decode(encoded, validate=True)
     except (ValueError, base64.binascii.Error) as exc:
         raise HTTPException(400, "The selected portrait is invalid.") from exc
     if not content or len(content) > 8_000_000:
         raise HTTPException(400, "The selected portrait is too large.")
-    path = f"generated-receptionists/{owner_id}/{voice_id}.png"
+    extension = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}[media_type]
+    path = f"generated-receptionists/{owner_id}/{voice_id}.{extension}"
     try:
         storage = db.storage.from_("business-avatars")
-        storage.upload(path, content, {"content-type": "image/png", "upsert": "true"})
+        storage.upload(path, content, {"content-type": media_type, "upsert": "true"})
         return storage.get_public_url(path)
     except Exception as exc:
         logging.exception("receptionist portrait upload failed")

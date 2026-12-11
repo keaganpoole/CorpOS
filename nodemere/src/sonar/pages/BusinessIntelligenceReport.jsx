@@ -220,7 +220,7 @@ export default function BusinessIntelligenceReport() {
 
         <div className="space-y-14">{sectionLinks.map(([key, meta]) => <section key={key} className="scroll-mt-16"><SectionHeading sectionKey={key} meta={meta} /><Panel className="p-5 sm:p-7"><MetricLedger items={sections[key]} /></Panel></section>)}</div>
 
-        <div className="report-footer mt-14 flex flex-col gap-2 border-t border-white/[0.06] pt-5 text-[10px] leading-5 text-zinc-700 sm:flex-row sm:items-center sm:justify-between"><span>Business Intelligence Updated · {updatedAt}</span><span>Recorded activity · transparent summaries · no invented outcomes</span></div>
+        <div className="report-footer mt-14 flex flex-col gap-2 border-t border-white/[0.06] pt-5 text-[10px] leading-5 text-zinc-700 sm:flex-row sm:items-center sm:justify-between"><span>Business Intelligence Updated · {updatedAt}</span><span className="report-footer-note">Recorded activity · transparent summaries · no invented outcomes</span></div>
       </div>
       <style>{`
         @media print {

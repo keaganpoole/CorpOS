@@ -1,7 +1,6 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AudioLines, Pause, Play, X } from 'lucide-react';
 import useDashboardViewport from '../hooks/useDashboardViewport';
-import IntercomVoiceLine from '../nest/IntercomVoiceLine';
 
 const AudioPlayerContext = createContext(null);
 
@@ -130,19 +129,19 @@ export const PersistentAudioPlayer = () => {
 
   return (
     <div className="dashboard-persistent-player fixed bottom-5 left-4 right-4 z-[80] rounded-2xl border border-white/[0.08] bg-[#080808]/95 px-4 py-3 shadow-[0_20px_70px_rgba(0,0,0,0.65)] backdrop-blur-xl xl:left-[264px] xl:right-[344px]">
-      <div className="flex items-center gap-3">
+      <div className="persistent-player-row flex items-center gap-3">
         <button
           type="button"
           onClick={() => toggleTrack(track)}
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-95"
-          style={{ background: 'var(--buttonBackground)', color: 'var(--buttonText)' }}
+          className="persistent-player-toggle flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-95"
+          style={isPhone ? undefined : { background: 'var(--buttonBackground)', color: 'var(--buttonText)' }}
           aria-label={isPlaying ? 'Pause call recording' : 'Play call recording'}
         >
           {isPlaying ? <Pause size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" className="ml-0.5" />}
         </button>
-        <div className="min-w-0 flex-1">
-          <div className="mb-2 flex min-w-0 items-center gap-2">
-            <span className="shrink-0 leading-none">
+        <div className="persistent-player-track min-w-0 flex-1">
+          <div className="persistent-player-label mb-2 flex min-w-0 items-center gap-2">
+            {!isPhone && <span className="shrink-0 leading-none">
               <svg width="0" height="0" aria-hidden="true" focusable="false">
                 <defs>
                   <linearGradient id="audioPlayerBrandGradient" x1="0%" y1="0%" x2="100%" y2="0%">
@@ -151,8 +150,8 @@ export const PersistentAudioPlayer = () => {
                   </linearGradient>
                 </defs>
               </svg>
-              {isPhone ? <span className="mobile-persistent-audio-lines"><IntercomVoiceLine enabled={isPlaying} level={isPlaying ? .06 : 0} /></span> : <AudioLines size={14} style={{ stroke: 'url(#audioPlayerBrandGradient)' }} />}
-            </span>
+              <AudioLines size={14} style={{ stroke: 'url(#audioPlayerBrandGradient)' }} />
+            </span>}
             <span className="truncate text-[12px] font-bold text-white">{track.title || 'Call recording'}</span>
             {track.subtitle && <span className="hidden truncate text-[11px] font-medium text-zinc-500 sm:block">{track.subtitle}</span>}
           </div>
@@ -163,19 +162,19 @@ export const PersistentAudioPlayer = () => {
               const nextProgress = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
               seek(nextProgress * duration);
             }}
-            className="relative h-1.5 w-full overflow-hidden rounded-full bg-white/[0.09]"
+            className="persistent-player-seek relative h-1.5 w-full overflow-hidden rounded-full bg-white/[0.09]"
             aria-label="Seek call recording"
           >
             <span className="absolute inset-y-0 left-0 rounded-full bg-zinc-100" style={{ width: `${Math.round(progress * 100)}%` }} />
           </button>
         </div>
-        <div className="w-[82px] shrink-0 text-right text-[11px] font-medium tabular-nums text-zinc-500">
+        <div className="persistent-player-time w-[82px] shrink-0 text-right text-[11px] font-medium tabular-nums text-zinc-500">
           {formatDuration(currentTime)} / {formatDuration(duration)}
         </div>
         <button
           type="button"
           onClick={stop}
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-zinc-500 transition hover:bg-white/[0.06] hover:text-white"
+          className="persistent-player-close flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-zinc-500 transition hover:bg-white/[0.06] hover:text-white"
           aria-label="Close player"
         >
           <X size={14} />

@@ -6,7 +6,7 @@ import CubePreloader from '../components/CubePreloader';
 import useInstrumentTilt from '../hooks/useInstrumentTilt';
 import { api } from '../lib/api';
 import ReceptionistReviewDetails from './ReceptionistReviewDetails';
-import { ACCENT_LANDSCAPES, ACCENT_PALETTES, CHARACTERISTICS, DEFAULT_PREVIEW, SUB_ACCENTS, SUB_ACCENT_PALETTES, composeDescription, describeToneWeights, inferLoudnessFromToneWeights } from './voiceDefinition';
+import { ACCENT_LANDSCAPES, ACCENT_PALETTES, CHARACTERISTICS, DEFAULT_PREVIEW, MAX_VOICE_PROMPT_LENGTH, SUB_ACCENTS, SUB_ACCENT_PALETTES, composeDescription, describeToneWeights, inferLoudnessFromToneWeights } from './voiceDefinition';
 import useAudition from './useAudition';
 import IntercomVoiceLine from '../nest/IntercomVoiceLine';
 import useDashboardViewport from '../hooks/useDashboardViewport';
@@ -18,6 +18,7 @@ const EMPTY_PREVIEWS = [];
 const EASE = [.22,1,.36,1];
 const ROOM_STAGE = CHARACTERISTICS.length;
 const AUDITION_STAGE = ROOM_STAGE + 1;
+const VOICES_PER_AUDITION_SET = 3;
 const PORTRAIT_STAGE = ROOM_STAGE + 2;
 const PREVIEW_STAGE = ROOM_STAGE + 3;
 const COMPLETE_STAGE = ROOM_STAGE + 4;
@@ -42,6 +43,19 @@ const accentLandscapePosition = item => ({
   Japanese: 'center 20%',
 }[item.accent] || 'center center');
 const sampledImageColors = new Map();
+const accentLandscapePreloads = new Map();
+
+function preloadAccentLandscapes() {
+  for (const src of new Set(Object.values(ACCENT_LANDSCAPES).filter(Boolean))) {
+    if (accentLandscapePreloads.has(src)) continue;
+    const image = new Image();
+    image.crossOrigin = 'anonymous';
+    image.decoding = 'async';
+    image.fetchPriority = 'low';
+    image.src = src;
+    accentLandscapePreloads.set(src, image);
+  }
+}
 
 function rgbToHex(r, g, b) {
   return `#${[r, g, b].map(value => Math.max(0, Math.min(255, Math.round(value))).toString(16).padStart(2, '0')).join('')}`;
@@ -261,6 +275,7 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
   const panel=useRef(null), heading=useRef(null), advance=useRef(null), mounted=useRef(true), dirty=useRef({design:false,clone:false});
   const returnToRoom=useRef(false), guidedSurface=useRef(null);
   const toneDefaultsInitialized=useRef(false);
+  useEffect(()=>{preloadAccentLandscapes();},[]);
   useEffect(()=>{let active=true;api.getBusinessProfile().then(profile=>{if(active)setBusinessName(String(profile?.name||'Nodemere').trim()||'Nodemere');}).catch(()=>{});return()=>{active=false;};},[]);
   useEffect(()=>{let active=true;api.getStudioCreationQuota().then(quota=>{if(active)setCreationQuota(quota);}).catch(()=>{if(active)setCreationQuota(null);});return()=>{active=false;};},[]);
   const focusHeading=useCallback(node=>{heading.current=node;node?.focus({preventScroll:true});if(isPhone){const area=node?.closest('.ns-guided-space');if(area)area.scrollTop=0;}},[isPhone]);
@@ -345,8 +360,7 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
     setPreviewOption({key:'tone',option});
     setValues(current=>{
       const toneWeights={...(current.toneWeights||{}),[option]:amount};
-      if(amount<=0)delete toneWeights[option];
-      const [dominant]=Object.entries(toneWeights).sort((a,b)=>Number(b[1])-Number(a[1]))[0]||[];
+      const [dominant]=Object.entries(toneWeights).filter(([,weight])=>Number(weight)>0).sort((a,b)=>Number(b[1])-Number(a[1]))[0]||[];
       setSettings(settings=>({...settings,loudness:inferLoudnessFromToneWeights(toneWeights)}));
       return {...current,toneWeights,tone:dominant||''};
     });
@@ -360,6 +374,10 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
       const result=await api.designVoice(payload);
       if(!result?.previews?.length)throw new Error('No auditions were returned. Please try again.');
       if(mounted.current){setPreviews(result.previews);setGeneration({description,text:result.text,values:{...values,toneWeights:{...(values.toneWeights||{})}}});setSelected(null);setStage(AUDITION_STAGE);}
+      if (isPhone) {
+        const quota = await api.getStudioCreationQuota().catch(() => null);
+        if (mounted.current) setCreationQuota(quota);
+      }
     }catch(err){if(mounted.current){if(err.detail?.code==='audition_creation_limit_reached'){setCreationQuota(err.detail);showPlanLimit(err.detail);}else setError(err.message||'The audition could not be generated. Try again.');}}
     finally{if(mounted.current)setBusy(false);}
   };
@@ -410,7 +428,7 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
   const switchMode=next=>{clearTimeout(advance.current);audition.stop();setMode(next);setError('');};
   const scriptLength=previewText.trim().length;
   const scriptValid=!scriptLength||(scriptLength>=100&&previewText.length<=1000);
-  const valid=description.trim().length>=20&&description.length<=1000&&scriptValid&&(settings.seed===''||(Number.isInteger(Number(settings.seed))&&Number(settings.seed)>=0&&Number(settings.seed)<=2147483647));
+  const valid=description.trim().length>=20&&description.length<=MAX_VOICE_PROMPT_LENGTH&&scriptValid&&(settings.seed===''||(Number.isInteger(Number(settings.seed))&&Number(settings.seed)>=0&&Number(settings.seed)<=2147483647));
   const namedReceptionist=name.trim();
   const hasShortName=namedReceptionist.length>0&&namedReceptionist.length<=50;
   const guidedHint=stage===0&&!identityReady
@@ -425,13 +443,16 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
             ? (namedReceptionist?`Give ${namedReceptionist} a personality people can feel and remember.`:CHARACTERISTICS[stage].hint)
             : CHARACTERISTICS[stage]?.hint;
   const mobileGuided = isPhone && mode === 'design' && !showWelcome && stage < ROOM_STAGE;
+  const mobileAccentStep = mobileGuided && CHARACTERISTICS[stage]?.key === 'accent';
+  const guidedTitle = stage === 0 && identityReady ? 'Choose a\ngender.' : CHARACTERISTICS[stage]?.title;
+  const remainingVoices = Number.isInteger(creationQuota?.remaining) ? creationQuota.remaining * VOICES_PER_AUDITION_SET : null;
   const canOpenVoicePrompt = stage >= ROOM_STAGE || (
     reachedVoicePrompt.current && creationQuota !== undefined && !creationQuota?.capped && !busy && !saving
     && Boolean(namedReceptionist) && CHARACTERISTICS.every(({ key }) => (
-      key === 'tone' ? Object.keys(values.toneWeights || {}).length > 0 : Boolean(values[key])
+      key === 'tone' ? Object.values(values.toneWeights || {}).some(weight => Number(weight) > 0) : Boolean(values[key])
     ))
   );
-  const canAdvance = creationQuota !== undefined && !creationQuota?.capped && !busy && !saving && (stage === 0 ? Boolean(name.trim()) && (!identityReady || Boolean(values.gender)) : stage === TONE_STAGE ? Object.keys(values.toneWeights || {}).length > 0 : Boolean(values[CHARACTERISTICS[stage]?.key]));
+  const canAdvance = creationQuota !== undefined && !creationQuota?.capped && !busy && !saving && (stage === 0 ? Boolean(name.trim()) && (!identityReady || Boolean(values.gender)) : stage === TONE_STAGE ? Object.values(values.toneWeights || {}).some(weight => Number(weight) > 0) : Boolean(values[CHARACTERISTICS[stage]?.key]));
   const mobileNext = () => { if (!canAdvance) return; if (stage === 0 && !identityReady) setIdentityReady(true); else continueGuided(); };
   const mobileBack = () => { clearTimeout(advance.current); if (stage === 0) setIdentityReady(false); else setStage(s => s - 1); };
   const navigateGuide = (target) => {
@@ -466,7 +487,7 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
     else if (dx > 0 && (stage > 0 || identityReady)) { mobileBack(); setSwipeUsed(true); }
   }} onScroll={event=>event.currentTarget.closest('.ns-office')?.style.setProperty('--office-scroll',`${-event.currentTarget.scrollTop}px`)} className={`ns-studio ${mobileGuided?'is-mobile-guided':''} ${room?'is-room':''} ${auditioning?'is-audition':''} ${mode==='clone'?'is-clone':''} ${busy?'is-processing':''}`}>
     {intro?<div className="ns-intro"><SplashScreenAlternate label="Audition" onAnimationEnd={finishIntro}/><button className="ns-skip" onClick={finishIntro}>Enter Audition <ArrowRight size={14}/></button></div>:null}
-    <div className="ns-content" inert={intro?'':undefined}>
+    <div className="ns-content" data-mobile-accent-step={mobileAccentStep || undefined} inert={intro?'':undefined}>
     <header className="ns-topbar">
       <button className="ns-return" onClick={onReturn}><ArrowLeft size={15}/> Return to Team</button>
       <div className="ns-wordmark">Nodemere <span>Audition</span></div>
@@ -481,17 +502,18 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
     </nav>:null}
     {mobileGuided && <nav className="ns-mobile-progress" aria-label="Audition steps"><button type="button" aria-label="Previous step" disabled={stage === 0 && !identityReady} onClick={mobileBack}><ArrowLeft size={19} /></button><div><span>{stage === 0 ? identityReady ? 2 : 1 : stage + 2} / {ROOM_STAGE + 1}</span>{!swipeUsed && <small>Swipe left to continue</small>}</div><button type="button" aria-label="Next step" disabled={!canAdvance} onClick={mobileNext}><ArrowRight size={19} /></button></nav>}
     {mode==='design'?<>
+      {mobileAccentStep && <div className="ns-mobile-accent-overlay"><AccentDna values={values} previewOption={previewOption}/></div>}
       {audition.playing||complete?<div className="ns-scene-caption"><span className={audition.playing?'is-speaking':''}/>{audition.playing?'YOUR VOICE, IN THE ROOM':name}</div>:null}
       <LayoutGroup id="studio-primary-surface">{showWelcome?<div className="ns-welcome ns-fade-in">
-        <div className="ns-welcome-copy"><span className="ns-eyebrow">NODEMERE AUDITION</span><h1>Build your dream<br/><span>receptionist.</span></h1><p>Create a receptionist that feels made for your business, from the voice customers hear to the personality they remember.</p><button className="ns-primary" onClick={()=>setShowWelcome(false)}>Create a receptionist <ArrowRight size={16}/></button></div>
+        <div className="ns-welcome-copy"><span className="ns-eyebrow">NODEMERE AUDITION</span><h1>Build your dream{isPhone?' ':<br/>}<span>receptionist.</span></h1><p>Create a receptionist that feels made for your business, from the voice customers hear to the personality they remember.</p><button className="ns-primary" onClick={()=>setShowWelcome(false)}>Create a receptionist <ArrowRight size={16}/></button></div>
       </div>:stage<ROOM_STAGE?<>
-        <nav className="ns-chapters" aria-label="Voice characteristics">{CHARACTERISTICS.map((item,i)=><button key={item.key} disabled={i>stage} aria-current={stage===i?'step':undefined} onClick={()=>{clearTimeout(advance.current);setStage(i);}}><span>{String(i+1).padStart(2,'0')}</span>{item.label}{(item.key==='tone'?Object.keys(values.toneWeights||{}).length:values[item.key]?.length)?<Check size={11}/>:null}</button>)}</nav>
+        <nav className="ns-chapters" aria-label="Voice characteristics">{CHARACTERISTICS.map((item,i)=><button key={item.key} disabled={i>stage} aria-current={stage===i?'step':undefined} onClick={()=>{clearTimeout(advance.current);setStage(i);}}><span>{String(i+1).padStart(2,'0')}</span>{item.label}{(item.key==='tone'?Object.values(values.toneWeights||{}).some(weight=>Number(weight)>0):values[item.key]?.length)?<Check size={11}/>:null}</button>)}</nav>
         <motion.div layoutId="studio-primary-panel" className="ns-guided-space" transition={{duration:reducedMotion?0:.7,ease:EASE}}><div ref={guidedSurface} className="ns-guided-surface"><AnimatePresence mode="wait"><motion.div key={stage} className={`ns-guided ${CHARACTERISTICS[stage].control==='blend'?'is-blend':''}`} initial={{opacity:0,y:reducedMotion?0:18}} animate={{opacity:1,y:0}} exit={{opacity:0,y:reducedMotion?0:-12}} transition={{duration:reducedMotion?0:.4,ease:EASE}}>
            {stage===0&&!creationQuota?.capped?<nav className="ns-identity-slides" aria-label="Identity steps"><button type="button" className={!identityReady?'is-active':''} onClick={()=>setIdentityReady(false)}>Name</button><button type="button" className={identityReady?'is-active':''} disabled={!name.trim()} onClick={()=>setIdentityReady(true)}>Gender</button></nav>:null}
            <span className="ns-eyebrow">{stage===0?'IDENTITY':CHARACTERISTICS[stage].label} / VOICE DIRECTION</span>
-           <h1 ref={focusHeading} tabIndex={-1}>{stage===0&&identityReady?'Choose a\ngender.':CHARACTERISTICS[stage].title}</h1><p>{guidedHint}</p>
-           {stage===0&&!identityReady?(creationQuota===undefined?<div className="ns-age-name ns-creation-limit" role="status"><p>Checking your monthly allowance…</p></div>:creationQuota?.capped?<div className="ns-age-name ns-creation-limit" role="status"><span>MONTHLY CREATION LIMIT</span><p>You’ve used all {creationQuota.limit} monthly Audition creations. Your allowance resets next month.</p><a className="ns-primary" href="/pricing">Upgrade plan <ArrowRight size={14}/></a></div>:<label className="ns-age-name"><span>Name</span><div className="ns-identity-name-shell"><input aria-label="Name your receptionist" placeholder="Name your receptionist" value={name} disabled={busy||saving} onChange={e=>{touch();setName(e.target.value);}}/><button type="button" aria-label="Continue to gender" disabled={!name.trim()||busy||saving} onClick={()=>setIdentityReady(true)}><ArrowRight size={17}/></button></div></label>):null}
-          {stage===2?<AccentDna values={values} previewOption={previewOption}/>:null}
+           <h1 ref={focusHeading} tabIndex={-1}>{isPhone ? guidedTitle?.replaceAll('\n', ' ') : guidedTitle}</h1><p>{guidedHint}</p>
+           {stage===0&&!identityReady?(creationQuota===undefined?<div className="ns-age-name ns-creation-limit" role="status"><p>Checking your monthly allowance…</p></div>:creationQuota?.capped?<div className="ns-age-name ns-creation-limit" role="status"><span>MONTHLY CREATION LIMIT</span><p>You’ve used all {creationQuota.limit} monthly Audition creations. Your allowance resets next month.</p><a className="ns-primary" href="/pricing">Upgrade plan <ArrowRight size={14}/></a></div>:<label className="ns-age-name"><div className="ns-identity-name-shell"><input aria-label="Name your receptionist" placeholder="Name your receptionist" value={name} disabled={busy||saving} onChange={e=>{touch();setName(e.target.value);}}/><button type="button" aria-label="Continue to gender" disabled={!name.trim()||busy||saving} onClick={()=>setIdentityReady(true)}><ArrowRight size={17}/></button></div></label>):null}
+          {stage===2&&!mobileAccentStep?<AccentDna values={values} previewOption={previewOption}/>:null}
            {stage===0&&!identityReady?null:CHARACTERISTICS[stage].control==='blend'?<div className="ns-blend">{CHARACTERISTICS[stage].options.map((option,i)=>{
             const weight=values.toneWeights?.[option]??50;
             return <BlendChoice key={option} index={i} option={option} note={CHARACTERISTICS[stage].notes[i]} value={weight} active={values.tone===option} isPhone={isPhone} onPreview={()=>setPreviewOption({key:'tone',option})} onChange={amount=>blendTone(option,amount)}/>;
@@ -515,10 +537,10 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
       {room?<div className="ns-control-room ns-fade-in">
         {!isPhone && voiceInstruments}
         <div className="ns-writing" aria-busy={busy}>
-          <span className="ns-eyebrow">VOICE PROMPT</span><h1 tabIndex={-1} ref={focusHeading}>Describe the<br/><span>voice.</span></h1>
+          <span className="ns-eyebrow">VOICE PROMPT</span><h1 tabIndex={-1} ref={focusHeading}>Describe the{isPhone?' ':<br/>}<span>voice.</span></h1>
           <div className="ns-writing-scroll">
-            <label className="ns-description-label" htmlFor="studio-description">Voice prompt <span>{description.length} / 1000</span></label>
-            <textarea id="studio-description" className="ns-description" readOnly={busy} maxLength={1000} value={description} onChange={e=>{touch();setManual(e.target.value);}} spellCheck/>
+            <label className="ns-description-label" htmlFor="studio-description">Voice prompt {description.length>500?<span className="ns-description-remaining" aria-label={`${MAX_VOICE_PROMPT_LENGTH-description.length} characters left`}>{MAX_VOICE_PROMPT_LENGTH-description.length} characters left</span>:null}</label>
+            <textarea id="studio-description" className="ns-description" readOnly={busy} maxLength={MAX_VOICE_PROMPT_LENGTH} value={description} onChange={e=>{touch();setManual(e.target.value);}} spellCheck/>
             {manual!==null?<div className="ns-manual-note">Your writing is in control. Character choices won’t overwrite it.<button disabled={busy} onClick={()=>{touch();setManual(null);}}>Rebuild from choices</button></div>:null}
             <details className="ns-script" inert={busy?'':undefined}><summary>Audition script <ChevronDown size={14}/></summary><textarea aria-label="Audition script" value={previewText} maxLength={1000} placeholder={`Hello, thank you for calling ${businessName}. I’m here to help you find what you need. How can I make your day easier?`} onChange={e=>{touch();setPreviewText(e.target.value);}}/><small>{previewText.length} / 1000 characters · leave blank to auto-generate</small></details>
             {error?<p className="ns-error" role="alert">{error}</p>:null}
@@ -529,15 +551,21 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
         {isPhone && <>{voiceInstruments}{generateButton}</>}
       </div>:null}</LayoutGroup>
       {auditioning?<div className="ns-audition-layout ns-fade-in">
-        <div className="ns-audition-heading"><span className="ns-eyebrow"><Headphones size={13}/> VOICE OPTIONS</span><h1 ref={focusHeading} tabIndex={-1}>Review your<br/><span>voice.</span></h1><p>{previews.length} interpretations. One receptionist.<br/>Choose the one that fits.</p><button className="ns-text-button" disabled={busy||saving} onClick={()=>{audition.stop();setStage(ROOM_STAGE);}}><ArrowLeft size={14}/> Return to editing</button></div>
-        <div className="ns-auditions"><div className="ns-audition-list" role="group" aria-label="Generated voice auditions">{audition.tracks.map((track,i)=><div key={track.generated_voice_id} className={`ns-take ${selected?.generated_voice_id===track.generated_voice_id?'is-selected':''}`}>
-          <div className="ns-take-header"><span>AUDITION {String(i+1).padStart(2,'0')}</span><span>{Number(track.duration_secs||0).toFixed(1)}s</span></div>
+        <div className="ns-audition-heading"><span className="ns-eyebrow"><Headphones size={13}/> VOICE OPTIONS</span><h1 ref={focusHeading} tabIndex={-1}>Review your{isPhone?' ':<br/>}<span>voice.</span></h1><p>{previews.length} interpretations. One receptionist.<br/>Choose the one that fits.</p><button className="ns-text-button" disabled={busy||saving} onClick={()=>{audition.stop();setStage(ROOM_STAGE);}}><ArrowLeft size={14}/> Return to editing</button></div>
+        <div className="ns-auditions"><div className="ns-audition-list" role="group" aria-label="Generated voice auditions">{audition.tracks.map((track,i)=>{
+          const isSelected = selected?.generated_voice_id === track.generated_voice_id;
+          const selectVoice = <button className="ns-select-take" disabled={busy||saving} aria-pressed={isSelected} onClick={()=>{touch();setSelected(track);}}>{isSelected?<><Check size={13}/> Selected voice</>:'Choose this voice'}</button>;
+          return <div key={track.generated_voice_id} className={`ns-take ${isSelected?'is-selected':''}`}>
+          <div className="ns-take-header"><span>AUDITION {String(i+1).padStart(2,'0')}</span>{isPhone && selectVoice}<span>{Number(track.duration_secs||0).toFixed(1)}s</span></div>
           <div className="ns-take-player"><button aria-label={`${audition.playing===track.generated_voice_id?'Pause':'Play'} audition ${i+1}`} onClick={()=>audition.play(track)}>{audition.playing===track.generated_voice_id?<Pause size={21}/>:<Play size={21}/>}</button>
             {track.peaks.length?<IntercomVoiceLine enabled={audition.playing===track.generated_voice_id} level={audition.playing===track.generated_voice_id?track.peaks[Math.min(track.peaks.length-1,Math.floor(audition.progress*(track.peaks.length-1)))] : 0}/>:<span className="ns-footnote">Audio preview ready</span>}
-          </div><button className="ns-select-take" disabled={busy||saving} aria-pressed={selected?.generated_voice_id===track.generated_voice_id} onClick={()=>{touch();setSelected(track);}}>{selected?.generated_voice_id===track.generated_voice_id?<><Check size={13}/> Selected voice</>:'Choose this voice'}</button>
-        </div>)}</div>
-          <button className="ns-text-button" disabled={busy||saving} onClick={generate}><RotateCcw size={13}/>{busy?'Preparing new auditions…':'Audition another set'}</button>
-           <div className="ns-save"><button className="ns-primary" onClick={continueToPortraits} disabled={!selected||portraitBusy||saving||busy}>{portraitBusy?'Preparing their portrait…':'Continue to their portrait'} {portraitBusy?<span className="ns-busy-dot"/>:<ArrowRight size={15}/>}</button></div>
+          </div>{!isPhone && selectVoice}
+        </div>})}</div>
+          <div className="ns-audition-repeat">
+            <button className="ns-text-button" disabled={busy||saving} onClick={generate}><RotateCcw size={13}/>{busy?'Preparing new auditions…':'Audition another set'}</button>
+            {isPhone && remainingVoices !== null && remainingVoices < 10 && <span className="ns-audition-remaining" role="status">({remainingVoices} auditions left)</span>}
+          </div>
+           <div className="ns-save"><button className="ns-primary" onClick={continueToPortraits} disabled={!selected||portraitBusy||saving||busy}>{portraitBusy?'Preparing their portrait…':isPhone?'Continue':'Continue to their portrait'} {portraitBusy?<span className="ns-busy-dot"/>:<ArrowRight size={15}/>}</button></div>
            {error||audition.error?<p role="alert" className="ns-error">{error||audition.error}</p>:null}
          </div>
       </div>:null}
@@ -558,10 +586,10 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
         <div className="ns-receptionist-preview-card">
           <div className="ns-receptionist-preview-image"><img src={selectedPortrait?.data_url} alt="Selected receptionist portrait" /><div className="ns-receptionist-preview-image-wash" /></div>
            <div className="ns-receptionist-preview-body"><ReceptionistReviewDetails name={name} gender={generation?.values?.gender} age={generation?.values?.age} accent={accentSelections(generation?.values || {}).map(accentName).join(' · ')} personality={describeToneWeights(generation?.values?.toneWeights || {}) || generation?.values?.tone}/>
-            <div className="ns-receptionist-preview-actions"><button className="ns-text-button" disabled={saving} onClick={()=>setStage(PORTRAIT_STAGE)}><ArrowLeft size={14}/> Change portrait</button><button className="ns-primary" onClick={save} disabled={!name.trim()||saving||portraitBusy}>{saving?'Adding to your collection…':'Add to receptionist collection'}<ArrowRight size={15}/></button></div>{error?<p role="alert" className="ns-error">{error}</p>:null}</div>
+            <div className="ns-receptionist-preview-actions">{!isPhone&&<button className="ns-text-button" disabled={saving} onClick={()=>setStage(PORTRAIT_STAGE)}><ArrowLeft size={14}/> Change portrait</button>}<button className="ns-primary" onClick={save} disabled={!name.trim()||saving||portraitBusy}>{saving?(isPhone?'Hiring…':'Adding to your collection…'):isPhone?`Hire ${name.trim()}`:'Add to receptionist collection'}<ArrowRight size={15}/></button></div>{error?<p role="alert" className="ns-error">{error}</p>:null}</div>
         </div>
       </div>:null}
-      {complete?<div className="ns-complete"><span className="ns-eyebrow"><Check size={14}/> ADDED TO YOUR COLLECTION</span><h1 ref={focusHeading} tabIndex={-1}>Hello,<br/><span>{name}.</span></h1><p>Your receptionist and portrait are saved in your private collection.<br/>Open the collection and choose Hire when you're ready to add them to your team.</p><button className="ns-primary" onClick={()=>onOpenCatalog?.(saved?.created_receptionist_id)}>View your collection<ArrowRight size={16}/></button><button className="ns-text-button" onClick={onReturn}>Return to Team</button>{error?<p role="alert" className="ns-error">{error}</p>:null}</div>:null}
+      {complete?<div className="ns-complete"><span className="ns-eyebrow"><Check size={14}/> ADDED TO YOUR COLLECTION</span><h1 ref={focusHeading} tabIndex={-1}>Hello,{isPhone?' ':<br/>}<span>{name}.</span></h1><p>Your receptionist and portrait are saved in your private collection.<br/>Open the collection and choose Hire when you're ready to add them to your team.</p><button className="ns-primary" onClick={()=>onOpenCatalog?.(saved?.created_receptionist_id)}>View your collection<ArrowRight size={16}/></button><button className="ns-text-button" onClick={onReturn}>Return to Team</button>{error?<p role="alert" className="ns-error">{error}</p>:null}</div>:null}
     </>:null}
     <div hidden={mode!=='clone'}>{cloneToken?<Suspense fallback={<CubePreloader/>}><Clone embedded active={mode==='clone'} sessionToken={cloneToken} skipSplash onDirty={()=>markDirty('clone',true)} onComplete={()=>markDirty('clone',false)} onFinish={onReturn}/></Suspense>:mode==='clone'?<div className="ns-clone-entry"><span className="ns-eyebrow">YOUR VOICE. A NEW POSSIBILITY.</span><h1 ref={focusHeading} tabIndex={-1}>Already one<br/><span>of a kind.</span></h1><p>Bring your own voice into Audition. Review your consent, record or upload a sample, then shape your receptionist.</p>{creationQuota?.capped?<div className="ns-age-name ns-creation-limit" role="status"><span>MONTHLY CREATION LIMIT</span><p>You’ve used all {creationQuota.limit} monthly Audition creations. Your allowance resets next month.</p><a className="ns-primary" href="/pricing">Upgrade plan <ArrowRight size={14}/></a></div>:<button className="ns-primary" disabled={busy||creationQuota===undefined} onClick={beginClone}>{busy?'Preparing your session…':'Begin voice cloning'}<ArrowRight size={16}/></button>}<details className="ns-script"><summary>Continue an existing clone session <ChevronDown size={14}/></summary><label>Clone session link<input value={cloneLink} placeholder="Paste your Nodemere clone link" onChange={e=>{touch();setCloneLink(e.target.value);}}/></label><button className="ns-text-button" onClick={useCloneLink}>Continue session <ArrowRight size={13}/></button></details>{error?<p className="ns-error" role="alert">{error}</p>:null}</div>:null}</div>
     </div>

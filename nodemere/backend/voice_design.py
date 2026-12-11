@@ -17,7 +17,7 @@ from .audition_quota import reserve_creation, finish_creation, claim_generation
 
 class VoiceDesignRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    voice_description: str = Field(min_length=20, max_length=1000)
+    voice_description: str = Field(min_length=20, max_length=818)
     model_id: Literal["eleven_multilingual_ttv_v2", "eleven_ttv_v3"] = "eleven_ttv_v3"
     text: Optional[str] = Field(default=None, min_length=100, max_length=1000)
     auto_generate_text: bool = False
@@ -73,6 +73,18 @@ def verify_ticket(ticket, owner_id, secret, now=None):
 
 
 PREVIEW_OUTPUT_FORMAT = 'mp3_44100_128'
+VOICE_AUDIO_QUALITY_GUIDANCE = (
+    "Avoid deep radio-style resonance, exaggerated confidence, or polished narration. "
+    "Pristine, intimate studio-quality audio with natural vocal detail and no noise, echo, or distortion."
+)
+
+
+def _provider_voice_description(description: str) -> str:
+    """Add server-only audio guidance while staying within ElevenLabs' limit."""
+    separator = " "
+    max_user_description = 1000 - len(separator) - len(VOICE_AUDIO_QUALITY_GUIDANCE)
+    customer_description = description.rstrip()[:max_user_description].rstrip()
+    return f"{customer_description}{separator}{VOICE_AUDIO_QUALITY_GUIDANCE}"
 
 def provider_post(path, payload, api_key, params=None):
     if not api_key:
@@ -111,6 +123,7 @@ def provider_post(path, payload, api_key, params=None):
 
 def design_voice(payload, *, api_key, owner_id, generation_id=None):
     body = payload.model_dump(exclude_none=True)
+    body["voice_description"] = _provider_voice_description(payload.voice_description)
     if payload.gender:
         body["gender"] = payload.gender.lower()
     if payload.auto_generate_text:
@@ -207,7 +220,7 @@ def save_voice(payload, *, db, api_key, owner_id, business_id, plan="free"):
         finish_creation(db, owner_id, business_id, candidate["id"], False)
         raise
     try:
-        voice = provider_post("", {"voice_name": payload.voice_name, "voice_description": voice_description,
+        voice = provider_post("", {"voice_name": payload.voice_name, "voice_description": _provider_voice_description(voice_description),
                                    "generated_voice_id": candidate["id"],
                                    "gender": payload.gender.lower() if payload.gender else None}, api_key)
     except HTTPException as error:

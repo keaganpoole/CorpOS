@@ -81,6 +81,10 @@ twilio_voice_webhook_url = os.environ.get("TWILIO_VOICE_WEBHOOK_URL")
 # --- OpenAI Configuration ---
 openai_api_key = os.environ.get("OPENAI_API_KEY")
 openai_assistant_id = os.environ.get("OPENAI_ASSISTANT_ID")
+openrouter_api_key = os.environ.get("OPENROUTER_API_KEY")
+audition_portrait_preset = os.environ.get(
+    "OPENROUTER_AUDITION_PORTRAIT_PRESET", "@preset/audition-portraits"
+)
 elevenlabs_webhook_secret = os.environ.get("ELEVENLABS_WEBHOOK_SECRET")
 elevenlabs_api_key = os.environ.get("ELEVENLABS_API_KEY")
 elevenlabs_agent_id_inbound = os.environ.get("ELEVENLABS_AGENT_ID_INBOUND")
