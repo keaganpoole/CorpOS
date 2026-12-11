@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import useDashboardViewport, { useMediaQuery } from '../hooks/useDashboardViewport';
+import { formatMobileDateTime, formatMobileDuration } from '../lib/mobilePresentation';
 import { motion } from 'framer-motion';
 import {
   AlertCircle,
@@ -335,7 +336,7 @@ function CallLogsLoader() {
   );
 }
 
-function CallCard({ call, selected, checked, onClick, onToggleSelect, onToggleFavorite, onDelete, now }) {
+function CallCard({ call, selected, checked, onClick, onToggleSelect, onToggleFavorite, onDelete, now, isPhone }) {
   return (
     <div
       onClick={onClick}
@@ -418,25 +419,25 @@ function CallCard({ call, selected, checked, onClick, onToggleSelect, onToggleFa
         />
       </div>
       <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
+        <div className="call-record-identity min-w-0">
           <div className="flex items-center gap-2">
             <h3 className="truncate text-[15px] font-bold text-white">{call.name}</h3>
           </div>
-          <div className="mt-1 flex items-center gap-1.5 text-[12px] text-zinc-500">
+          <div className="call-record-phone mt-1 flex items-center gap-1.5 text-[12px] text-zinc-500">
             <DirectionIcon direction={call.direction} compact gradient />
             <span className="font-medium text-zinc-400">{call.phone}</span>
           </div>
         </div>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-zinc-500">
+      <div className="call-record-metadata mt-3 flex flex-wrap items-center gap-2 text-[11px] text-zinc-500">
         <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.03] px-2 py-1">
           <Timer size={11} />
-          {formatCallDuration(call.duration)}
+          {isPhone ? formatMobileDuration(call.duration) : formatCallDuration(call.duration)}
         </span>
         <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.03] px-2 py-1">
           <Clock size={11} />
-          {formatCallTime(call.time, now)}
+          {isPhone ? formatMobileDateTime(call.time, { now }) || 'Unknown time' : formatCallTime(call.time, now)}
         </span>
       </div>
     </div>
@@ -455,7 +456,7 @@ function TranscriptBubble({ entry, receptionistAvatar, receptionistName, custome
   }, [receptionistAvatar]);
 
   return (
-    <div className={cn('flex items-center gap-3', isReceptionist ? 'justify-end' : 'justify-start')}>
+    <div className={cn('call-transcript-message flex items-center gap-3', isReceptionist ? 'justify-end' : 'justify-start')}>
       {!isReceptionist && (
         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/[0.08] bg-zinc-800 text-[11px] font-bold text-zinc-300">
           {initial}
@@ -464,7 +465,7 @@ function TranscriptBubble({ entry, receptionistAvatar, receptionistName, custome
       <div className={cn('flex max-w-[74%] flex-col', isReceptionist ? 'items-end' : 'items-start')}>
         <div
           className={cn(
-            'rounded-2xl px-4 py-3 text-[13px] leading-6 shadow-[0_12px_30px_rgba(0,0,0,0.18)]',
+            'call-transcript-bubble rounded-2xl px-4 py-3 text-[13px] leading-6 shadow-[0_12px_30px_rgba(0,0,0,0.18)]',
             isReceptionist
               ? 'rounded-br-md text-white'
               : 'rounded-bl-md text-white'
@@ -540,7 +541,7 @@ function AudioStrip({ call, now }) {
   };
 
   return (
-    <div className="rounded-xl bg-white/[0.035] px-3 py-3">
+    <div className="call-detail-audio rounded-xl bg-white/[0.035] px-3 py-3">
       {playbackError && <p role="alert" className="mb-2 text-xs text-red-300">{playbackError}</p>}
       {hasAudio ? (
         <div className="flex items-center gap-3">
@@ -567,7 +568,7 @@ function AudioStrip({ call, now }) {
                   }
                   audioPlayer.seek(nextProgress * duration);
                 }}
-                className="relative h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-white/[0.08]"
+                className="call-audio-seek relative h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-white/[0.08]"
                 aria-label="Seek call recording"
               >
                 <span className="absolute inset-y-0 left-0 rounded-full bg-zinc-200 transition-[width]" style={{ width: progressPercent }} />
@@ -585,7 +586,7 @@ function AudioStrip({ call, now }) {
           </div>
           <div className="h-1.5 min-w-0 flex-1 rounded-full bg-white/[0.06]" />
           <div className="w-[76px] text-right text-[11px] font-medium tabular-nums text-zinc-700">
-            {formatCallDuration(call.duration)}
+            {isPhone ? formatMobileDuration(call.duration) : formatCallDuration(call.duration)}
           </div>
         </div>
       )}
@@ -593,7 +594,31 @@ function AudioStrip({ call, now }) {
   );
 }
 
+function CallSummary({ summary, isPhone }) {
+  const paragraph = useRef(null);
+  const [expanded, setExpanded] = useState(false);
+  const [long, setLong] = useState(false);
+
+  useEffect(() => {
+    if (!isPhone) return undefined;
+    const element = paragraph.current;
+    const measure = () => setLong(element.scrollHeight > parseFloat(getComputedStyle(element).lineHeight) * 3 + 1);
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    measure();
+    return () => observer.disconnect();
+  }, [isPhone, summary]);
+
+  return (
+    <div className="call-detail-summary w-full" data-expanded={expanded}>
+      <p ref={paragraph} className="w-full text-[13px] leading-6 text-zinc-400">{summary}</p>
+      {isPhone && long && <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? 'Show Less' : 'Show More'}</button>}
+    </div>
+  );
+}
+
 export default function CallLogsPage({ onToolbarMetaChange = null }) {
+  const { isPhone } = useDashboardViewport();
   const isSinglePane = useMediaQuery('(max-width: 1279px)');
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
@@ -925,6 +950,7 @@ export default function CallLogsPage({ onToolbarMetaChange = null }) {
                   onToggleFavorite={handleToggleFavorite}
                   onDelete={(callId) => openDeleteModal([callId])}
                   now={timeNow}
+                  isPhone={isPhone}
                 />
               </div>
             ))}
@@ -942,34 +968,35 @@ export default function CallLogsPage({ onToolbarMetaChange = null }) {
           </div>
         </aside>
 
-        <section className="relative flex min-h-0 flex-col after:pointer-events-none after:absolute after:bottom-0 after:left-0 after:right-0 after:h-px after:bg-white/[0.05]">
-          {isSinglePane && <button type="button" className="call-mobile-back" onClick={() => setMobileDetailOpen(false)}><ArrowLeft size={18} />All calls</button>}
+        <section className="call-detail-pane relative flex min-h-0 flex-col after:pointer-events-none after:absolute after:bottom-0 after:left-0 after:right-0 after:h-px after:bg-white/[0.05]">
+          {isSinglePane && (!isPhone || transcriptLoading || !selectedCall) && <button type="button" className="call-mobile-back" onClick={() => setMobileDetailOpen(false)}><ArrowLeft size={18} />All calls</button>}
           {transcriptLoading ? (
             <CallLogsLoader />
           ) : selectedCall ? (
             <>
           <div className="call-detail-header shrink-0 px-5 pb-5 pt-8 sm:px-6 sm:pb-6 sm:pt-8">
-            <div className="flex flex-col gap-5">
-              <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+            <div className="call-detail-content flex flex-col gap-5">
+              <div className="call-detail-content flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
                 <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="call-detail-title flex flex-wrap items-center gap-2">
+                    {isPhone && <button type="button" className="call-mobile-back" onClick={() => setMobileDetailOpen(false)}><ArrowLeft size={16} />All calls</button>}
                     <h3 className="text-[24px] font-black leading-none text-white">{selectedCall.name}</h3>
                     <span className="inline-flex items-center gap-1.5">
                       <span className="rounded-full bg-white/[0.045] px-2 py-1 text-[11px] text-zinc-300">{selectedCall.purpose}</span>
                     </span>
                   </div>
-                  <div className="mt-3 flex flex-wrap items-center gap-3 text-[12px] text-zinc-500">
+                  <div className="call-detail-metadata mt-3 flex flex-wrap items-center gap-3 text-[12px] text-zinc-500">
                     <span className="inline-flex items-center gap-1.5">
                       <DirectionIcon direction={selectedCall.direction} compact gradient />
                       <span className="font-medium text-zinc-400">{selectedCall.phone}</span>
                     </span>
                     <span className="inline-flex items-center gap-1.5">
                       <Clock size={13} />
-                      {formatCallTime(selectedCall.time, timeNow)}
+                      {isPhone ? formatMobileDateTime(selectedCall.time, { now: timeNow }) || 'Unknown time' : formatCallTime(selectedCall.time, timeNow)}
                     </span>
                     <span className="inline-flex items-center gap-1.5">
                       <Timer size={13} />
-                      {formatCallDuration(selectedCall.duration)}
+                      {isPhone ? formatMobileDuration(selectedCall.duration) : formatCallDuration(selectedCall.duration)}
                     </span>
                   </div>
                 </div>
@@ -977,11 +1004,7 @@ export default function CallLogsPage({ onToolbarMetaChange = null }) {
                   <AudioStrip call={selectedCall} now={timeNow} />
                 </div>
               </div>
-              <div className="w-full">
-                <p className="w-full text-[13px] leading-6 text-zinc-400">
-                  {selectedCall.summary}
-                </p>
-              </div>
+              <CallSummary key={selectedCall.id} summary={selectedCall.summary} isPhone={isPhone} />
             </div>
           </div>
 
@@ -993,7 +1016,7 @@ export default function CallLogsPage({ onToolbarMetaChange = null }) {
                   initial={{ opacity: 0, y: 8 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.24 }}
-                  className="mx-auto flex max-w-[860px] flex-col gap-4"
+                  className="call-transcript-list mx-auto flex max-w-[860px] flex-col gap-4"
                 >
                   {selectedCall.transcript.length > 0 ? (
                     selectedCall.transcript.map((entry, index) => (

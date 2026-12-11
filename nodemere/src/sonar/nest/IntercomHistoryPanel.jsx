@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowLeft, MessageCircle, Search, Trash2, X } from 'lucide-react';
 import { api } from '../lib/api';
+import { useMediaQuery, PHONE_QUERY } from '../hooks/useDashboardViewport';
+import { formatMobileDateTime } from '../lib/mobilePresentation';
 
 const formatTime = (value) => {
   const date = new Date(value);
@@ -22,6 +24,8 @@ const normalizeText = (value) => String(value || '')
 const displayText = (value, fallback = '') => normalizeText(value) || fallback;
 
 export default function IntercomHistoryPanel({ open, onClose, businessAvatar = '' }) {
+  const isPhone = useMediaQuery(PHONE_QUERY);
+  const formatConversationTime = isPhone ? formatMobileDateTime : formatTime;
   const [query, setQuery] = useState('');
   const [conversations, setConversations] = useState([]);
   const [selected, setSelected] = useState(null);
@@ -133,7 +137,7 @@ export default function IntercomHistoryPanel({ open, onClose, businessAvatar = '
                 <div className="intercom-history-detail">
                   {selected.summary && normalizeText(selected.summary) && <p className="intercom-history-summary">{normalizeText(selected.summary)}</p>}
                   <div className="intercom-history-transcript">
-                    <time className="intercom-history-timestamp">{formatTime(selected.started_at || selected.created_at)}</time>
+                    <time className="intercom-history-timestamp">{formatConversationTime(selected.started_at || selected.created_at)}</time>
                     {(selected.transcript || []).map((item, index) => (
                       (() => {
                         const isReceptionist = item.role !== 'user';
@@ -174,7 +178,7 @@ export default function IntercomHistoryPanel({ open, onClose, businessAvatar = '
                         <strong>{displayText(item.title || item.receptionist_name, 'Conversation')}</strong>
                         <span>{displayText(item.summary, 'Conversation saved')}</span>
                       </span>
-                      <time>{formatTime(item.started_at || item.created_at)}</time>
+                      <time>{formatConversationTime(item.started_at || item.created_at)}</time>
                     </button>
                   ))}
                 </div>

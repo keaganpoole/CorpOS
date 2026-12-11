@@ -1,20 +1,23 @@
 import React from 'react';
 import { ChevronDown, Copy } from 'lucide-react';
+import SettingsToggle from './SettingsToggle';
 
 const quarterHours = Array.from({ length: 97 }, (_, index) => index / 4);
 const timeLabel = (hour) => hour === 24 ? '12:00 AM (end)' : `${Math.floor(hour) % 12 || 12}:${String(Math.round(hour % 1 * 60)).padStart(2, '0')} ${hour >= 12 ? 'PM' : 'AM'}`;
 
 // Presentation only. Parent callbacks retain the existing schedule validation,
 // warning dialogs, plan restrictions, and persistence behavior.
-export default function MobileSchedule({ days, tracksFor, onToggleDay, onToggleTrack, onRange, onCopy, totals }) {
-  return <div className="mobile-schedule">
+export default function MobileSchedule({ days, tracksFor, onToggleDay, onToggleTrack, onRange, onCopy, totals, dayEnabled }) {
+  const compactDayHeader = Boolean(dayEnabled);
+  return <div className={compactDayHeader ? 'mobile-schedule mobile-hours-schedule' : 'mobile-schedule'}>
     {days.map((day, index) => {
       const tracks = tracksFor(day);
       const enabled = tracks.some((track) => track.enabled);
-      return <details key={day} open={index === 0}>
+      const copy = <button type="button" className={compactDayHeader ? 'mobile-hours-copy' : undefined} onClick={() => onCopy(day)} aria-label={`Copy ${day} schedule to all days`}><Copy size={15} />Copy to all</button>;
+      const details = <details key={day} open={index === 0}>
         <summary><span>{day}<small>{enabled ? tracks.filter((track) => track.enabled).map((track) => track.label).join(' · ') : 'Closed'}</small></span><ChevronDown size={18} /></summary>
         <div className="mobile-schedule-day">
-          <div className="mobile-schedule-actions"><button type="button" onClick={() => onToggleDay(day)} aria-pressed={enabled}>{enabled ? 'Disable day' : 'Enable day'}</button><button type="button" onClick={() => onCopy(day)} aria-label={`Copy ${day} schedule to all days`}><Copy size={15} />Copy to all</button></div>
+          {!compactDayHeader && <div className="mobile-schedule-actions"><button type="button" onClick={() => onToggleDay(day)} aria-pressed={enabled}>{enabled ? 'Disable day' : 'Enable day'}</button>{copy}</div>}
           {tracks.map((track) => {
             const options = [...new Set([...quarterHours, track.start, track.end])].sort((a, b) => a - b);
             return <div key={track.id} className="mobile-schedule-track">
@@ -27,6 +30,15 @@ export default function MobileSchedule({ days, tracksFor, onToggleDay, onToggleT
           })}
         </div>
       </details>;
+      return compactDayHeader ? (
+        <div className="mobile-hours-day" key={day}>
+          {details}
+          <div className="mobile-hours-actions">
+            {copy}
+            <SettingsToggle label={`${day} schedules`} value={dayEnabled(day)} onChange={() => onToggleDay(day)} />
+          </div>
+        </div>
+      ) : details;
     })}
     <p className="mobile-schedule-totals">{totals}</p>
   </div>;

@@ -1,0 +1,125 @@
+@media (max-width: 767px) {
+  body[data-nodemere-responsive="true"] .responsive-choice-dialog .ns-office.ns-choice-modal .ns-choice-modal-content .ns-choice-card {
+    min-height: clamp(180px, 28dvh, 218px);
+    padding: 17px 20px 15px !important;
+  }
+
+  .responsive-choice-dialog .ns-office.ns-choice-modal .ns-choice-card-title { margin-top: 16px; font-size: 34px; }
+  .responsive-choice-dialog .ns-office.ns-choice-modal .ns-choice-card-copy { margin-top: 7px; }
+  .responsive-choice-dialog .ns-office.ns-choice-modal .ns-choice-card-action { min-height: 31px; padding-top: 9px; font-size: 12px; }
+  .responsive-choice-dialog .ns-choice-card-decoration :is(.ns-choice-face-background, .ns-choice-catalog-video) { filter: grayscale(1); }
+
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office.is-studio:not(.is-office-clone) {
+    --phone-return-height: calc(40px + env(safe-area-inset-top));
+    --phone-studio-header: calc(var(--phone-return-height) + 38px);
+  }
+
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-studio:not(.is-clone) .ns-topbar {
+    height: var(--phone-return-height);
+    min-height: var(--phone-return-height);
+    padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left));
+  }
+
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-studio .ns-audition-guide {
+    position: sticky;
+    top: var(--phone-return-height);
+    flex-shrink: 0;
+    width: 100%;
+    min-height: 38px;
+    margin: 0;
+    padding: 0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
+    gap: 6px;
+    transform: none;
+    background: #080808f5;
+  }
+
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-studio .ns-audition-guide button {
+    flex: 1 0 auto;
+    min-height: 38px;
+    padding: 0 2px;
+    color: #a1a1aa;
+    font-size: 9px;
+    white-space: nowrap;
+  }
+
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-audition-guide button[data-complete="true"] { color: #d4d4d8; }
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-audition-guide button:disabled { color: #87878f; }
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-audition-guide button[aria-current="step"] {
+    border-bottom-color: #e4e4e7;
+    color: #f4f4f5;
+    opacity: 1;
+  }
+
+  .mobile-keyboard-open .sonar-dashboard-shell[data-responsive="true"] .ns-office.is-studio:not(.is-office-clone) {
+    --phone-face-height: clamp(48px, 12dvh, 90px);
+  }
+
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-studio.is-mobile-guided .ns-decisions > button {
+    min-height: 50px;
+    padding: 5px 23px 5px 0;
+    border-bottom-color: var(--ns-hairline);
+  }
+
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-studio.is-mobile-guided .ns-decisions > button > span { font-size: 16px; line-height: 1.25; }
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-decisions > button small { margin-top: 2px; }
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-accent-choice { border-bottom-color: var(--ns-hairline); }
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-accent-choice .ns-accent-main {
+    min-height: 51px;
+    padding: 5px 21px 5px 0;
+  }
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-accent-choice .ns-accent-main > span { font-size: 16px; line-height: 1.2; }
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-accent-main small { margin-top: 2px; }
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-inline-subaccents { margin-inline-start: 0; }
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-inline-subaccents button { position: relative; min-height: 28px; padding-inline-end: 13px; overflow-wrap: anywhere; }
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-inline-subaccents button.is-selected { text-shadow: none; transform: none; }
+
+  .ns-choice-check {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 2px;
+    margin-block: auto;
+    color: #fff;
+    pointer-events: none;
+  }
+  .ns-choice-check-small { width: 11px; height: 11px; inset-inline-end: 0; }
+  .ns-choice-check path { stroke-dasharray: 1; animation: ns-draw-choice-check 200ms ease-out both; }
+
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-guided.is-blend .ns-blend-row {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: 10px;
+    padding: 2px 0;
+    transform: none;
+  }
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-blend-name { min-height: 42px; }
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-blend-row input[type="range"] { min-width: 0; height: 42px; }
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-blend-row output { display: none; }
+
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-writing textarea.ns-description {
+    font-size: 16px;
+    font-size-adjust: .47;
+    line-height: 1.45;
+  }
+
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-control-room .ns-instrument-wrap { width: 100%; }
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-control-room .ns-instrument { padding: 14px 16px 10px; }
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-instrument h2 { margin: 0 0 10px; }
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-instrument .ns-range { margin: 7px 0 10px; }
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-instrument .ns-range input { height: 24px; margin: 4px 0 1px; }
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-instrument .ns-revisit { margin-top: 10px; padding-top: 8px; }
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-revisit > button {
+    min-height: 39px;
+    padding: 5px 0;
+    gap: 12px;
+  }
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-revisit > button > b { min-width: 0; overflow-wrap: anywhere; }
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-mobile-generate { order: 3; width: 100%; }
+}
+
+@keyframes ns-draw-choice-check {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+
+@media (max-width: 767px) and (prefers-reduced-motion: reduce) {
+  .ns-choice-check path { animation: none; }
+}

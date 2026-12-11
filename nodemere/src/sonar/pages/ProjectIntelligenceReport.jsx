@@ -337,7 +337,7 @@ export default function ProjectIntelligenceReport({ publicView = false }) {
   }
 
   if (loading) {
-    return <div className={`${publicView ? 'min-h-screen w-full' : 'h-full'} flex items-center justify-center bg-[#020202] text-zinc-500`}><div className="flex items-center justify-center"><CubePreloader size={28} /></div></div>;
+    return <div className={`${publicView ? 'min-h-screen w-full' : 'project-report-loader h-full'} flex items-center justify-center bg-[#020202] text-zinc-500`}><div className="flex items-center justify-center"><CubePreloader size={28} /></div></div>;
   }
 
   if (!report) {

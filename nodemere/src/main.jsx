@@ -4,6 +4,7 @@ import ReactDOM from 'react-dom/client'
 import App from './App.jsx'
 import './index.css'
 import colors from '../color.js';
+import { trackMobileViewport } from './sonar/lib/mobileViewport.js';
 
 colors.forEach(color => {
   document.documentElement.style.setProperty(`--${color.name}`, color.hex);
@@ -29,6 +30,7 @@ const setAppHeight = () => {
 setAppHeight();
 window.addEventListener('resize', setAppHeight);
 window.visualViewport?.addEventListener('resize', setAppHeight);
+trackMobileViewport();
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>

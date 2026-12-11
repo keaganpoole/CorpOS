@@ -1,3 +1,5 @@
+import { formatMobileDateTime } from './mobilePresentation.js';
+
 // Presentation helpers shared by the mobile CRM views. Keep record values intact.
 export const optionFor = (option) => option != null && typeof option === 'object'
   ? { value: option.value ?? option.id, label: option.label ?? option.display_name ?? option.name ?? option.value ?? option.id }
@@ -18,7 +20,9 @@ export const formatValue = (value, field) => {
   if (field.type === 'timestamp' || field.type === 'date') {
     const date = new Date(field.type === 'date' ? `${value}T12:00:00` : value);
     if (Number.isNaN(date.getTime())) return String(value);
-    return field.type === 'date' ? date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : date.toLocaleString();
+    return field.type === 'date'
+      ? date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })
+      : formatMobileDateTime(date, { includeYear: true });
   }
   if (field.type === 'time') {
     const [h, m] = String(value).split(':');

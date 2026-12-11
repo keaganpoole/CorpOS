@@ -1,5 +1,4 @@
-/* Second responsive pass: all overrides are confined to phones and dashboard opt-in.
-   No public page, Scenarios, tablet, or desktop selectors are changed here. */
+/* Dashboard phone styles. */
 @media (max-width: 767px) {
   .responsive-choice-dialog > .fixed.inset-0 {
     background: rgba(0, 0, 0, 0.9) !important;
@@ -25,6 +24,9 @@
     padding: 0 !important;
     pointer-events: none;
   }
+  .mobile-keyboard-open .dashboard-mobile-viewport-loader,
+  .mobile-keyboard-open .sonar-dashboard-shell :is(.tasks-empty-container, .ns-office-loading) .circle-preloader,
+  .mobile-keyboard-open .project-report-loader { visibility: hidden; }
 
   .sonar-dashboard-shell[data-responsive="true"] *,
   .sonar-dashboard-shell[data-responsive="true"] *::before,
@@ -136,13 +138,8 @@
   .sonar-dashboard-shell[data-responsive="true"] .mobile-team-slide .team-receptionist-card > div:last-child > * + * { margin-top: 8px; }
   .sonar-dashboard-shell[data-responsive="true"] .mobile-team-slide .team-receptionist-card .grid-cols-2 { gap: 12px 20px; }
   .sonar-dashboard-shell[data-responsive="true"] .mobile-team-slide .team-receptionist-card .grid-cols-2 p { margin-bottom: 6px; font-size: 9px; color: #777780; }
-  .sonar-dashboard-shell[data-responsive="true"] .mobile-team-slide .team-receptionist-card h3 { font-size: 18px; line-height: 1.15; }
   .sonar-dashboard-shell[data-responsive="true"] .mobile-team-slide .team-receptionist-card .origin-left button { font-size: 13px; }
   .sonar-dashboard-shell[data-responsive="true"] .mobile-team-slide .team-receptionist-card .team-receptionist-metrics { display: none; }
-  .sonar-dashboard-shell[data-responsive="true"] .mobile-team-slide .team-receptionist-card button[aria-label="Delete receptionist"],
-  .sonar-dashboard-shell[data-responsive="true"] .mobile-team-slide .team-receptionist-card button[aria-label="Remove from team"] { width: 24px; height: 24px; opacity: 1; }
-  .sonar-dashboard-shell[data-responsive="true"] .mobile-team-slide .team-receptionist-card button[aria-label="Delete receptionist"] svg,
-  .sonar-dashboard-shell[data-responsive="true"] .mobile-team-slide .team-receptionist-card button[aria-label="Remove from team"] svg { width: 11px; height: 11px; }
   .mobile-team-paging { display: flex; flex-shrink: 0; height: 38px; align-items: center; justify-content: center; gap: 14px; color: #92929c; font-size: 12px; font-variant-numeric: tabular-nums; }
   .mobile-team-paging button { width: 40px; height: 38px; display: grid; place-items: center; }
   .mobile-team-paging button:disabled { opacity: .25; }
@@ -162,8 +159,7 @@
   .mobile-records-toolbar { padding: 10px 16px; }
   .mobile-records-heading { margin-bottom: 8px; }
   .mobile-records-heading > span { font-size: 11px; }
-  .sonar-dashboard-shell[data-responsive="true"] .mobile-records[data-kind="person"] .mobile-records-search input { height: 38px; }
-  .sonar-dashboard-shell[data-responsive="true"] .mobile-records[data-kind="person"] .mobile-records-search input,
+  .sonar-dashboard-shell[data-responsive="true"] .mobile-records .mobile-records-search input { height: 38px; }
   .sonar-dashboard-shell[data-responsive="true"] .schedule-call-dialog .schedule-call-fields :is(input, textarea).schedule-call-text-input {
     font-family: Inter, system-ui, sans-serif;
     font-size: 14px !important;
@@ -173,9 +169,34 @@
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
   }
-  .sonar-dashboard-shell[data-responsive="true"] .mobile-records[data-kind="person"] .mobile-records-search input::placeholder { font-size: 13px; }
-  .sonar-dashboard-shell[data-responsive="true"] .mobile-records[data-kind="appointment"] .mobile-records-search input { height: 38px; font-size: 14px !important; }
-  .sonar-dashboard-shell[data-responsive="true"] .mobile-records[data-kind="appointment"] .mobile-records-search input::placeholder { font-size: 13px; }
+  :is(.sonar-dashboard-shell[data-responsive="true"], body[data-nodemere-responsive="true"] :is(.responsive-dialog, .dashboard-mobile-sheet, .nest-overlay)) input[placeholder^="Search " i] {
+    font-family: Inter, system-ui, sans-serif;
+    /* Keep the apparent 14px text size with a 16px computed size for iOS focus. */
+    font-size: 16px !important;
+    font-size-adjust: .48;
+    font-weight: 400;
+    letter-spacing: normal;
+    color: #e4e4e7;
+  }
+  :is(.sonar-dashboard-shell[data-responsive="true"], body[data-nodemere-responsive="true"] :is(.responsive-dialog, .dashboard-mobile-sheet, .nest-overlay)) input[placeholder^="Search " i]::placeholder {
+    font-size: 13px !important;
+    font-size-adjust: none;
+    font-weight: 400;
+    color: #92929c;
+    opacity: 1;
+  }
+  .sonar-dashboard-shell[data-responsive="true"] .schedule-call-dialog .schedule-call-fields textarea.schedule-call-prompt-box,
+  .sonar-dashboard-shell[data-responsive="true"] .schedule-call-dialog .schedule-call-when .schedule-call-clock-value {
+    font-size: 13px !important;
+    font-weight: 400;
+  }
+  .sonar-dashboard-shell[data-responsive="true"] .schedule-call-dialog .schedule-call-fields textarea.schedule-call-prompt-box::placeholder {
+    font-size: 13px;
+    font-size-adjust: none;
+  }
+  .sonar-dashboard-shell[data-responsive="true"] .schedule-call-dialog .schedule-call-when :is(input[type="date"], input[type="time"]) {
+    font-weight: 400;
+  }
   .mobile-records-search button { min-height: 38px; width: 36px; }
   .mobile-records-controls { margin-top: 8px; gap: 6px; }
   .mobile-records-controls button { min-height: 36px; font-size: 11px; border-radius: 8px; }
@@ -183,8 +204,6 @@
   .mobile-records-add-actions.has-field-action { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mobile-records-add-actions button { display: flex; min-width: 0; min-height: 40px; align-items: center; justify-content: center; border: 1px solid #ffffff12; border-radius: 10px; background: #ffffff05; color: #c4c4ca; font-size: 11px; font-weight: 600; }
   .mobile-records-add-actions button:hover { border-color: #ffffff24; background: #ffffff0a; color: #f4f4f5; }
-  .mobile-records-add-actions .mobile-records-add-person { border-color: transparent; background: linear-gradient(#0d0d0f, #0d0d0f) padding-box, linear-gradient(90deg, var(--brandGradientStart), var(--brandGradientEnd)) border-box; color: #dddde3; }
-  .mobile-records-add-actions .mobile-records-add-person:hover { background: linear-gradient(#151518, #151518) padding-box, linear-gradient(90deg, var(--brandGradientStart), var(--brandGradientEnd)) border-box; }
   .mobile-records-list { padding-bottom: 0; }
   .mobile-records-list:has(.mobile-record-card) { padding-bottom: var(--phone-nav-clearance); }
   .mobile-records-empty > :is(p, span) { margin: 0; }
@@ -279,12 +298,19 @@
   body[data-nodemere-responsive="true"] .responsive-dialog :is(input, select, textarea) { box-sizing: border-box; max-width: 100%; min-width: 0; }
   body[data-nodemere-responsive="true"] .report-problem-modal > section { max-width: 380px; border-radius: 22px; }
   body[data-nodemere-responsive="true"] .report-problem-modal > section > .relative.p-7 { padding: 20px; }
-  body[data-nodemere-responsive="true"] .report-problem-modal h2 { font-size: 19px; }
+  body[data-nodemere-responsive="true"] .report-problem-modal h2 { font-size: 17px; }
   body[data-nodemere-responsive="true"] .report-problem-modal .mb-3,
   body[data-nodemere-responsive="true"] .report-problem-modal h2 + p { display: none; }
   body[data-nodemere-responsive="true"] .report-problem-modal form > div { margin-top: 16px; padding-top: 12px; }
   body[data-nodemere-responsive="true"] .report-problem-modal form > div:first-child { padding-top: 0; }
-  body[data-nodemere-responsive="true"] .report-problem-modal textarea { height: 104px; padding: 10px; line-height: 1.45; }
+  body[data-nodemere-responsive="true"] .report-problem-modal textarea { height: 104px; padding: 10px; font-size: 16px; font-size-adjust: .45; line-height: 1.4; }
+  body[data-nodemere-responsive="true"] .report-problem-modal textarea::placeholder { font-size: 13px; font-size-adjust: none; }
+  body[data-nodemere-responsive="true"] .report-problem-modal label[for="problem-description"] { font-size: 10px; }
+  body[data-nodemere-responsive="true"] .report-problem-modal label[for="problem-impact"],
+  body[data-nodemere-responsive="true"] .report-problem-modal form .items-end > span,
+  body[data-nodemere-responsive="true"] .report-problem-modal form .feedback-range + div { font-size: 11px; }
+  body[data-nodemere-responsive="true"] .report-problem-modal h3 { font-size: 22px; }
+  body[data-nodemere-responsive="true"] .report-problem-modal h3 + p { font-size: 13px; }
   body[data-nodemere-responsive="true"] .report-problem-modal .feedback-range { margin-top: 14px; }
   body[data-nodemere-responsive="true"] .report-problem-modal .min-h-\[300px\] { min-height: 200px; padding: 20px 0 0; }
   .sonar-dashboard-shell[data-responsive="true"] .settings-page-scope > header { padding: 10px 16px 6px; }
@@ -311,7 +337,7 @@
   .mobile-usage-summary dl > div { min-height: 34px; font-size: 12px; }
   .mobile-usage-summary dt { color: #92929c; }
   .mobile-usage-summary p { font-size: 12px; line-height: 1.5; color: #fda4af; }
-  .mobile-call-audio-lines { height: 30px; max-width: 150px; margin: 0 auto 2px; }
+  .mobile-call-audio-lines { height: 12px; max-width: 116px; margin-inline: auto; }
   .mobile-persistent-audio-lines { display: block; height: 24px; width: 50px; }
   .sonar-dashboard-shell[data-responsive="true"] .call-logs-page aside input { height: 38px; }
   .sonar-dashboard-shell[data-responsive="true"] .call-logs-page button[aria-label="Refresh call logs"] { height: 38px; min-height: 38px; }
@@ -335,10 +361,126 @@
   .sonar-dashboard-shell[data-responsive="true"] .business-intelligence-report .report-hero-metric > p:first-of-type { margin-top: 8px; font-size: 21px; }
   .sonar-dashboard-shell[data-responsive="true"] .business-intelligence-report .report-hero-metric > p:last-child { margin-top: 4px; font-size: 10px; line-height: 1.4; }
   .sonar-dashboard-shell[data-responsive="true"] .business-intelligence-report button[aria-label$="intelligence slide"] { background: none; border: 0; border-radius: 0; width: 32px; min-height: 36px; }
-  .sonar-dashboard-shell[data-responsive="true"] .business-intelligence-report .space-y-14 > * + * { margin-top: 28px; }
-  .sonar-dashboard-shell[data-responsive="true"] .business-intelligence-report .sticky.overflow-x-auto { margin: 18px 0; padding: 4px; border: 0; border-radius: 0; overflow: visible; }
-  .sonar-dashboard-shell[data-responsive="true"] .business-intelligence-report .sticky > .min-w-max { min-width: 0; flex-wrap: wrap; }
-  .sonar-dashboard-shell[data-responsive="true"] .business-intelligence-report .sticky a { min-height: 32px; padding: 7px; font-size: 9px; }
+  .sonar-dashboard-shell[data-responsive="true"] .business-intelligence-report .space-y-14 > * + * { margin-top: 20px; }
+  .sonar-dashboard-shell[data-responsive="true"] .report-section-nav {
+    margin: 12px 0 16px;
+    padding: 0 2px;
+    border: 0;
+    border-bottom: 1px solid #ffffff14;
+    border-radius: 0;
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    scrollbar-width: none;
+  }
+  .report-section-nav::-webkit-scrollbar { display: none; }
+  .sonar-dashboard-shell[data-responsive="true"] .report-section-nav a { display: flex; align-items: center; min-height: 40px; padding: 7px 9px; font-size: 9px; white-space: nowrap; color: #a1a1aa; }
+  .sonar-dashboard-shell[data-responsive="true"] .report-section-heading { margin-bottom: 10px; scroll-margin-top: 52px; }
+  .sonar-dashboard-shell[data-responsive="true"] .report-section-heading h2 + p { line-height: 1.4; }
+  .sonar-dashboard-shell[data-responsive="true"] .report-section-heading + .business-report-panel { padding-block: 4px; }
+  .sonar-dashboard-shell[data-responsive="true"] .report-section-heading + .business-report-panel > .grid { gap: 0; }
+  .sonar-dashboard-shell[data-responsive="true"] .report-metric-row { padding-block: 8px; }
+  .sonar-dashboard-shell[data-responsive="true"] .report-metric-row > div { gap: 12px; }
+  .sonar-dashboard-shell[data-responsive="true"] .report-metric-row p { margin: 0; }
+  .sonar-dashboard-shell[data-responsive="true"] .report-metric-row p + p { margin-top: 2px; line-height: 1.35; }
+  .sonar-dashboard-shell[data-responsive="true"] .report-footer { margin-top: 20px; padding-top: 12px; }
+
+  body[data-nodemere-responsive="true"] .nest-overlay {
+    --nest-dialog-inset: max(clamp(16px, 10.5dvh, 72px), env(safe-area-inset-top), env(safe-area-inset-bottom));
+    inset: var(--mobile-visible-top, 0px) 0 auto;
+    height: 100dvh;
+    height: var(--mobile-visible-height, 100dvh);
+    align-items: center;
+    padding: var(--nest-dialog-inset) max(16px, env(safe-area-inset-right), env(safe-area-inset-left));
+  }
+  .mobile-keyboard-open body[data-nodemere-responsive="true"] .nest-overlay {
+    --nest-dialog-inset: max(10px, env(safe-area-inset-top), env(safe-area-inset-bottom));
+  }
+  body[data-nodemere-responsive="true"] .nest-overlay > .nest-history-panel {
+    display: flex;
+    flex-direction: column;
+    max-height: 100%;
+    max-width: 100%;
+    min-height: 0;
+  }
+  body[data-nodemere-responsive="true"] .nest-overlay .nest-panel-header {
+    align-items: center;
+    flex-shrink: 0;
+    gap: 8px;
+    padding: 6px 10px 6px 14px;
+  }
+  body[data-nodemere-responsive="true"] .nest-overlay .nest-panel-kicker { margin-bottom: 1px; line-height: 1.1; }
+  body[data-nodemere-responsive="true"] .nest-overlay .nest-panel-header h2 { font-size: 17px; line-height: 1.2; }
+  body[data-nodemere-responsive="true"] .nest-overlay .nest-panel-actions { flex-shrink: 0; gap: 0; }
+  body[data-nodemere-responsive="true"] .nest-overlay :is(.nest-panel-actions, .intercom-history-title) > button { width: 40px; height: 40px; }
+  body[data-nodemere-responsive="true"] .nest-overlay .intercom-history-title > div { min-width: 0; overflow-wrap: anywhere; }
+  body[data-nodemere-responsive="true"] .nest-overlay .intercom-history-search { flex-shrink: 0; margin: 8px 10px 3px; }
+  body[data-nodemere-responsive="true"] .nest-overlay :is(.nest-history-list, .intercom-history-body) { min-height: 0; max-height: none; overscroll-behavior: contain; }
+  body[data-nodemere-responsive="true"] .nest-overlay .intercom-history-list { gap: 0; }
+  body[data-nodemere-responsive="true"] .nest-overlay .intercom-history-list > button {
+    grid-template-columns: 27px minmax(0, 1fr) fit-content(42%);
+    gap: 8px;
+    min-height: 43px;
+    padding: 4px 6px;
+    border-radius: 0;
+    border-bottom: 1px solid #ffffff0a;
+  }
+  body[data-nodemere-responsive="true"] .nest-overlay .intercom-history-list :is(img, .intercom-history-fallback) { width: 27px; height: 27px; }
+  body[data-nodemere-responsive="true"] .nest-overlay .intercom-history-copy { gap: 1px; line-height: 1.3; }
+  body[data-nodemere-responsive="true"] .nest-overlay .nest-history-row {
+    grid-template-columns: 8px minmax(0, 1fr) fit-content(44%);
+  }
+  body[data-nodemere-responsive="true"] .nest-overlay :is(.nest-history-row, .intercom-history-list > button) > time {
+    text-align: right;
+    white-space: normal;
+    line-height: 1.25;
+    color: #92929c;
+  }
+
+  .sonar-dashboard-shell[data-responsive="true"] .calendar-drop-ins-trigger { border-color: transparent; background: transparent; }
+  .sonar-dashboard-shell[data-responsive="true"] .calendar-appointment-preview { column-gap: 4px; padding-inline: 6px 9px; }
+  .sonar-dashboard-shell[data-responsive="true"] .calendar-appointment-preview > div > .space-x-2 > span + span { margin-left: 5px; gap: 4px; }
+  .sonar-dashboard-shell[data-responsive="true"] .calendar-appointment-preview .calendar-with-full { display: none; }
+  .sonar-dashboard-shell[data-responsive="true"] .calendar-appointment-preview .calendar-with-short { display: inline; }
+  .sonar-dashboard-shell[data-responsive="true"] .calendar-appointment-preview .text-xs { font-size: 11px; }
+  .sonar-dashboard-shell[data-responsive="true"] .calendar-appointment-preview .text-\[10px\] { font-size: 9px; }
+
+  .sonar-dashboard-shell[data-responsive="true"] .call-record-card { min-height: 72px; padding: 10px 42px; }
+  .sonar-dashboard-shell[data-responsive="true"] .call-record-card > button { top: 0; right: 2px; }
+  .sonar-dashboard-shell[data-responsive="true"] .call-record-card > button:nth-of-type(2) { top: 36px; }
+  .sonar-dashboard-shell[data-responsive="true"] .call-record-card > div.absolute { top: 50%; left: 2px; transform: translateY(-50%); }
+  .call-record-identity > div:first-child { min-width: 0; }
+  .call-record-identity h3 { margin: 0; }
+  .sonar-dashboard-shell[data-responsive="true"] .call-record-identity { display: flex; align-items: baseline; gap: 7px; width: 100%; }
+  .sonar-dashboard-shell[data-responsive="true"] .call-record-phone { flex-shrink: 0; max-width: 58%; margin-top: 0; gap: 3px; font-size: 10px; }
+  .call-record-phone svg { flex-shrink: 0; }
+  .call-record-phone span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sonar-dashboard-shell[data-responsive="true"] .call-record-metadata { flex-wrap: nowrap; gap: 8px; margin-top: 5px; font-size: clamp(10px, 2.75vw, 11px); line-height: 1.2; }
+  .call-record-metadata > span { padding: 0; background: transparent; color: #a1a1aa; white-space: nowrap; }
+  .call-record-metadata svg { display: none; }
+
+  .sonar-dashboard-shell[data-responsive="true"] .call-detail-pane { overflow-y: auto; }
+  .sonar-dashboard-shell[data-responsive="true"] .call-detail-header { padding: 6px 16px 8px; }
+  .sonar-dashboard-shell[data-responsive="true"] .call-detail-content { gap: 8px; }
+  .sonar-dashboard-shell[data-responsive="true"] .call-detail-title { display: grid; grid-template-columns: auto minmax(0, 1fr) fit-content(28%); gap: 6px; }
+  .sonar-dashboard-shell[data-responsive="true"] .call-detail-title h3 { margin: 0; font-size: 20px; line-height: 1.12; overflow-wrap: anywhere; }
+  .call-detail-title .call-mobile-back { min-height: 40px; align-self: center; padding: 0 5px 0 0; gap: 4px; white-space: nowrap; font-size: 11px; }
+  .sonar-dashboard-shell[data-responsive="true"] .call-detail-metadata { margin-top: 2px; gap: 4px 9px; font-size: 11px; }
+  .sonar-dashboard-shell[data-responsive="true"] .call-detail-audio { padding: 4px 9px; }
+  .call-detail-audio .gap-3 { gap: 8px; }
+  .call-detail-audio .w-8 { width: 36px; height: 36px; }
+  .call-audio-seek { height: 22px; background: transparent; }
+  .call-audio-seek::before, .call-audio-seek > span { position: absolute; inset-block: 9px; left: 0; border-radius: 4px; }
+  .call-audio-seek::before { content: ""; right: 0; background: #ffffff18; }
+  .sonar-dashboard-shell[data-responsive="true"] .call-detail-summary p { margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
+  .call-detail-summary[data-expanded="false"] p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+  .call-detail-summary[data-expanded="true"] p { max-height: max(60px, 24dvh); overflow-y: auto; }
+  .call-detail-summary button { min-height: 32px; color: #d4d4d8; font-size: 11px; font-weight: 600; }
+  .sonar-dashboard-shell[data-responsive="true"] .call-detail-transcript { min-height: 156px; padding-bottom: 10px; }
+  .sonar-dashboard-shell[data-responsive="true"] .call-detail-transcript .custom-scrollbar { padding: 9px; }
+  .sonar-dashboard-shell[data-responsive="true"] .call-transcript-list { gap: 9px; }
+  .sonar-dashboard-shell[data-responsive="true"] .call-transcript-message { gap: 6px; }
+  .call-transcript-message > .w-8 { width: 24px; height: 24px; }
+  .call-transcript-message .call-transcript-bubble { padding: 5px 9px; overflow-wrap: anywhere; }
   .sonar-dashboard-shell[data-responsive="true"] .ns-office { --phone-face-height: clamp(220px, 34dvh, 300px); --phone-studio-header: 78px; }
   .sonar-dashboard-shell[data-responsive="true"] .ns-office * { scrollbar-width: none; }
   .sonar-dashboard-shell[data-responsive="true"] .ns-office *::-webkit-scrollbar { display: none; }
@@ -418,4 +560,3 @@
   .mobile-team-slide, .mobile-team-slide > div { height: auto; min-height: 100%; }
   .sonar-dashboard-shell[data-responsive="true"] .mobile-team-slide .team-receptionist-card { min-height: 330px; }
 }
-

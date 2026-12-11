@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import CubePreloader from '../components/CubePreloader';
+import { useMediaQuery, PHONE_QUERY } from '../hooks/useDashboardViewport';
+import { formatMobileDateTime } from '../lib/mobilePresentation';
 
 let businessIntelligenceCache = null;
 
@@ -71,7 +73,7 @@ function MetricRow({ item }) {
   const score = getScore(item);
   const missing = String(item?.value || '').toLowerCase() === 'not enough data';
   return (
-    <div className="border-b border-white/[0.06] py-4 last:border-0">
+    <div className="report-metric-row border-b border-white/[0.06] py-4 last:border-0">
       <div className="flex items-start justify-between gap-5">
         <div className="min-w-0">
           <p className="text-[12px] font-semibold tracking-[-0.01em] text-zinc-100">{item.label}</p>
@@ -92,7 +94,7 @@ function MetricLedger({ items = [] }) {
 function SectionHeading({ sectionKey, meta }) {
   const Icon = meta.icon;
   return (
-    <div id={sectionKey} className="mb-5 flex scroll-mt-8 items-end justify-between gap-5">
+    <div id={sectionKey} className="report-section-heading mb-5 flex scroll-mt-8 items-end justify-between gap-5">
       <div>
         <div className="mb-2 flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-600"><Icon size={13} /> Business intelligence</div>
         <h2 className="text-[23px] font-semibold tracking-[-0.035em] text-white">{meta.label}</h2>
@@ -103,6 +105,7 @@ function SectionHeading({ sectionKey, meta }) {
 }
 
 export default function BusinessIntelligenceReport() {
+  const isPhone = useMediaQuery(PHONE_QUERY);
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(null);
@@ -172,6 +175,7 @@ export default function BusinessIntelligenceReport() {
   const availability = report?.availability || {};
   const unavailableSources = Object.entries(availability).filter(([, available]) => !available).map(([key]) => key.replace('_', ' '));
   const sectionLinks = useMemo(() => Object.entries(SECTION_META).filter(([key]) => (sections[key] || []).length), [sections]);
+  const updatedAt = isPhone ? formatMobileDateTime(report?.analysis_updated_at, { includeYear: true }) || 'Not available' : formatDate(report?.analysis_updated_at);
 
   if (loading) {
     return <div className="dashboard-mobile-viewport-loader flex h-full items-center justify-center bg-[#020202]"><CubePreloader size={22} /></div>;
@@ -204,7 +208,7 @@ export default function BusinessIntelligenceReport() {
               <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-zinc-600">{report.business?.industry}</p>
               <h2 className="mt-3 max-w-3xl text-[28px] font-semibold leading-[1.12] tracking-[-0.045em] text-white">{report.business?.headline}</h2>
               <p className="mt-5 max-w-3xl text-[12px] leading-6 text-zinc-500">{report.business?.disclaimer}</p>
-              <div className="mt-5 flex flex-wrap gap-2"><span className="inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.025] px-3 py-2 text-[10px] font-bold uppercase tracking-[0.11em] text-zinc-400"><Zap size={12} className="brand-icon" /> {report.core_metric_count} tracked metrics</span><span className="inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.025] px-3 py-2 text-[10px] font-bold uppercase tracking-[0.11em] text-zinc-400"><Activity size={12} className="brand-icon" /> Updated {formatDate(report.analysis_updated_at)}</span></div>
+              <div className="mt-5 flex flex-wrap gap-2"><span className="inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.025] px-3 py-2 text-[10px] font-bold uppercase tracking-[0.11em] text-zinc-400"><Zap size={12} className="brand-icon" /> {report.core_metric_count} tracked metrics</span><span className="inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.025] px-3 py-2 text-[10px] font-bold uppercase tracking-[0.11em] text-zinc-400"><Activity size={12} className="brand-icon" /> Updated {updatedAt}</span></div>
             </div>
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-2">{heroMetrics.map((item, index) => <HeroMetric key={item.label} item={item} icon={heroIcons[index] || Activity} />)}</div>
           </div>
@@ -212,11 +216,11 @@ export default function BusinessIntelligenceReport() {
 
         {unavailableSources.length > 0 && <div className="mt-4 flex items-start gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.025] p-4 text-[11px] leading-5 text-zinc-400"><Info size={15} className="brand-icon mt-0.5 shrink-0" /><span>Some optional sources were not available: {unavailableSources.join(', ')}. Their metrics remain marked <strong className="font-semibold text-zinc-200">Not enough data</strong> instead of being estimated.</span></div>}
 
-        <div className="report-print-hide sticky top-0 z-10 -mx-2 my-7 overflow-x-auto rounded-2xl border border-white/[0.06] bg-[#020202]/90 p-2 backdrop-blur-xl"><div className="flex min-w-max gap-1">{sectionLinks.map(([key, meta]) => <a key={key} href={`#${key}`} className="rounded-xl px-3 py-2 text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-600 transition hover:bg-white/[0.05] hover:text-zinc-200">{meta.label}</a>)}</div></div>
+        <div className="report-section-nav report-print-hide sticky top-0 z-10 -mx-2 my-7 overflow-x-auto rounded-2xl border border-white/[0.06] bg-[#020202]/90 p-2 backdrop-blur-xl"><div className="flex min-w-max gap-1">{sectionLinks.map(([key, meta]) => <a key={key} href={`#${key}`} className="rounded-xl px-3 py-2 text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-600 transition hover:bg-white/[0.05] hover:text-zinc-200">{meta.label}</a>)}</div></div>
 
         <div className="space-y-14">{sectionLinks.map(([key, meta]) => <section key={key} className="scroll-mt-16"><SectionHeading sectionKey={key} meta={meta} /><Panel className="p-5 sm:p-7"><MetricLedger items={sections[key]} /></Panel></section>)}</div>
 
-        <div className="mt-14 flex flex-col gap-2 border-t border-white/[0.06] pt-5 text-[10px] leading-5 text-zinc-700 sm:flex-row sm:items-center sm:justify-between"><span>Business Intelligence Updated · {formatDate(report.analysis_updated_at)}</span><span>Recorded activity · transparent summaries · no invented outcomes</span></div>
+        <div className="report-footer mt-14 flex flex-col gap-2 border-t border-white/[0.06] pt-5 text-[10px] leading-5 text-zinc-700 sm:flex-row sm:items-center sm:justify-between"><span>Business Intelligence Updated · {updatedAt}</span><span>Recorded activity · transparent summaries · no invented outcomes</span></div>
       </div>
       <style>{`
         @media print {

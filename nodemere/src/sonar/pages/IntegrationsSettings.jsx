@@ -130,10 +130,10 @@ export default function IntegrationsSettings({ preferredProvider = null }) {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="settings-integrations space-y-4">
       <p className="text-[13px] leading-5 text-zinc-500">Connect the services Nodemere uses across your workspace. You can manage each account here.</p>
       {error && <div role="alert" className="rounded-xl border border-rose-500/20 bg-rose-500/10 px-4 py-3 text-xs text-rose-300">{error} <button type="button" className="ml-2 underline" onClick={() => { setError(''); refresh(); }}>Retry</button></div>}
-      <div className="grid gap-3">
+      <div className="settings-integration-list grid gap-3">
         {PROVIDERS.map((provider) => {
           const integration = integrations[provider.key];
           const connected = integration?.status === 'connected';
@@ -141,12 +141,12 @@ export default function IntegrationsSettings({ preferredProvider = null }) {
           const locked = provider.key === 'stripe' && !paidPlan;
           const account = integration?.connected_email || integration?.provider_metadata?.display_name || integration?.provider_metadata?.account_id;
           return (
-            <div key={provider.key} ref={(element) => { providerCards.current[provider.key] = element; }} className={`rounded-[22px] border bg-[rgba(5,5,5,0.78)] p-5 ${preferredProvider === provider.key ? 'border-white/20' : 'border-white/[0.07]'}`}>
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div className="flex min-w-0 items-start gap-3">
+            <div key={provider.key} ref={(element) => { providerCards.current[provider.key] = element; }} className={`settings-integration-card rounded-[22px] border bg-[rgba(5,5,5,0.78)] p-5 ${preferredProvider === provider.key ? 'border-white/20' : 'border-white/[0.07]'}`}>
+              <div className="settings-integration-layout flex flex-wrap items-start justify-between gap-4">
+                <div className="settings-integration-info flex min-w-0 items-start gap-3">
                   <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/[0.07] bg-white/[0.04]"><img src={provider.icon} alt="" className="h-6 w-6 object-contain" /></div>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2"><h4 className="text-sm font-semibold text-white">{provider.name}</h4><span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${connected ? 'bg-emerald-500/10 text-emerald-300' : 'bg-white/[0.05] text-zinc-500'}`}>{connected && <Check size={11} />}{simulated ? 'Simulated' : connected ? 'Connected' : 'Not connected'}</span></div>
+                  <div className="settings-integration-copy min-w-0">
+                    <div className="settings-integration-title flex flex-wrap items-center gap-2"><h4 className="text-sm font-semibold text-white">{provider.name}</h4><span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${connected ? 'bg-emerald-500/10 text-emerald-300' : 'bg-white/[0.05] text-zinc-500'}`}>{connected && <Check size={11} />}{simulated ? 'Simulated' : connected ? 'Connected' : 'Not connected'}</span></div>
                     <p className="mt-1 text-xs leading-5 text-zinc-500">{provider.description}</p>
                     {account && connected && <p className="mt-2 break-all text-xs text-zinc-300">{account}</p>}
                     {locked && <p className="mt-2 text-xs text-zinc-500">Available on Essentials, Pro, and Ultra.</p>}
@@ -154,11 +154,11 @@ export default function IntegrationsSettings({ preferredProvider = null }) {
                   </div>
                 </div>
                 {simulated ? (
-                  <span className="rounded-xl border border-white/[0.07] px-4 py-2.5 text-xs text-zinc-500">Test mode</span>
+                  <span className="settings-integration-action is-static rounded-xl border border-white/[0.07] px-4 py-2.5 text-xs text-zinc-500">Test mode</span>
                 ) : locked ? (
-                  <a href="/pricing" className="settings-neutral-button inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold text-white">View plans <ArrowUpRight size={14} /></a>
+                  <a href="/pricing" className="settings-integration-action settings-neutral-button inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold text-white">View plans <ArrowUpRight size={14} /></a>
                 ) : (
-                  <button type="button" onClick={() => connected ? disconnect(provider.key) : connect(provider.key)} disabled={loading || !!busyProvider || !!pendingProvider} className="settings-neutral-button inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-50">
+                  <button type="button" onClick={() => connected ? disconnect(provider.key) : connect(provider.key)} disabled={loading || !!busyProvider || !!pendingProvider} className="settings-integration-action settings-neutral-button inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-50">
                     {busyProvider === provider.key ? 'Working…' : connected ? 'Disconnect' : 'Connect'}
                   </button>
                 )}

@@ -912,7 +912,7 @@ const AgentNode = ({ agent, isActive = false, reactions = {}, pendingModel = nul
         )}
         <div className="absolute inset-0 bg-gradient-to-t from-[#0A0A0A] via-[#0A0A0A]/40 to-transparent" />
 
-        <div className="absolute top-4 left-4 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/60 backdrop-blur-xl border border-white/[0.06]">
+        <div className="team-receptionist-status absolute top-4 left-4 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/60 backdrop-blur-xl border border-white/[0.06]">
           <div className={`h-1.5 w-1.5 rounded-full ${
             isOnline
               ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.6)]'
@@ -930,7 +930,7 @@ const AgentNode = ({ agent, isActive = false, reactions = {}, pendingModel = nul
             onClick={(e) => { e.stopPropagation(); onTerminate && onTerminate(agent); }}
             aria-label={agent.stereotype === 'Studio Voice Design' ? 'Remove from team' : 'Delete receptionist'}
             title={agent.stereotype === 'Studio Voice Design' ? 'Remove from team' : 'Delete receptionist'}
-            className="w-7 h-7 flex items-center justify-center rounded-full bg-black/60 backdrop-blur-xl border border-rose-500/20 text-rose-500 hover:bg-rose-500/20 hover:border-rose-500/40 transition-all opacity-0 group-hover:opacity-100"
+            className="team-receptionist-remove w-7 h-7 flex items-center justify-center rounded-full bg-black/60 backdrop-blur-xl border border-rose-500/20 text-rose-500 hover:bg-rose-500/20 hover:border-rose-500/40 transition-all opacity-0 group-hover:opacity-100"
           >
             <X size={13} />
           </button>
@@ -939,7 +939,7 @@ const AgentNode = ({ agent, isActive = false, reactions = {}, pendingModel = nul
         <div className="absolute bottom-0 left-0 right-0 px-5 pb-4">
           <h3 className={`${nameClass} font-bold text-white tracking-tight leading-none`}>{agent.name}</h3>
           {agent.age && (
-            <p className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[10px] font-bold tracking-wide text-white/50">
+            <p className="team-receptionist-age mt-1 inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[10px] font-bold tracking-wide text-white/50">
               <CakeSlice size={11} />
               <span>{agent.age} years old</span>
             </p>

@@ -1,0 +1,188 @@
+@media (max-width: 767px) {
+  .sonar-dashboard-shell[data-responsive="true"] .settings-page-scope > .flex-1 > .grid > section > .settings-section-heading.mb-6 {
+    position: relative;
+    gap: 10px;
+    min-height: 47px;
+    margin: 0 0 10px;
+    padding: 0 0 8px;
+  }
+
+  .settings-section-heading .settings-section-heading-main { gap: 9px; }
+  .settings-section-heading .settings-section-heading-icon { display: grid; flex: none; width: 22px; place-items: center; }
+  .settings-section-heading .settings-section-heading-icon svg { width: 16px; height: 16px; }
+  .sonar-dashboard-shell[data-responsive="true"] .settings-page-scope .settings-section-heading h3 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 650;
+    letter-spacing: -.035em;
+    line-height: 1.16;
+  }
+  .settings-page-scope .settings-section-heading .settings-section-subtitle {
+    margin: 2px 0 0;
+    color: #92929c;
+    font-size: 11px;
+    line-height: 1.35;
+  }
+  .settings-section-heading button[aria-label="Schedule help"] {
+    position: absolute;
+    right: 0;
+    inset-block: 0 8px;
+    width: 36px;
+    height: 36px;
+    margin-block: auto;
+  }
+  .settings-section-heading button[aria-label="Upload business avatar"] { width: 38px; height: 38px; }
+
+  .settings-page-scope .settings-compact-card { padding: 11px 12px; border-radius: 16px; }
+  .settings-page-scope .settings-compact-card h4 { margin: 0; line-height: 1.3; }
+  .sonar-dashboard-shell[data-responsive="true"] .settings-page-scope .settings-compact-card > .settings-compact-header,
+  .sonar-dashboard-shell[data-responsive="true"] .settings-page-scope .settings-account-section > .settings-compact-card > .settings-compact-header {
+    flex-direction: row;
+    align-items: center;
+    gap: 9px;
+  }
+  .settings-page-scope .settings-compact-header > div > p {
+    margin: 3px 0 0;
+    color: #92929c;
+    font-size: 11px;
+    line-height: 1.4;
+  }
+  .sonar-dashboard-shell[data-responsive="true"] .settings-page-scope .settings-compact-card > .settings-compact-header > button,
+  .sonar-dashboard-shell[data-responsive="true"] .settings-page-scope .settings-account-section > .settings-compact-card > .settings-compact-header > button {
+    flex-shrink: 0;
+    min-height: 36px;
+    padding: 6px 9px;
+    border-radius: 8px;
+    letter-spacing: 0;
+    line-height: 1.2;
+    text-transform: none;
+  }
+  .settings-page-scope .settings-account-section > .settings-compact-card + .settings-compact-card { margin-top: 8px; }
+
+  .sonar-dashboard-shell[data-responsive="true"] .settings-page-scope .mobile-usage-summary {
+    margin: 0 0 9px;
+    padding: 10px 12px;
+  }
+  .settings-page-scope .mobile-usage-summary header button { min-height: 36px; padding: 5px 11px; font-size: 11px; }
+  .settings-page-scope .mobile-usage-total { margin: 2px 0 5px; }
+  .settings-page-scope .mobile-usage-summary dl { margin: 5px 0 0; }
+  .settings-page-scope .mobile-usage-summary dl > div { min-height: 23px; }
+  .settings-page-scope .mobile-usage-summary dd { margin: 0; }
+  .settings-page-scope .mobile-usage-summary p { margin: 7px 0 0; }
+  .sonar-dashboard-shell[data-responsive="true"] .settings-page-scope .settings-compact-facts {
+    column-gap: 9px;
+    margin-top: 8px;
+  }
+  .sonar-dashboard-shell[data-responsive="true"] .settings-page-scope .settings-compact-facts.grid-cols-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .settings-page-scope .settings-compact-fact { min-width: 0; padding: 7px 8px; border-radius: 9px; }
+  .settings-page-scope .settings-compact-fact p { margin: 0; }
+  .settings-page-scope .settings-compact-fact > p:first-child { color: #92929c; font-size: 9px; line-height: 1.3; letter-spacing: .045em; }
+  .settings-page-scope .settings-compact-fact > p + p { margin-top: 2px; font-size: 12px; line-height: 1.35; }
+  .sonar-dashboard-shell[data-responsive="true"] .settings-page-scope .settings-line-numbers.grid-cols-2 {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    border-top: 1px solid #ffffff10;
+  }
+  .settings-page-scope .settings-line-numbers .settings-compact-fact {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px;
+    min-height: 37px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+  .settings-page-scope .settings-line-numbers .settings-compact-fact + .settings-compact-fact { border-top: 1px solid #ffffff10; }
+  .settings-page-scope .settings-line-numbers .settings-compact-fact > p + p { margin: 0; white-space: normal; overflow-wrap: anywhere; text-align: right; }
+  .settings-page-scope .settings-line-value { display: flex; align-items: center; justify-content: flex-end; gap: 2px; margin: 0; font-size: 12px; }
+  .settings-page-scope .settings-line-value > span { max-width: none; overflow: visible; }
+  .settings-page-scope .settings-line-value button { display: grid; place-items: center; min-width: 36px; min-height: 36px; margin-left: 0; }
+
+  .settings-page-scope .workforce-security { gap: 8px; }
+  .settings-page-scope .workforce-security-card { padding: 11px 12px; border-radius: 16px; }
+  .settings-page-scope .workforce-card-heading { gap: 8px; }
+  .settings-page-scope .workforce-card-heading p { margin-top: 2px; }
+  .settings-page-scope .workforce-card-body { justify-items: stretch; gap: 6px; margin-top: 9px; }
+  .settings-page-scope .workforce-code-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; }
+  .sonar-dashboard-shell[data-responsive="true"] .settings-page-scope .workforce-code-form input { width: 100%; min-height: 36px; font-size: 16px; }
+  .settings-page-scope .workforce-code-form .workforce-button { width: auto; min-height: 36px; }
+  .settings-page-scope .workforce-actions { gap: 3px 8px; }
+  .settings-page-scope .workforce-invite-form { grid-template-columns: minmax(0, 1fr) auto; gap: 5px 8px; margin-top: 8px; }
+  .settings-page-scope .workforce-invite-form .workforce-field-label:first-child { grid-column: 1 / -1; }
+  .settings-page-scope .workforce-field-label { gap: 2px; }
+  .settings-page-scope .workforce-members { margin-top: 10px; }
+  .sonar-dashboard-shell[data-responsive="true"] .settings-page-scope .workforce-members h3 { margin: 8px 0 1px; }
+  .settings-page-scope .workforce-member-row { align-items: center; flex-flow: row wrap; gap: 4px 8px; min-height: 40px; padding-block: 5px; }
+  .settings-page-scope .workforce-member-identity { flex: 1 1 130px; gap: 1px; }
+  .settings-page-scope .workforce-member-actions { gap: 2px 6px; }
+  .settings-page-scope .workforce-inline-row { min-height: 40px; gap: 8px; padding-top: 6px; margin-top: 6px; }
+  .settings-page-scope .workforce-inline-row p { margin-top: 2px; }
+  .settings-page-scope .workforce-status { padding: 3px 7px; }
+
+  .settings-page-scope .settings-integrations > p { margin: 0; line-height: 1.4; }
+  .settings-page-scope .settings-integration-list { gap: 7px; margin-top: 8px; }
+  .settings-page-scope .settings-integration-card { padding: 8px 9px; border-radius: 14px; }
+  .settings-page-scope .settings-integration-layout { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 7px; }
+  .settings-page-scope .settings-integration-info { gap: 7px; align-items: center; }
+  .settings-page-scope .settings-integration-title { gap: 1px 5px; }
+  .settings-page-scope .settings-integration-title h4 { margin: 0; font-size: 13px; line-height: 1.2; }
+  .settings-page-scope .settings-integration-title > span { padding: 1px 4px; font-size: 9px; line-height: 1.25; }
+  .settings-page-scope .settings-integration-copy p { margin: 2px 0 0; font-size: 11px; line-height: 1.25; }
+  .settings-page-scope .settings-integration-copy > p:first-of-type { color: #92929c; }
+  .settings-page-scope .settings-integration-action { display: inline-flex; align-items: center; gap: 3px; min-height: 36px; padding: 4px 7px; border-radius: 8px; font-size: 10px; line-height: 1.15; white-space: nowrap; }
+  .settings-page-scope .settings-integration-action svg { width: 11px; height: 11px; }
+  .settings-page-scope .settings-integration-action.is-static { min-height: 24px; }
+
+  .settings-page-scope .settings-preferences > div + div { margin-top: 12px; }
+  .settings-page-scope .settings-preference-heading { margin-bottom: 6px; }
+  .settings-page-scope .settings-preference-heading p { margin: 0; }
+  .settings-page-scope .settings-preference-heading p + p { margin-top: 2px; line-height: 1.4; }
+
+  .settings-page-scope .mobile-hours-schedule { gap: 7px; }
+  .settings-page-scope .mobile-hours-day { position: relative; min-width: 0; border: 1px solid #ffffff10; border-radius: 14px; background: #ffffff02; }
+  .settings-page-scope .mobile-hours-day summary { min-height: 49px; justify-content: flex-start; gap: 5px; padding: 5px 116px 5px 9px; font-size: 13px; }
+  .settings-page-scope .mobile-hours-day summary > svg { order: -1; width: 13px; height: 13px; }
+  .settings-page-scope .mobile-hours-day details[open] > summary > svg { transform: rotate(180deg); }
+  .settings-page-scope .mobile-hours-day summary > span { min-width: 0; }
+  .settings-page-scope .mobile-hours-day summary small { margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .settings-page-scope .mobile-hours-actions { position: absolute; top: 0; right: 8px; display: flex; align-items: center; gap: 6px; height: 49px; }
+  .settings-page-scope .mobile-hours-copy { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 36px; padding-inline: 4px; border-radius: 6px; color: #d4d4d8; font-size: 10px; white-space: nowrap; }
+  .settings-page-scope .mobile-hours-copy svg { width: 12px; height: 12px; }
+  .settings-page-scope .mobile-hours-actions button[aria-pressed] { position: relative; flex: none; }
+  .settings-page-scope .mobile-hours-actions button[aria-pressed]::before { position: absolute; inset: -9px 0; content: ""; }
+  .settings-page-scope .mobile-hours-day .mobile-schedule-day { padding: 0 9px 8px; }
+  .settings-page-scope .mobile-hours-day .mobile-schedule-track { margin: 0; padding: 2px 0 6px; border-top: 1px solid #ffffff0e; }
+  .settings-page-scope .mobile-hours-day .mobile-schedule-track > button { min-height: 36px; }
+  .settings-page-scope .mobile-hours-day .mobile-schedule-times { gap: 6px; }
+  .settings-page-scope .mobile-hours-day .mobile-schedule-times label { font-size: 9px; line-height: 1.2; }
+  .sonar-dashboard-shell[data-responsive="true"] .settings-page-scope .mobile-hours-schedule .mobile-hours-day .mobile-schedule-times select { margin-top: 1px; height: 30px; min-height: 30px; padding: 2px 6px; font-size: 14px; }
+  .settings-page-scope .mobile-hours-schedule .mobile-schedule-totals { margin: 1px 0 0; line-height: 1.4; }
+}
+
+@media (min-width: 390px) and (max-width: 767px) {
+  .settings-page-scope .mobile-hours-day .mobile-schedule-track {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2.5fr);
+    align-items: center;
+    column-gap: 7px;
+    padding-block: 5px;
+  }
+  .settings-page-scope .mobile-hours-day .mobile-schedule-track > button {
+    display: grid;
+    grid-template-columns: 8px minmax(0, 1fr);
+    align-content: center;
+    gap: 2px 5px;
+    min-height: 44px;
+    font-size: 11px;
+    line-height: 1.2;
+  }
+  .settings-page-scope .mobile-hours-day .mobile-schedule-track > button small {
+    grid-column: 2;
+    margin: 0;
+    font-size: 9px;
+  }
+}

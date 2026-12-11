@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
-import useDashboardViewport, { useMediaQuery } from '../hooks/useDashboardViewport';
+import useDashboardViewport from '../hooks/useDashboardViewport';
 import ResponsiveDialog from '../components/ResponsiveDialog';
 import MobileSchedule from '../components/MobileSchedule';
+import Toggle from '../components/SettingsToggle';
 import MobileUsageSummary from '../components/MobileUsageSummary';
 import MobileSheet from '../components/MobileSheet';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -31,6 +32,7 @@ import BrandColorInput from '../components/BrandColorInput';
 import IntegrationsSettings from './IntegrationsSettings';
 import ModalSpectrumLine from '../../components/ModalSpectrumLine';
 import SnapDropdown from '../../components/SnapDropdown';
+import './settings-phone.css';
 import {
   allBusinessBriefSections,
   allIndustryExampleValues,
@@ -712,21 +714,48 @@ const NumberInput = ({ value, onChange, min, max, step = 1 }) => (
   />
 );
 
-const Toggle = ({ value, onChange }) => {
+const preferenceCardClass = 'overflow-hidden rounded-2xl border border-white/[0.05] bg-zinc-950/40';
+const preferenceRowClass = 'flex items-center gap-3 px-4 py-3';
+const preferenceCopyClass = 'flex min-w-0 flex-1 items-center gap-3 text-left';
+
+function PreferenceText({ icon: Icon, title, description }) {
   return (
-    <button
-      type="button"
-      onClick={() => onChange(!value)}
-      className={`flex h-5 w-9 items-center rounded-full p-0.5 transition-all ${value ? 'bg-zinc-100/90 shadow-[0_0_10px_rgba(244,244,245,0.16)]' : 'bg-zinc-800 border border-white/[0.06]'}`}
-      aria-pressed={value}
-    >
-      <div
-        className={`h-4 w-4 rounded-full transition-transform ${value ? 'bg-zinc-900' : 'bg-white'}`}
-        style={{ transform: value ? 'translateX(16px)' : 'translateX(0px)' }}
-      />
-    </button>
+    <>
+      <Icon size={15} className="settings-icon shrink-0" />
+      <span className="min-w-0">
+        <span className="block text-[12px] font-semibold text-zinc-200">{title}</span>
+        <span className="mt-0.5 block truncate text-[11px] text-zinc-600">{description}</span>
+      </span>
+    </>
   );
-};
+}
+
+function PreferenceToggleCard({ compact, className = '', icon: Icon, title, description, value, onChange }) {
+  if (compact) {
+    return (
+      <div className={`${preferenceCardClass} ${className}`}>
+        <div className={preferenceRowClass}>
+          <div className={preferenceCopyClass}><PreferenceText icon={Icon} title={title} description={description} /></div>
+          <Toggle value={value} onChange={onChange} label={title} />
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className={`rounded-2xl border border-white/[0.05] bg-zinc-950/40 p-5 ${className}`}>
+      <div className="flex items-start justify-between gap-5">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <Icon size={15} className="settings-icon" />
+            <h4 className="text-[13px] font-semibold text-zinc-100">{title}</h4>
+          </div>
+          <p className="mt-2 max-w-2xl text-[12px] leading-5 text-zinc-500">{description}</p>
+        </div>
+        <Toggle value={value} onChange={onChange} />
+      </div>
+    </div>
+  );
+}
 
 const LateHoursTermsModal = ({ isSaving = false, onAccept, onClose }) => {
   const [secondsRemaining, setSecondsRemaining] = useState(10);
@@ -797,7 +826,7 @@ const LateHoursTermsModal = ({ isSaving = false, onAccept, onClose }) => {
 };
 
 const SettingsScheduleBuilder = ({ value, onChange, outboundLateHoursAccepted, onOutboundLateHours }) => {
-  const showCompactSchedule = useMediaQuery('(max-width: 639px)');
+  const { isPhone: showCompactSchedule } = useDashboardViewport();
   const dragPreviewRef = useRef(null);
   const [snapMinutes, setSnapMinutes] = useState(15);
   const [colorblindMode, setColorblindMode] = useState(false);
@@ -1058,7 +1087,7 @@ const SettingsScheduleBuilder = ({ value, onChange, outboundLateHoursAccepted, o
         ) : null}
       </AnimatePresence>
 
-      {showCompactSchedule && <MobileSchedule days={DAYS}
+      {showCompactSchedule && <MobileSchedule days={DAYS} dayEnabled={(day) => schedule.days[day].enabled}
         tracksFor={(day) => activeLayerTypes.map((type) => ({ ...type, ...schedule.days[day].layers[type.id] }))}
         onToggleDay={toggleDay} onToggleTrack={toggleLayer} onCopy={copyDay}
         onRange={(day, id, start, end) => {
@@ -3528,8 +3557,8 @@ const BusinessForwardingSettings = ({ authSession, businessPhone }) => {
   return (
     <>
       <div className="space-y-4">
-        <div className="rounded-[24px] border border-white/[0.05] bg-zinc-950/40 p-5">
-          <div className="settings-action-card-header flex items-start justify-between gap-5">
+        <div className="settings-compact-card rounded-[24px] border border-white/[0.05] bg-zinc-950/40 p-5">
+          <div className="settings-compact-header settings-action-card-header flex items-start justify-between gap-5">
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <PhoneCall size={15} className="settings-icon" />
@@ -3548,16 +3577,16 @@ const BusinessForwardingSettings = ({ authSession, businessPhone }) => {
             </button>
           </div>
 
-          <div className="mt-5 grid grid-cols-2 gap-3">
-            <div className="rounded-2xl border border-white/[0.04] bg-black/20 p-4">
+          <div className="settings-line-numbers settings-compact-facts mt-5 grid grid-cols-2 gap-3">
+            <div className="settings-compact-fact rounded-2xl border border-white/[0.04] bg-black/20 p-4">
               <p className="text-[8px] font-black uppercase tracking-widest text-zinc-700">Business Number</p>
               <p className="mt-2 truncate text-[14px] font-semibold text-zinc-200">
                 {loading ? 'Loading...' : sourceLabel}
               </p>
             </div>
-            <div className="rounded-2xl border border-white/[0.04] bg-black/20 p-4">
+            <div className="settings-compact-fact rounded-2xl border border-white/[0.04] bg-black/20 p-4">
               <p className="text-[8px] font-black uppercase tracking-widest text-zinc-700">Receptionist Number</p>
-              <div className="mt-2 min-w-0 whitespace-nowrap text-[14px] font-semibold leading-5 text-zinc-200">
+              <div className="settings-line-value mt-2 min-w-0 whitespace-nowrap text-[14px] font-semibold leading-5 text-zinc-200">
                 <span className="inline-block max-w-[calc(100%-24px)] truncate align-middle">
                   {loading ? 'Loading...' : targetLabel}
                 </span>
@@ -3637,8 +3666,8 @@ const BillingSettings = ({ profile }) => {
 
   return (
     <div className="space-y-4">
-      <div className="rounded-[24px] border border-white/[0.05] bg-zinc-950/40 p-5">
-        <div className="settings-action-card-header flex items-start justify-between gap-5">
+      <div className="settings-compact-card rounded-[24px] border border-white/[0.05] bg-zinc-950/40 p-5">
+        <div className="settings-compact-header settings-action-card-header flex items-start justify-between gap-5">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <CreditCard size={15} className="settings-icon" />
@@ -3658,12 +3687,12 @@ const BillingSettings = ({ profile }) => {
           </button>
         </div>
 
-        <div className="mt-5 grid grid-cols-2 gap-3">
-          <div className="rounded-2xl border border-white/[0.04] bg-black/20 p-4">
+        <div className="settings-compact-facts mt-5 grid grid-cols-2 gap-3">
+          <div className="settings-compact-fact rounded-2xl border border-white/[0.04] bg-black/20 p-4">
             <p className="text-[8px] font-black uppercase tracking-widest text-zinc-700">Current Plan</p>
             <p className="mt-2 truncate text-[14px] font-semibold text-zinc-200">{plan}</p>
           </div>
-          <div className="rounded-2xl border border-white/[0.04] bg-black/20 p-4">
+          <div className="settings-compact-fact rounded-2xl border border-white/[0.04] bg-black/20 p-4">
             <p className="text-[8px] font-black uppercase tracking-widest text-zinc-700">Subscription Status</p>
             <p className="mt-2 truncate text-[14px] font-semibold text-zinc-200">{subscriptionStatus}</p>
           </div>
@@ -4221,71 +4250,49 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
         {
           const nestPreferences = normalizeNestPreferences(settings.preferences?.nest);
           return (
-            <div className="space-y-5">
+            <div className="settings-preferences space-y-5">
               <div>
-                <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.22em] text-zinc-600">General</p>
-                <div className="rounded-2xl border border-white/[0.05] bg-zinc-950/40 p-5">
-                  <div className="flex items-start justify-between gap-5">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <ListChecks size={15} className="settings-icon" />
-                        <h4 className="text-[13px] font-semibold text-zinc-100">Show Setup Guide</h4>
-                      </div>
-                      <p className="mt-2 max-w-2xl text-[12px] leading-5 text-zinc-500">
-                        Shows the Getting Started checklist in the lower-right corner of the dashboard.
-                      </p>
-                    </div>
-                    <Toggle
-                      value={settings.preferences?.general?.show_setup_guide !== false}
-                      onChange={(value) => updatePreference('general', 'show_setup_guide', value)}
-                    />
-                  </div>
-                </div>
+                <p className="settings-preference-heading mb-2 text-[10px] font-bold uppercase tracking-[0.22em] text-zinc-600">General</p>
+                <PreferenceToggleCard
+                  compact={isPhone}
+                  icon={ListChecks}
+                  title="Show Setup Guide"
+                  description="Shows the Getting Started checklist in the lower-right corner of the dashboard."
+                  value={settings.preferences?.general?.show_setup_guide !== false}
+                  onChange={(value) => updatePreference('general', 'show_setup_guide', value)}
+                />
               </div>
 
               <div>
-                <div className="mb-2">
+                <div className="settings-preference-heading mb-2">
                   <div>
                     <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-zinc-600">Nest</p>
                     <p className="mt-1 text-[12px] leading-5 text-zinc-500">Choose how Nest appears and sounds in your dashboard.</p>
                   </div>
                 </div>
-                <div className="mb-2 rounded-2xl border border-white/[0.05] bg-zinc-950/40 p-5">
-                  <div className="flex items-start justify-between gap-5">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <Bell size={15} className="settings-icon" />
-                        <h4 className="text-[13px] font-semibold text-zinc-100">Mute Nest sounds</h4>
-                      </div>
-                      <p className="mt-2 max-w-2xl text-[12px] leading-5 text-zinc-500">
-                        Turns off Nest audio cues, including intercom ringing and pickup sounds.
-                      </p>
-                    </div>
-                    <Toggle
-                      value={nestPreferences.sounds_muted === true}
-                      onChange={(value) => updateNestPreference('sounds_muted', value)}
-                    />
-                  </div>
-                </div>
+                <PreferenceToggleCard
+                  compact={isPhone}
+                  className="mb-2"
+                  icon={Bell}
+                  title="Mute Nest sounds"
+                  description="Turns off Nest audio cues, including intercom ringing and pickup sounds."
+                  value={nestPreferences.sounds_muted === true}
+                  onChange={(value) => updateNestPreference('sounds_muted', value)}
+                />
                 <div className="space-y-2">
                   {NEST_NOTIFICATION_GROUPS.map((group) => {
-                    const GroupIcon = group.icon;
                     const open = openNestNotificationGroups[group.key] === true;
                     const categoryEnabled = nestPreferences.categories[group.key] !== false;
                     return (
-                      <div key={group.key} className="overflow-hidden rounded-2xl border border-white/[0.05] bg-zinc-950/40">
-                        <div className="flex items-center gap-3 px-4 py-3">
+                      <div key={group.key} className={preferenceCardClass}>
+                        <div className={preferenceRowClass}>
                           <button
                             type="button"
                             onClick={() => setOpenNestNotificationGroups((current) => ({ ...current, [group.key]: !open }))}
-                            className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                            className={preferenceCopyClass}
                             aria-expanded={open}
                           >
-                            <GroupIcon size={15} className="settings-icon shrink-0" />
-                            <span className="min-w-0">
-                              <span className="block text-[12px] font-semibold text-zinc-200">{group.label}</span>
-                              <span className="mt-0.5 block truncate text-[11px] text-zinc-600">{group.description}</span>
-                            </span>
+                            <PreferenceText icon={group.icon} title={group.label} description={group.description} />
                             {open ? <ChevronUp size={14} className="ml-auto text-zinc-600" /> : <ChevronDown size={14} className="ml-auto text-zinc-600" />}
                           </button>
                           <Toggle value={categoryEnabled} onChange={(value) => toggleNestCategory(group, value)} />
@@ -4476,9 +4483,9 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
           </aside>
 
           <section ref={mobileSectionRef} className="min-h-0 overflow-auto custom-scrollbar rounded-[28px] border border-white/[0.05] bg-gradient-to-b from-zinc-950/40 to-transparent p-6">
-            <div className="mb-6 flex items-center justify-between gap-4 border-b border-white/[0.04] pb-5">
-              <div className="flex min-w-0 items-center gap-3">
-                <div>
+            <div className="settings-section-heading mb-6 flex items-center justify-between gap-4 border-b border-white/[0.04] pb-5">
+              <div className="settings-section-heading-main flex min-w-0 items-center gap-3">
+                <div className="settings-section-heading-icon">
                   <ActiveSettingsIcon size={18} className={activeSectionConfig.iconClass} />
                 </div>
                 <div className="min-w-0">
@@ -4490,7 +4497,7 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
                       </button>
                     ) : null}
                   </div>
-                  <p className="mt-2 text-[13px] leading-5 text-zinc-600">{activeSectionConfig.hint}</p>
+                  <p className="settings-section-subtitle mt-2 text-[13px] leading-5 text-zinc-600">{activeSectionConfig.hint}</p>
                 </div>
               </div>
               {activeSection === 'business' && (

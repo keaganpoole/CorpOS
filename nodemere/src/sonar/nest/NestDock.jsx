@@ -7,6 +7,8 @@ import NestAnimationStudio from './NestAnimationStudio';
 import NestIntercom from './NestIntercom';
 import IntercomHistoryPanel from './IntercomHistoryPanel';
 import { useNest } from './NestRuntime';
+import { useMediaQuery, PHONE_QUERY } from '../hooks/useDashboardViewport';
+import { formatMobileDateTime } from '../lib/mobilePresentation';
 import './nest.css';
 
 const formatHistoryTime = (value) => {
@@ -17,6 +19,7 @@ const formatHistoryTime = (value) => {
 
 const HistoryPanel = () => {
   const { history, historyOpen, setHistoryOpen, privacyMode, togglePrivacy } = useNest();
+  const isPhone = useMediaQuery(PHONE_QUERY);
   if (typeof document === 'undefined') return null;
   return createPortal(
     <AnimatePresence>
@@ -50,16 +53,24 @@ const HistoryPanel = () => {
             <div className="nest-history-list custom-scrollbar">
               {history.length === 0 ? (
                 <div className="nest-history-empty">Nest is quiet. New business activity will appear here.</div>
-              ) : history.map((event) => (
-                <div key={event.id} className="nest-history-row" data-priority={event.priority || 'routine'}>
-                  <span className="nest-history-marker" />
-                  <div className="nest-history-copy">
-                    <strong>{event.title}</strong>
-                    {!privacyMode && event.message && <span>{event.message}</span>}
+              ) : history.map((event) => {
+                const appointment = isPhone && event.category === 'appointments'
+                  ? /^(\d{4}-\d{2}-\d{2}) · (\d{2}:\d{2})(?::\d{2})?$/.exec(event.message)
+                  : null;
+                const message = appointment
+                  ? formatMobileDateTime(`${appointment[1]}T${appointment[2]}`) || event.message
+                  : event.message;
+                return (
+                  <div key={event.id} className="nest-history-row" data-priority={event.priority || 'routine'}>
+                    <span className="nest-history-marker" />
+                    <div className="nest-history-copy">
+                      <strong>{event.title}</strong>
+                      {!privacyMode && message && <span>{message}</span>}
+                    </div>
+                    <time>{isPhone ? formatMobileDateTime(event.occurred_at) : formatHistoryTime(event.occurred_at)}</time>
                   </div>
-                  <time>{formatHistoryTime(event.occurred_at)}</time>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </motion.section>
         </motion.div>

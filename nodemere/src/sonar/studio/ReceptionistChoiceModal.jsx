@@ -4,6 +4,7 @@ import { motion, useReducedMotion } from 'framer-motion';
 import { X } from 'lucide-react';
 import { ReceptionistChoiceCards } from './ReceptionistEntry';
 import { AuditionChoiceBackground, CatalogChoiceBackground } from './ReceptionistChoiceBackgrounds';
+import './studio-phone.css';
 
 export default function ReceptionistChoiceModal({ onClose, onCreate, onHire }) {
   const panelRef = useRef(null);

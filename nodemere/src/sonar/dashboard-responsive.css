@@ -521,3 +521,37 @@
   .dashboard-mobile-sheet-body :is(input, select) { max-width: 100%; font-size: 16px; }
   .dashboard-mobile-sheet-body button { min-height: 40px; }
 }
+
+@media (max-width: 1023px) {
+  .sonar-dashboard-shell[data-responsive="true"] .team-receptionist-card h3 {
+    margin: 0;
+    font-size: clamp(25px, 6.6vw, 30px);
+    font-weight: 650;
+    letter-spacing: -.04em;
+    line-height: 1.08;
+    overflow-wrap: anywhere;
+  }
+  .sonar-dashboard-shell[data-responsive="true"] .team-receptionist-age {
+    margin: 4px 0 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: #d4d4d8;
+    font-size: 11px;
+    font-weight: 450;
+    letter-spacing: .01em;
+  }
+  .sonar-dashboard-shell[data-responsive="true"] .team-receptionist-age svg { display: none; }
+  .sonar-dashboard-shell[data-responsive="true"] :is(.team-receptionist-status, .team-receptionist-remove) {
+    min-height: 36px;
+    border: 1px solid #ffffff21;
+    background: #111113bd;
+    color: #e4e4e7;
+  }
+  .sonar-dashboard-shell[data-responsive="true"] .team-receptionist-status { border-radius: 999px; padding: 0 10px; gap: 6px; }
+  .sonar-dashboard-shell[data-responsive="true"] .team-receptionist-status > span { color: inherit; font-size: 10px; font-weight: 550; letter-spacing: .01em; text-transform: none; }
+  .sonar-dashboard-shell[data-responsive="true"] .team-receptionist-status .animate-ping { display: none; }
+  .sonar-dashboard-shell[data-responsive="true"] .team-receptionist-remove { width: 36px; opacity: 1; }
+  .sonar-dashboard-shell[data-responsive="true"] .team-receptionist-remove:hover { background: #272729; }
+}

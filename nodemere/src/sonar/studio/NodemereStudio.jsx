@@ -11,6 +11,7 @@ import useAudition from './useAudition';
 import IntercomVoiceLine from '../nest/IntercomVoiceLine';
 import useDashboardViewport from '../hooks/useDashboardViewport';
 import './studio.css';
+import './studio-phone.css';
 
 const Clone = lazy(() => import('../../pages/VoiceCloneExperience'));
 const EMPTY_PREVIEWS = [];
@@ -147,14 +148,20 @@ function Range({ label, value, onChange, min, max, step = .1, hint }) {
   return <label className="ns-range"><span>{label}<output>{value}</output></span><input type="range" aria-label={label} min={min} max={max} step={step} value={value} onChange={e=>onChange(Number(e.target.value))}/><small>{hint}</small></label>;
 }
 
-function BlendChoice({ option, note, value = 0, active, onChange, onPreview, index = 0 }) {
+function ChoiceCheck({ small = false }) {
+  return <svg className={`ns-choice-check${small ? ' ns-choice-check-small' : ''}`} width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+    <path d="m3.5 8 3 3 6-6" pathLength="1" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>;
+}
+
+function BlendChoice({ option, note, value = 0, active, onChange, onPreview, index = 0, isPhone }) {
   const amount = Math.round(value);
   const descriptor = amount >= 85 ? 'defining' : amount >= 60 ? 'strong' : amount >= 30 ? 'present' : amount > 0 ? 'subtle' : 'none';
   return <div className={`ns-blend-row ${active ? 'is-selected' : ''}`} style={{ '--weight': `${amount}%`, '--option-index': index }} onPointerEnter={onPreview} onFocus={onPreview}>
     <button type="button" className="ns-blend-name" aria-pressed={amount > 0} onClick={() => onChange(amount ? 0 : 55)}>
       <span>{option}</span><small>{note}</small>
     </button>
-    <input type="range" aria-label={`${option} amount`} min="0" max="100" step="5" value={amount} onChange={event => onChange(Number(event.target.value))}/>
+    <input type="range" aria-label={`${option} amount`} aria-valuetext={isPhone ? `${amount}%, ${descriptor}` : undefined} min="0" max="100" step="5" value={amount} onChange={event => onChange(Number(event.target.value))}/>
     <output>{descriptor}</output>
   </div>;
 }
@@ -249,6 +256,7 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
   const [busy,setBusy]=useState(false), [saving,setSaving]=useState(false), [error,setError]=useState(''), [name,setName]=useState('');
   const [creationQuota,setCreationQuota]=useState(undefined);
   const [saved,setSaved]=useState(null), [cloneToken,setCloneToken]=useState('');
+  const reachedVoicePrompt = useRef(false);
   const [cloneLink,setCloneLink]=useState('');
   const panel=useRef(null), heading=useRef(null), advance=useRef(null), mounted=useRef(true), dirty=useRef({design:false,clone:false});
   const returnToRoom=useRef(false), guidedSurface=useRef(null);
@@ -258,6 +266,9 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
   const focusHeading=useCallback(node=>{heading.current=node;node?.focus({preventScroll:true});if(isPhone){const area=node?.closest('.ns-guided-space');if(area)area.scrollTop=0;}},[isPhone]);
   const audition=useAudition(previews);
   const room=stage===ROOM_STAGE, auditioning=stage===AUDITION_STAGE, portraits=stage===PORTRAIT_STAGE, previewing=stage===PREVIEW_STAGE, complete=stage===COMPLETE_STAGE;
+  useEffect(() => {
+    if (room) reachedVoicePrompt.current = true;
+  }, [room]);
   useInstrumentTilt(panel, room&&!intro);
   useInstrumentTilt(guidedSurface, stage<ROOM_STAGE&&!intro&&mode==='design');
   useEffect(()=>{onSceneState?.({stage,values,previewOption,quiet:busy,mode,playing:Boolean(audition.playing),welcome:showWelcome});},[stage,values,previewOption,busy,mode,audition.playing,showWelcome,onSceneState]);
@@ -414,9 +425,35 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
             ? (namedReceptionist?`Give ${namedReceptionist} a personality people can feel and remember.`:CHARACTERISTICS[stage].hint)
             : CHARACTERISTICS[stage]?.hint;
   const mobileGuided = isPhone && mode === 'design' && !showWelcome && stage < ROOM_STAGE;
+  const canOpenVoicePrompt = stage >= ROOM_STAGE || (
+    reachedVoicePrompt.current && creationQuota !== undefined && !creationQuota?.capped && !busy && !saving
+    && Boolean(namedReceptionist) && CHARACTERISTICS.every(({ key }) => (
+      key === 'tone' ? Object.keys(values.toneWeights || {}).length > 0 : Boolean(values[key])
+    ))
+  );
   const canAdvance = creationQuota !== undefined && !creationQuota?.capped && !busy && !saving && (stage === 0 ? Boolean(name.trim()) && (!identityReady || Boolean(values.gender)) : stage === TONE_STAGE ? Object.keys(values.toneWeights || {}).length > 0 : Boolean(values[CHARACTERISTICS[stage]?.key]));
   const mobileNext = () => { if (!canAdvance) return; if (stage === 0 && !identityReady) setIdentityReady(true); else continueGuided(); };
   const mobileBack = () => { clearTimeout(advance.current); if (stage === 0) setIdentityReady(false); else setStage(s => s - 1); };
+  const navigateGuide = (target) => {
+    if (isPhone) {
+      if (stage === target || (target === 0 && stage < ROOM_STAGE)) {
+        if (!busy && !saving) switchMode('design');
+        return;
+      }
+      if (stage < ROOM_STAGE) returnToRoom.current = false;
+    }
+    setStage(target);
+    if (target === 0) setMode('design');
+  };
+  const voiceInstruments = room ? (
+    <motion.div layoutId="studio-primary-panel" className="ns-instrument-wrap" inert={busy?'':undefined} transition={{duration:reducedMotion?0:.5,ease:EASE}}><aside ref={panel} className="ns-instrument">
+      <span className="ns-eyebrow"><SlidersHorizontal size={12}/> VOICE INSTRUMENTS</span>
+      <h2>Define your voice.</h2>
+      <Range label="Guidance" value={settings.guidance_scale} min={0} max={100} step={1} onChange={v=>changeSetting('guidance_scale',v)} hint="Higher follows the description more strictly. Lower often sounds more natural."/>
+      <div className="ns-revisit"><span className="ns-eyebrow">CHARACTER</span>{CHARACTERISTICS.map((item,i)=><button key={item.key} onClick={()=>{returnToRoom.current=true;setStage(i);}}><span>{item.label}</span><b>{item.key==='tone'?describeToneWeights(values.toneWeights)||values.tone:item.key==='accent'?accentSelections(values).map(accentName).join(' · '):values[item.key]} <ArrowRight size={11}/></b></button>)}</div>
+    </aside></motion.div>
+  ) : null;
+  const generateButton = room ? <button className={`ns-primary${isPhone ? ' ns-mobile-generate' : ''}`} disabled={!valid||busy} onClick={generate}>{busy?'Preparing the audition…':'Give them a voice'} {busy?<span className="ns-busy-dot"/>:<ArrowRight size={17}/>}</button> : null;
   return <section onTouchStart={event => {
     if (!mobileGuided || event.target.closest('input, textarea, select, button')) return;
     const t = event.touches[0]; swipeStart.current = t.clientX > 24 && t.clientX < window.innerWidth - 24 ? { x: t.clientX, y: t.clientY } : null;
@@ -433,14 +470,14 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
     <header className="ns-topbar">
       <button className="ns-return" onClick={onReturn}><ArrowLeft size={15}/> Return to Team</button>
       <div className="ns-wordmark">Nodemere <span>Audition</span></div>
-      <nav aria-label="Audition mode"><button disabled={busy||saving} aria-pressed={mode==='design'} onClick={()=>switchMode('design')}>Design a Voice</button></nav>
+      {(!isPhone || mode !== 'design') && <nav aria-label="Audition mode"><button disabled={busy||saving} aria-pressed={mode==='design'} onClick={()=>switchMode('design')}>Design a Voice</button></nav>}
     </header>
-     {mode==='design'&&stage>=ROOM_STAGE&&!showWelcome?<nav className="ns-audition-guide" aria-label="Audition progress">
-      <button type="button" aria-current={stage<ROOM_STAGE?'step':undefined} onClick={()=>{setStage(0);setMode('design');}}>Edit voice</button>
-      <button type="button" aria-current={stage===ROOM_STAGE?'step':undefined} onClick={()=>setStage(ROOM_STAGE)}>Voice prompt</button>
-      <button type="button" aria-current={stage===AUDITION_STAGE?'step':undefined} disabled={!previews.length} onClick={()=>setStage(AUDITION_STAGE)}>Voice options</button>
-      <button type="button" aria-current={stage===PORTRAIT_STAGE?'step':undefined} disabled={!portraitOptions.length} onClick={()=>setStage(PORTRAIT_STAGE)}>Portrait</button>
-      <button type="button" aria-current={stage===PREVIEW_STAGE||stage===COMPLETE_STAGE?'step':undefined} disabled={!selectedPortrait} onClick={()=>setStage(PREVIEW_STAGE)}>Review</button>
+     {mode==='design'&&(isPhone||(stage>=ROOM_STAGE&&!showWelcome))?<nav className="ns-audition-guide" aria-label="Audition progress">
+      <button type="button" aria-current={stage<ROOM_STAGE?'step':undefined} data-complete={isPhone && canOpenVoicePrompt || undefined} disabled={isPhone && showWelcome} onClick={()=>navigateGuide(0)}>Edit voice</button>
+      <button type="button" aria-current={room?'step':undefined} data-complete={isPhone && previews.length>0 || undefined} disabled={isPhone && !canOpenVoicePrompt} onClick={()=>navigateGuide(ROOM_STAGE)}>Voice prompt</button>
+      <button type="button" aria-current={auditioning?'step':undefined} data-complete={isPhone && portraitOptions.length>0 || undefined} disabled={!previews.length || (isPhone && !canOpenVoicePrompt)} onClick={()=>navigateGuide(AUDITION_STAGE)}>Voice options</button>
+      <button type="button" aria-current={portraits?'step':undefined} data-complete={isPhone && Boolean(selectedPortrait) || undefined} disabled={!portraitOptions.length || (isPhone && !canOpenVoicePrompt)} onClick={()=>navigateGuide(PORTRAIT_STAGE)}>Portrait</button>
+      <button type="button" aria-current={previewing||complete?'step':undefined} data-complete={isPhone && complete || undefined} disabled={!selectedPortrait || (isPhone && !canOpenVoicePrompt)} onClick={()=>navigateGuide(PREVIEW_STAGE)}>Review</button>
     </nav>:null}
     {mobileGuided && <nav className="ns-mobile-progress" aria-label="Audition steps"><button type="button" aria-label="Previous step" disabled={stage === 0 && !identityReady} onClick={mobileBack}><ArrowLeft size={19} /></button><div><span>{stage === 0 ? identityReady ? 2 : 1 : stage + 2} / {ROOM_STAGE + 1}</span>{!swipeUsed && <small>Swipe left to continue</small>}</div><button type="button" aria-label="Next step" disabled={!canAdvance} onClick={mobileNext}><ArrowRight size={19} /></button></nav>}
     {mode==='design'?<>
@@ -457,31 +494,26 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
           {stage===2?<AccentDna values={values} previewOption={previewOption}/>:null}
            {stage===0&&!identityReady?null:CHARACTERISTICS[stage].control==='blend'?<div className="ns-blend">{CHARACTERISTICS[stage].options.map((option,i)=>{
             const weight=values.toneWeights?.[option]??50;
-            return <BlendChoice key={option} index={i} option={option} note={CHARACTERISTICS[stage].notes[i]} value={weight} active={values.tone===option} onPreview={()=>setPreviewOption({key:'tone',option})} onChange={amount=>blendTone(option,amount)}/>;
+            return <BlendChoice key={option} index={i} option={option} note={CHARACTERISTICS[stage].notes[i]} value={weight} active={values.tone===option} isPhone={isPhone} onPreview={()=>setPreviewOption({key:'tone',option})} onChange={amount=>blendTone(option,amount)}/>;
           })}</div>:<div className={`ns-decisions ${CHARACTERISTICS[stage].options.length>3?'ns-decisions--grid':''} ${CHARACTERISTICS[stage].key==='accent'?'ns-accent-decisions':''}`}>{CHARACTERISTICS[stage].options.map((option,i)=>{
             const key=CHARACTERISTICS[stage].key;
             if(key==='accent'){
               const selected=accentSelections(values).filter(item=>item.accent===option), active=Boolean(selected.length), subAccents=active?(SUB_ACCENTS[option]||[]):[];
               return <div key={option} className={`ns-accent-choice ${active?'is-selected':''}`} style={{ '--option-index': i }} onPointerEnter={()=>setPreviewOption({key,option})}>
                 <button type="button" className="ns-accent-main" aria-pressed={active} aria-disabled={!active&&accentSelections(values).length>=3} onFocus={()=>setPreviewOption({key,option})} onClick={()=>toggleAccent(option)}>
-                   <span>{option}</span><small>{CHARACTERISTICS[stage].notes[i]}</small>
+                   <span>{option}</span><small>{CHARACTERISTICS[stage].notes[i]}</small>{isPhone&&active&&<ChoiceCheck/>}
                 </button>
-                {subAccents.length?<div className="ns-inline-subaccents" aria-label={`${option} regional accents`}>{subAccents.map(sub=>{const isSelected=selected.some(item=>item.subAccent===sub);return <button type="button" key={sub} className={isSelected?'is-selected':''} aria-pressed={isSelected} onFocus={()=>setPreviewOption({key,option,subAccent:sub})} onBlur={()=>setPreviewOption(current=>current?.subAccent===sub?null:current)} onClick={()=>chooseSubAccent(sub)}>{sub}</button>;})}</div>:null}
+                {subAccents.length?<div className="ns-inline-subaccents" aria-label={`${option} regional accents`}>{subAccents.map(sub=>{const isSelected=selected.some(item=>item.subAccent===sub);return <button type="button" key={sub} className={isSelected?'is-selected':''} aria-pressed={isSelected} onFocus={()=>setPreviewOption({key,option,subAccent:sub})} onBlur={()=>setPreviewOption(current=>current?.subAccent===sub?null:current)} onClick={()=>chooseSubAccent(sub)}>{sub}{isPhone&&isSelected&&<ChoiceCheck small/>}</button>;})}</div>:null}
               </div>;
             }
             const active=values[key]===option;
-             return <button key={option} disabled={stage===0&&!name.trim()} className={active?'is-selected':''} style={{ '--option-index': i }} aria-pressed={active} onPointerEnter={()=>setPreviewOption({key,option})} onFocus={()=>setPreviewOption({key,option})} onClick={()=>choose(key,option)}><span>{option}</span><small>{CHARACTERISTICS[stage].notes[i]}</small></button>;
+             return <button key={option} disabled={stage===0&&!name.trim()} className={active?'is-selected':''} style={{ '--option-index': i }} aria-pressed={active} onPointerEnter={()=>setPreviewOption({key,option})} onFocus={()=>setPreviewOption({key,option})} onClick={()=>choose(key,option)}><span>{option}</span><small>{CHARACTERISTICS[stage].notes[i]}</small>{isPhone&&active&&<ChoiceCheck/>}</button>;
           })}</div>}
           {CHARACTERISTICS[stage].control==='blend'?<button className="ns-primary" onClick={()=>setStage(ROOM_STAGE)}>Continue <ArrowRight size={16}/></button>:values[CHARACTERISTICS[stage].key]&&(!canHoverFine||CHARACTERISTICS[stage].key==='accent')?<button className={`ns-primary ${CHARACTERISTICS[stage].key==='accent'?'':'ns-touch-continue'}`} onClick={continueGuided}>Continue <ArrowRight size={16}/></button>:null}
         </motion.div></AnimatePresence></div></motion.div>
       </>:null}
       {room?<div className="ns-control-room ns-fade-in">
-        <motion.div layoutId="studio-primary-panel" className="ns-instrument-wrap" inert={busy?'':undefined} transition={{duration:reducedMotion?0:.5,ease:EASE}}><aside ref={panel} className="ns-instrument">
-          <span className="ns-eyebrow"><SlidersHorizontal size={12}/> VOICE INSTRUMENTS</span>
-          <h2>Define your voice.</h2>
-          <Range label="Guidance" value={settings.guidance_scale} min={0} max={100} step={1} onChange={v=>changeSetting('guidance_scale',v)} hint="Higher follows the description more strictly. Lower often sounds more natural."/>
-          <div className="ns-revisit"><span className="ns-eyebrow">CHARACTER</span>{CHARACTERISTICS.map((item,i)=><button key={item.key} onClick={()=>{returnToRoom.current=true;setStage(i);}}><span>{item.label}</span><b>{item.key==='tone'?describeToneWeights(values.toneWeights)||values.tone:item.key==='accent'?accentSelections(values).map(accentName).join(' · '):values[item.key]} <ArrowRight size={11}/></b></button>)}</div>
-        </aside></motion.div>
+        {!isPhone && voiceInstruments}
         <div className="ns-writing" aria-busy={busy}>
           <span className="ns-eyebrow">VOICE PROMPT</span><h1 tabIndex={-1} ref={focusHeading}>Describe the<br/><span>voice.</span></h1>
           <div className="ns-writing-scroll">
@@ -491,9 +523,10 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
             <details className="ns-script" inert={busy?'':undefined}><summary>Audition script <ChevronDown size={14}/></summary><textarea aria-label="Audition script" value={previewText} maxLength={1000} placeholder={`Hello, thank you for calling ${businessName}. I’m here to help you find what you need. How can I make your day easier?`} onChange={e=>{touch();setPreviewText(e.target.value);}}/><small>{previewText.length} / 1000 characters · leave blank to auto-generate</small></details>
             {error?<p className="ns-error" role="alert">{error}</p>:null}
           </div>
-          <button className="ns-primary" disabled={!valid||busy} onClick={generate}>{busy?'Preparing the audition…':'Give them a voice'} {busy?<span className="ns-busy-dot"/>:<ArrowRight size={17}/>}</button>
+          {!isPhone && generateButton}
 
         </div>
+        {isPhone && <>{voiceInstruments}{generateButton}</>}
       </div>:null}</LayoutGroup>
       {auditioning?<div className="ns-audition-layout ns-fade-in">
         <div className="ns-audition-heading"><span className="ns-eyebrow"><Headphones size={13}/> VOICE OPTIONS</span><h1 ref={focusHeading} tabIndex={-1}>Review your<br/><span>voice.</span></h1><p>{previews.length} interpretations. One receptionist.<br/>Choose the one that fits.</p><button className="ns-text-button" disabled={busy||saving} onClick={()=>{audition.stop();setStage(ROOM_STAGE);}}><ArrowLeft size={14}/> Return to editing</button></div>

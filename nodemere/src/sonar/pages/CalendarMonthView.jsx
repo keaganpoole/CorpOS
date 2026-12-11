@@ -558,7 +558,7 @@ function CalendarMonthViewBody({ data, className = '', selectedDate: selectedDat
           </span>
 
           <div className="relative flex shrink-0 items-center gap-1" ref={detailFieldPickerRef}>
-            <button type="button" onClick={() => { if (dropInsOpen) setDropInsCloseSignal(current => current + 1); else setDropInsOpen(true); }} className="flex h-7 items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.04] px-2 text-[10px] font-semibold text-zinc-300 transition hover:bg-white/[0.08] hover:text-white md:h-8 md:gap-1.5 md:px-3 md:text-[11px]">{dropInsOpen ? 'Calendar' : 'Drop-ins'}</button>
+            <button type="button" onClick={() => { if (dropInsOpen) setDropInsCloseSignal(current => current + 1); else setDropInsOpen(true); }} className={`${dropInsOpen ? '' : 'calendar-drop-ins-trigger '}flex h-7 items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.04] px-2 text-[10px] font-semibold text-zinc-300 transition hover:bg-white/[0.08] hover:text-white md:h-8 md:gap-1.5 md:px-3 md:text-[11px]`}>{dropInsOpen ? 'Calendar' : 'Drop-ins'}</button>
             <button
               type="button"
               onClick={() => setShowDetailFieldPicker((current) => !current)}
@@ -712,6 +712,7 @@ function CalendarMonthViewBody({ data, className = '', selectedDate: selectedDat
                 return (
                   <div key={appointment.id} className="space-y-1">
                     <AppointmentRecord
+                      className="calendar-appointment-preview"
                       actionsOpen={showActionLane} actionable={hasAppointmentActions && hasPerson} missingPerson={!hasPerson}
                       actionMotionVariants={DEMO_ACTION_LANE_VARIANTS}
                       onToggleActions={toggleAppointmentActions} prompting={!!activePromptAction}
@@ -728,7 +729,7 @@ function CalendarMonthViewBody({ data, className = '', selectedDate: selectedDat
                       overlay={activePromptAction ? <CallLayerBorderOverlay /> : null}
                       details={<>
                         <span className="inline-flex h-4 items-center truncate text-xs font-semibold leading-none text-zinc-200">{title}</span>
-                        <span className="inline-flex h-4 items-center text-[10px] font-medium italic leading-none text-zinc-500">with</span>
+                        <span className="inline-flex h-4 items-center text-[10px] font-medium italic leading-none text-zinc-500"><span className="calendar-with-full">with</span><span className="calendar-with-short hidden">w/</span></span>
                         <span className="inline-flex h-4 items-center truncate text-[10px] font-medium leading-none text-zinc-400">{getCustomerName(appointment)}</span>
                         {assignedReceptionistName && <>
                           <span className="appointment-record-detail-via inline-flex h-4 items-center text-[10px] font-medium italic leading-none text-zinc-500">via</span>
