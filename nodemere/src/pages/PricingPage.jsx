@@ -15,8 +15,12 @@ import ModalSpectrumLine from '../components/ModalSpectrumLine';
 import CubePreloader from '../sonar/components/CubePreloader';
 
 // --- Data ---
-const API_BASE_URL = (import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:8000' : '')).replace(/\/$/, '');
-const apiUrl = (path) => `${API_BASE_URL}${path}`;
+const API_BASE_URL = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+const apiUrl = (path) => {
+    // Vite proxies /api requests, including when the page is opened on another device.
+    const localBase = import.meta.env.DEV && !path.startsWith('/api/') ? 'http://localhost:8000' : '';
+    return `${API_BASE_URL || localBase}${path}`;
+};
 const paidPlanNames = new Set(['essentials', 'pro', 'ultra']);
 
 const plansConfig = [
@@ -466,8 +470,8 @@ const PlanCard = ({ plan, cycle, isInitialLoad, index, currentUserPlan, subscrip
                     plan.name === 'Free' ? (
                         <div className="w-full mt-auto font-semibold py-3 text-neutral-500 cursor-default text-center">Your current plan</div>
                     ) : (
-                        <button onClick={handleManageBilling} className="pricing-neutral-button w-full mt-auto font-semibold py-3 rounded-lg hover:opacity-90 transition-opacity btn-shine">
-                            Manage billing in Stripe
+                        <button onClick={handleManageBilling} className="pricing-neutral-button pricing-card-action w-full mt-auto font-semibold py-3 rounded-lg hover:opacity-90 transition-opacity btn-shine">
+                            Manage this plan
                         </button>
                     )
                 ) : (
@@ -476,7 +480,7 @@ const PlanCard = ({ plan, cycle, isInitialLoad, index, currentUserPlan, subscrip
                         data-visitor-event="cta_click"
                         data-visitor-id={`pricing-${plan.name.toLowerCase()}`}
                         disabled={isCheckoutLoading}
-                        className="pricing-neutral-button w-full mt-auto font-semibold py-3 max-sm:py-2.5 rounded-lg hover:opacity-90 transition-opacity btn-shine disabled:opacity-50 disabled:cursor-wait">
+                        className="pricing-neutral-button pricing-card-action w-full mt-auto font-semibold py-3 rounded-lg hover:opacity-90 transition-opacity btn-shine disabled:opacity-50 disabled:cursor-wait">
                         {isCheckoutLoading ? 'Redirecting...' : (
                             billingManagedInStripe ? 'Manage plan in Stripe' : (isTestMode ? 'Test this plan' : (
                                 plan.name === 'Free' ? 'Choose plan' : (
@@ -548,7 +552,7 @@ const PlanComparisonAction = ({ plan, cycle, currentUserPlan, subscriptionStatus
     }
 
     const label = isCurrent
-        ? 'Manage billing in Stripe'
+        ? 'Manage this plan'
         : billingManagedInStripe
             ? 'Manage plan in Stripe'
             : isTestMode

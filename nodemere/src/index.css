@@ -336,6 +336,14 @@ p:not(.comparison-human-statement):not(.comparison-ai-statement) {
 .current-plan-glow { box-shadow: 0 0 30px var(--color1); transform: translateY(-5px); }
 .current-plan-glow::before { opacity: 1; animation: pulse-glow 3s infinite ease-in-out; }
 @media (max-width: 1319px) {
+  .plan-card .pricing-card-action {
+    display: block;
+    width: 96%;
+    margin-inline: auto;
+    padding-block: 11px;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+  }
   .pricing-carousel-shell { position: relative; }
   .pricing-carousel-edge {
     position: absolute;

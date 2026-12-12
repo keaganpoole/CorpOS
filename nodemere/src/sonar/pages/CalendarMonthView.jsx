@@ -558,7 +558,7 @@ function CalendarMonthViewBody({ data, className = '', selectedDate: selectedDat
           </span>
 
           <div className="relative flex shrink-0 items-center gap-1" ref={detailFieldPickerRef}>
-            <button type="button" onClick={() => { if (dropInsOpen) setDropInsCloseSignal(current => current + 1); else setDropInsOpen(true); }} className={`${dropInsOpen ? '' : 'calendar-drop-ins-trigger '}flex h-7 items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.04] px-2 text-[10px] font-semibold text-zinc-300 transition hover:bg-white/[0.08] hover:text-white md:h-8 md:gap-1.5 md:px-3 md:text-[11px]`}>{dropInsOpen ? 'Calendar' : 'Drop-ins'}</button>
+            <button type="button" onClick={() => { if (dropInsOpen) setDropInsCloseSignal(current => current + 1); else setDropInsOpen(true); }} className={`${dropInsOpen ? 'border-transparent bg-transparent' : 'calendar-drop-ins-trigger border-white/[0.08] bg-white/[0.04] hover:bg-white/[0.08]'} flex h-7 items-center gap-1 rounded-lg border px-2 text-[10px] font-semibold text-zinc-300 transition hover:text-white md:h-8 md:gap-1.5 md:px-3 md:text-[11px]`}>{dropInsOpen ? 'Calendar' : 'Drop-ins'}</button>
             <button
               type="button"
               onClick={() => setShowDetailFieldPicker((current) => !current)}
@@ -576,18 +576,22 @@ function CalendarMonthViewBody({ data, className = '', selectedDate: selectedDat
                 />
               )}
             </AnimatePresence>
-            <button
-              onClick={goToPrevMonth}
-              className="flex h-7 w-7 items-center justify-center rounded-lg border border-transparent bg-white/[0.04] text-zinc-500 transition-all hover:bg-white/[0.08] hover:text-white md:h-8 md:w-8"
-            >
-              <ChevronLeft size={12} className="md:h-3.5 md:w-3.5" />
-            </button>
-            <button
-              onClick={goToNextMonth}
-              className="flex h-7 w-7 items-center justify-center rounded-lg border border-transparent bg-white/[0.04] text-zinc-500 transition-all hover:bg-white/[0.08] hover:text-white md:h-8 md:w-8"
-            >
-              <ChevronRight size={12} className="md:h-3.5 md:w-3.5" />
-            </button>
+            {!dropInsOpen && (
+              <>
+                <button
+                  onClick={goToPrevMonth}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg border border-transparent bg-white/[0.04] text-zinc-500 transition-all hover:bg-white/[0.08] hover:text-white md:h-8 md:w-8"
+                >
+                  <ChevronLeft size={12} className="md:h-3.5 md:w-3.5" />
+                </button>
+                <button
+                  onClick={goToNextMonth}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg border border-transparent bg-white/[0.04] text-zinc-500 transition-all hover:bg-white/[0.08] hover:text-white md:h-8 md:w-8"
+                >
+                  <ChevronRight size={12} className="md:h-3.5 md:w-3.5" />
+                </button>
+              </>
+            )}
           </div>
         </div>
 

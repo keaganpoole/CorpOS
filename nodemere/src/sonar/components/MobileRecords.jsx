@@ -64,7 +64,7 @@ function RecordEditor({ record, fields, kind, config, lookups, onSave, onDelete,
           if (type === 'datetime-local' && value) inputValue = localDateTime(value);
           editor = <input id={id} type={type} value={inputValue} min={field.min} max={field.max} step={field.type === 'currency' ? '0.01' : undefined} required={field.required} autoComplete="off" onChange={(e) => { const next = e.target.value; change(field, next === '' ? null : type === 'number' ? Number(next) : type === 'datetime-local' ? new Date(next).toISOString() : next); }} />;
         }
-        return <div key={field.key} className="mobile-record-field"><label htmlFor={id}>{label}{field.custom && <small>Custom</small>}</label>{editor}</div>;
+        return <div key={field.key} className="mobile-record-field"><label htmlFor={id}>{label}</label>{editor}</div>;
       })}
       </fieldset>
     </form>

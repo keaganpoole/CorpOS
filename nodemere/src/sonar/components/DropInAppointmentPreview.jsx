@@ -62,7 +62,8 @@ export default function DropInAppointmentPreview({ items, status, draft, showCal
     const resize = () => {
       const stageWidth = stage.current?.clientWidth || 500;
       const referenceWidth = straight ? Math.min(stageWidth + 36, 690) : stageWidth;
-      setScale(Math.min(1.65, Math.max(.45, (referenceWidth - 64) / 420)));
+      const contentScale = Number.parseFloat(getComputedStyle(stage.current).getPropertyValue('--drop-in-preview-content-scale')) || 1;
+      setScale(Math.min(1.65, Math.max(.45, (referenceWidth - 64) / 420) * contentScale));
     };
     resize();
     const observer = new ResizeObserver(resize);

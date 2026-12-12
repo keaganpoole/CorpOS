@@ -400,7 +400,6 @@ const LeadDetailPanel = ({ lead, onSave, onDelete, onClose, isNew = false, table
                 <div key={field.key} className="space-y-2">
                   <label className="flex items-center justify-between gap-3">
                     <span className="min-w-0 truncate text-[11px] font-semibold tracking-[-0.02em] text-zinc-600">{field.label}</span>
-                    {field.custom && <span className="shrink-0 rounded-md bg-white/[0.035] px-1.5 py-0.5 text-[9px] font-semibold tracking-[-0.02em] text-zinc-700">Custom</span>}
                   </label>
                   <FieldEditor
                     field={field}

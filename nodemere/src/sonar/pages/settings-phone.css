@@ -142,36 +142,36 @@
   .settings-page-scope .settings-preference-heading p { margin: 0; }
   .settings-page-scope .settings-preference-heading p + p { margin-top: 2px; line-height: 1.4; }
 
-  .settings-page-scope .mobile-hours-schedule { gap: 7px; }
-  .settings-page-scope .mobile-hours-day { position: relative; min-width: 0; border: 1px solid #ffffff10; border-radius: 14px; background: #ffffff02; }
-  .settings-page-scope .mobile-hours-day summary { min-height: 49px; justify-content: flex-start; gap: 5px; padding: 5px 116px 5px 9px; font-size: 13px; }
-  .settings-page-scope .mobile-hours-day summary > svg { order: -1; width: 13px; height: 13px; }
-  .settings-page-scope .mobile-hours-day details[open] > summary > svg { transform: rotate(180deg); }
-  .settings-page-scope .mobile-hours-day summary > span { min-width: 0; }
-  .settings-page-scope .mobile-hours-day summary small { margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .settings-page-scope .mobile-hours-actions { position: absolute; top: 0; right: 8px; display: flex; align-items: center; gap: 6px; height: 49px; }
-  .settings-page-scope .mobile-hours-copy { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 36px; padding-inline: 4px; border-radius: 6px; color: #d4d4d8; font-size: 10px; white-space: nowrap; }
-  .settings-page-scope .mobile-hours-copy svg { width: 12px; height: 12px; }
-  .settings-page-scope .mobile-hours-actions button[aria-pressed] { position: relative; flex: none; }
-  .settings-page-scope .mobile-hours-actions button[aria-pressed]::before { position: absolute; inset: -9px 0; content: ""; }
-  .settings-page-scope .mobile-hours-day .mobile-schedule-day { padding: 0 9px 8px; }
-  .settings-page-scope .mobile-hours-day .mobile-schedule-track { margin: 0; padding: 2px 0 6px; border-top: 1px solid #ffffff0e; }
-  .settings-page-scope .mobile-hours-day .mobile-schedule-track > button { min-height: 36px; }
-  .settings-page-scope .mobile-hours-day .mobile-schedule-times { gap: 6px; }
-  .settings-page-scope .mobile-hours-day .mobile-schedule-times label { font-size: 9px; line-height: 1.2; }
-  .sonar-dashboard-shell[data-responsive="true"] .settings-page-scope .mobile-hours-schedule .mobile-hours-day .mobile-schedule-times select { margin-top: 1px; height: 30px; min-height: 30px; padding: 2px 6px; font-size: 14px; }
-  .settings-page-scope .mobile-hours-schedule .mobile-schedule-totals { margin: 1px 0 0; line-height: 1.4; }
+  :is(.settings-page-scope, .staff-editor-dialog) .mobile-hours-schedule { gap: 7px; }
+  :is(.settings-page-scope, .staff-editor-dialog) .mobile-hours-day { position: relative; min-width: 0; border: 1px solid #ffffff10; border-radius: 14px; background: #ffffff02; }
+  :is(.settings-page-scope, .staff-editor-dialog) .mobile-hours-day summary { min-height: 49px; justify-content: flex-start; gap: 5px; padding: 5px 116px 5px 9px; font-size: 13px; }
+  :is(.settings-page-scope, .staff-editor-dialog) .mobile-hours-day summary > svg { order: -1; width: 13px; height: 13px; }
+  :is(.settings-page-scope, .staff-editor-dialog) .mobile-hours-day details[open] > summary > svg { transform: rotate(180deg); }
+  :is(.settings-page-scope, .staff-editor-dialog) .mobile-hours-day summary > span { min-width: 0; }
+  :is(.settings-page-scope, .staff-editor-dialog) .mobile-hours-day summary small { margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  :is(.settings-page-scope, .staff-editor-dialog) .mobile-hours-actions { position: absolute; top: 0; right: 8px; display: flex; align-items: center; gap: 6px; height: 49px; }
+  :is(.settings-page-scope, .staff-editor-dialog) .mobile-hours-copy { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 36px; padding-inline: 4px; border-radius: 6px; color: #d4d4d8; font-size: 10px; white-space: nowrap; }
+  :is(.settings-page-scope, .staff-editor-dialog) .mobile-hours-copy svg { width: 12px; height: 12px; }
+  :is(.settings-page-scope, .staff-editor-dialog) .mobile-hours-actions button[aria-pressed] { position: relative; flex: none; }
+  :is(.settings-page-scope, .staff-editor-dialog) .mobile-hours-actions button[aria-pressed]::before { position: absolute; inset: -9px 0; content: ""; }
+  :is(.settings-page-scope, .staff-editor-dialog) .mobile-hours-day .mobile-schedule-day { padding: 0 9px 8px; }
+  :is(.settings-page-scope, .staff-editor-dialog) .mobile-hours-day .mobile-schedule-track { margin: 0; padding: 2px 0 6px; border-top: 1px solid #ffffff0e; }
+  :is(.settings-page-scope, .staff-editor-dialog) .mobile-hours-day .mobile-schedule-track > button { min-height: 36px; }
+  :is(.settings-page-scope, .staff-editor-dialog) .mobile-hours-day .mobile-schedule-times { gap: 6px; }
+  :is(.settings-page-scope, .staff-editor-dialog) .mobile-hours-day .mobile-schedule-times label { font-size: 9px; line-height: 1.2; }
+  :is(.sonar-dashboard-shell[data-responsive="true"], body[data-nodemere-responsive="true"]) :is(.settings-page-scope, .staff-editor-dialog) .mobile-hours-schedule .mobile-hours-day .mobile-schedule-times select { margin-top: 1px; height: 30px; min-height: 30px; padding: 2px 6px; font-size: 14px; }
+  :is(.settings-page-scope, .staff-editor-dialog) .mobile-hours-schedule .mobile-schedule-totals { margin: 1px 0 0; line-height: 1.4; }
 }
 
 @media (min-width: 390px) and (max-width: 767px) {
-  .settings-page-scope .mobile-hours-day .mobile-schedule-track {
+  :is(.settings-page-scope, .staff-editor-dialog) .mobile-hours-day .mobile-schedule-track {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 2.5fr);
     align-items: center;
     column-gap: 7px;
     padding-block: 5px;
   }
-  .settings-page-scope .mobile-hours-day .mobile-schedule-track > button {
+  :is(.settings-page-scope, .staff-editor-dialog) .mobile-hours-day .mobile-schedule-track > button {
     display: grid;
     grid-template-columns: 8px minmax(0, 1fr);
     align-content: center;
@@ -180,7 +180,7 @@
     font-size: 11px;
     line-height: 1.2;
   }
-  .settings-page-scope .mobile-hours-day .mobile-schedule-track > button small {
+  :is(.settings-page-scope, .staff-editor-dialog) .mobile-hours-day .mobile-schedule-track > button small {
     grid-column: 2;
     margin: 0;
     font-size: 9px;

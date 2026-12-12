@@ -37,6 +37,7 @@
 .ns-office.ns-choice-modal .ns-choice-card-decoration{position:absolute;inset:3px;z-index:0;display:block;overflow:hidden;border-radius:23px;opacity:.05;pointer-events:none;contain:layout paint}
 .ns-choice-face-background{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover}
 .ns-choice-catalog-video{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover;opacity:.9;pointer-events:none}
+.responsive-choice-dialog .ns-choice-card-decoration :is(.ns-choice-face-background, .ns-choice-catalog-video) { filter: grayscale(1); }
 .ns-office.ns-choice-modal .ns-choice-face-background,.ns-office.ns-choice-modal .ns-choice-catalog-video{transform-origin:center center;transition:transform .7s cubic-bezier(.4,0,.2,1)}
 .ns-office.ns-choice-modal .ns-choice-face-background{transform-origin:center top}
 .ns-office.ns-choice-modal .ns-choice-card:hover .ns-choice-face-background,.ns-office.ns-choice-modal .ns-choice-card:hover .ns-choice-catalog-video{transform:scale(1.05)}

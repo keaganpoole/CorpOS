@@ -503,7 +503,6 @@
   .mobile-record-form { display: flex; flex-direction: column; gap: 22px; }
   .mobile-record-form label { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 9px; color: #a1a1aa; font-size: 13px; }
   .mobile-record-field label { margin-bottom: 9px; }
-  .mobile-record-field label small { color: #71717a; font-size: 10px; }
   .mobile-record-form :is(input, select, textarea) { width: 100%; min-width: 0; min-height: 48px; padding: 12px; border: 1px solid #ffffff12; border-radius: 10px; background: #111113; color: #e4e4e7; font-size: 16px; color-scheme: dark; }
   .mobile-record-form :is(input, select, textarea):focus { outline: 1px solid var(--brandGradientEnd); outline-offset: 1px; }
   .mobile-record-form textarea { min-height: 110px; resize: vertical; }

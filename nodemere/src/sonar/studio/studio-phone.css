@@ -7,7 +7,6 @@
   .responsive-choice-dialog .ns-office.ns-choice-modal .ns-choice-card-title { margin-top: 16px; font-size: 34px; }
   .responsive-choice-dialog .ns-office.ns-choice-modal .ns-choice-card-copy { margin-top: 7px; }
   .responsive-choice-dialog .ns-office.ns-choice-modal .ns-choice-card-action { min-height: 31px; padding-top: 9px; font-size: 12px; }
-  .responsive-choice-dialog .ns-choice-card-decoration :is(.ns-choice-face-background, .ns-choice-catalog-video) { filter: grayscale(1); }
   .responsive-choice-dialog .ns-choice-card-decoration .ns-choice-face-background { object-position: center top !important; }
 
   .sonar-dashboard-shell[data-responsive="true"] .ns-office.is-studio:not(.is-office-clone) {

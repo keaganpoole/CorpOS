@@ -115,7 +115,15 @@
   .sonar-dashboard-shell[data-responsive="true"] .custom-scrollbar::-webkit-scrollbar,
   body[data-nodemere-responsive="true"] :is(.dashboard-mobile-sheet-body, .responsive-dialog, .responsive-dialog *, .responsive-documents *)::-webkit-scrollbar { display: none; }
   .sonar-dashboard-shell[data-responsive="true"] :is(input:not([type="checkbox"]):not([type="range"]):not([type="color"]), select),
-  body[data-nodemere-responsive="true"] :is(.responsive-dialog, .dashboard-mobile-sheet) :is(input:not([type="checkbox"]):not([type="range"]):not([type="color"]), select) { min-height: 38px; padding-block: 7px; max-width: 100%; min-width: 0; font-size: 16px; line-height: 1.4; }
+  body[data-nodemere-responsive="true"] :is(.responsive-dialog, .dashboard-mobile-sheet) :is(input:not([type="checkbox"]):not([type="range"]):not([type="color"]), select) {
+    min-height: 38px;
+    padding-block: 7px;
+    max-width: 100%;
+    min-width: 0;
+  }
+  /* Calendar Drop-ins shares typography between its inputs and textarea. */
+  .sonar-dashboard-shell[data-responsive="true"] :is(input:not([type="checkbox"]):not([type="range"]):not([type="color"]), select):where(:not(.drop-ins-inline .drop-ins-editor input)),
+  body[data-nodemere-responsive="true"] :is(.responsive-dialog, .dashboard-mobile-sheet) :is(input:not([type="checkbox"]):not([type="range"]):not([type="color"]), select):where(:not(.drop-ins-inline .drop-ins-editor input)) { font-size: 16px; line-height: 1.4; }
   .sonar-dashboard-shell[data-responsive="true"] input[type="date"],
   .sonar-dashboard-shell[data-responsive="true"] input[type="time"] { min-inline-size: 0; }
   .mobile-floating-add { position: static; z-index: 20; display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 38px; min-height: 38px; padding: 7px 14px; border: 1px solid #ffffff18; border-radius: 10px; background: #ffffff06; color: #c7c7ce; box-shadow: none; font-size: 11px; font-weight: 600; }
@@ -270,6 +278,8 @@
   body[data-nodemere-responsive="true"] .staff-editor-dialog .staff-profile-step > .grid { gap: 8px; }
   body[data-nodemere-responsive="true"] .staff-editor-dialog .staff-profile-step label.space-y-2 > span { font-size: 11px; }
   body[data-nodemere-responsive="true"] .staff-editor-dialog .staff-profile-step label.space-y-2 > input { height: 38px; min-height: 38px; margin-top: 5px; border-radius: 10px; padding: 7px 10px; font-size: 14px; }
+  body[data-nodemere-responsive="true"] .staff-editor-dialog.is-creating-staff .staff-editor-step :is(input[type="text"], input[type="tel"], input[type="email"], textarea) { font-size: 13px; }
+  body[data-nodemere-responsive="true"] .staff-editor-dialog.is-creating-staff .staff-editor-step :is(input[type="text"], input[type="tel"], input[type="email"], textarea)::placeholder { font-size: inherit; }
   body[data-nodemere-responsive="true"] .staff-editor-dialog .staff-editor-step > textarea { height: 220px; }
   body[data-nodemere-responsive="true"] .staff-editor-dialog .staff-editor-step > label.h-\[300px\] { height: 200px; }
   body[data-nodemere-responsive="true"] .staff-editor-dialog .mt-5.flex.flex-col { margin-top: 14px; gap: 6px; }
