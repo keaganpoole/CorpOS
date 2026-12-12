@@ -95,6 +95,7 @@
 @media(max-width:760px){.ns-catalog-review{grid-template-columns:1fr}.ns-catalog-review .ns-receptionist-preview-image{min-height:0;height:340px}.ns-catalog-review .ns-receptionist-preview-image-wash{background:linear-gradient(0deg,#09090a,transparent 45%)}.ns-catalog-review .ns-receptionist-preview-body{padding:28px}}
 @media(max-width:760px){.ns-catalog-video-review .ns-receptionist-preview-image{height:auto;aspect-ratio:16/9;min-height:0}.ns-catalog-video-review .ns-receptionist-preview-body{padding:24px}}
 @media (max-width: 760px) {
+  .ns-gallery-tile { filter: none; }
   .ns-office.is-catalog .ns-persistent-wordmark {
     font-family: Inter, sans-serif;
     font-size: 15px;
