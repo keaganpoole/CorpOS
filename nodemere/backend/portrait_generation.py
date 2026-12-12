@@ -51,7 +51,10 @@ def _prompt(*, business_name: str, industry: str, brand_color: str, business_des
     gender = payload.gender or "a warm, polished person"
     age = payload.age or "adult"
     traits = ", ".join(payload.voice_traits[:6]) or "warm, confident, attentive"
-    palette = f"Use {brand_color} as a restrained, tasteful accent in the clothing or one small accessory; never use it as a loud full-frame color cast." if brand_color else "Use a refined neutral wardrobe with one tasteful, understated accent color."
+    palette = (
+        f"Use {brand_color} as one restrained accent on a small accessory or a subtle detail elsewhere in the scene."
+        if brand_color else "Choose one tasteful, understated accent on a small accessory or a subtle detail elsewhere in the scene."
+    )
     traits_lower = {trait.lower() for trait in payload.voice_traits}
     expressive = traits_lower.intersection({"playful", "outgoing", "charming", "friendly", "motivational"})
     if "calm" in traits_lower or "caring" in traits_lower:
@@ -80,7 +83,7 @@ CHARACTER: The receptionist is {gender}, {age}, with {traits} energy. Give them 
 
 ENVIRONMENT: {business_note} The business is described as operating in the {industry} industry. Every setting must be a modern, renovated, updated professional interior with contemporary finishes, clean architecture, thoughtful lighting, and well-maintained materials. This modern-office standard is mandatory regardless of industry: even an auto repair business, trade, salon, or relaxed workplace should show a polished contemporary front office or reception area, never a dated, rundown, grimy, cluttered, or neglected room. Use the industry to guide the details and props only when the context is reliable. If the industry or description is missing, vague, contradictory, or uncertain, use a tasteful modern general office or reception interior and a stylish smart-casual outfit. Do not default to a corporate uniform, generic white button-up, stiff suit, severe blazer, conservative ponytail, or bland office hairstyle. Clothing should look intentionally styled, flattering, modern, and appropriate for the business: use a refined blazer or polished formalwear only for law, finance, medical, executive, or similarly formal settings; use a stylish plain tee, knit top, overshirt, or practical casual workwear for salons, studios, retail, trades, auto body, fitness, or other relaxed businesses. Add one or two tasteful personal details when appropriate, such as styled hair, elegant earrings, a subtle necklace, or a discreet modern smartwatch, without making the character flashy or distracting. Include a believable receptionist workstation with a slim computer monitor showing only an abstract blurred interface with no readable content, a keyboard, mouse, and one subtle Bluetooth headset or discreet earpiece when it fits the composition. Use practical, organized, upscale materials such as a desk, shelving, soft furnishings, wood, glass, or metal. Keep the background secondary, softly layered and subtly out of focus while still visibly designed.
 
-COLOR: {palette} The brand color is an accent instruction, not a background wash, logo, signage, or text color. If no brand color is provided, use restrained neutrals and a tasteful accent chosen from the wardrobe and environment.
+COLOR: The main top must be solid black, solid white, or solid gray, regardless of garment style, industry, or brand color. Keep its visible fabric entirely in the chosen color, including any visible upper-body layers. {palette} Keep the accent off the top itself. Preserve natural colors in the person and environment. Do not use the accent as a background wash, full-frame color cast, logo, signage, or text color.
 
 LIGHTING AND FINISH: Use soft warm cinematic indoor lighting, smooth highlight rolloff, gentle shadow transitions, believable ambient depth, refined material separation, subtle depth of field, and a premium final-render finish. The character and environment must feel like they came from the same art direction team, shader system, lighting philosophy, and production pipeline as the references.
 

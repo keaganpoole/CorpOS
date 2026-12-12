@@ -253,7 +253,7 @@ function AccentDna({ values, previewOption }) {
   </section>;
 }
 
-export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpenCatalog, skipIntro = false, onSceneState }) {
+export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpenCatalog, skipIntro = false, onSceneState, creationQuotaRequest }) {
   const reducedMotion = useReducedMotion();
   const { isPhone } = useDashboardViewport();
   const swipeStart = useRef(null);
@@ -277,7 +277,13 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
   const toneDefaultsInitialized=useRef(false);
   useEffect(()=>{preloadAccentLandscapes();},[]);
   useEffect(()=>{let active=true;api.getBusinessProfile().then(profile=>{if(active)setBusinessName(String(profile?.name||'Nodemere').trim()||'Nodemere');}).catch(()=>{});return()=>{active=false;};},[]);
-  useEffect(()=>{let active=true;api.getStudioCreationQuota().then(quota=>{if(active)setCreationQuota(quota);}).catch(()=>{if(active)setCreationQuota(null);});return()=>{active=false;};},[]);
+  useEffect(() => {
+    let active = true;
+    const request = creationQuotaRequest ?? api.getStudioCreationQuota();
+    request.then(quota => { if (active) setCreationQuota(quota); })
+      .catch(() => { if (active) setCreationQuota(null); });
+    return () => { active = false; };
+  }, [creationQuotaRequest]);
   const focusHeading=useCallback(node=>{heading.current=node;node?.focus({preventScroll:true});if(isPhone){const area=node?.closest('.ns-guided-space');if(area)area.scrollTop=0;}},[isPhone]);
   const audition=useAudition(previews);
   const room=stage===ROOM_STAGE, auditioning=stage===AUDITION_STAGE, portraits=stage===PORTRAIT_STAGE, previewing=stage===PREVIEW_STAGE, complete=stage===COMPLETE_STAGE;
@@ -512,7 +518,7 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
            {stage===0&&!creationQuota?.capped?<nav className="ns-identity-slides" aria-label="Identity steps"><button type="button" className={!identityReady?'is-active':''} onClick={()=>setIdentityReady(false)}>Name</button><button type="button" className={identityReady?'is-active':''} disabled={!name.trim()} onClick={()=>setIdentityReady(true)}>Gender</button></nav>:null}
            <span className="ns-eyebrow">{stage===0?'IDENTITY':CHARACTERISTICS[stage].label} / VOICE DIRECTION</span>
            <h1 ref={focusHeading} tabIndex={-1}>{isPhone ? guidedTitle?.replaceAll('\n', ' ') : guidedTitle}</h1><p>{guidedHint}</p>
-           {stage===0&&!identityReady?(creationQuota===undefined?<div className="ns-age-name ns-creation-limit" role="status"><p>Checking your monthly allowance…</p></div>:creationQuota?.capped?<div className="ns-age-name ns-creation-limit" role="status"><span>MONTHLY CREATION LIMIT</span><p>You’ve used all {creationQuota.limit} monthly Audition creations. Your allowance resets next month.</p><a className="ns-primary" href="/pricing">Upgrade plan <ArrowRight size={14}/></a></div>:<label className="ns-age-name"><div className="ns-identity-name-shell"><input aria-label="Name your receptionist" placeholder="Name your receptionist" value={name} disabled={busy||saving} onChange={e=>{touch();setName(e.target.value);}}/><button type="button" aria-label="Continue to gender" disabled={!name.trim()||busy||saving} onClick={()=>setIdentityReady(true)}><ArrowRight size={17}/></button></div></label>):null}
+           {stage===0&&!identityReady?(creationQuota===undefined?<div className="ns-age-name ns-creation-limit" role="status"><p>Loading Audition…</p></div>:creationQuota?.capped?<div className="ns-age-name ns-creation-limit" role="status"><span>MONTHLY CREATION LIMIT</span><p>You’ve used all {creationQuota.limit} monthly Audition creations. Your allowance resets next month.</p><a className="ns-primary" href="/pricing">Upgrade plan <ArrowRight size={14}/></a></div>:<label className="ns-age-name"><div className="ns-identity-name-shell"><input aria-label="Name your receptionist" placeholder="Sarah Smith" value={name} disabled={busy||saving} onChange={e=>{touch();setName(e.target.value);}}/><button type="button" aria-label="Continue to gender" disabled={!name.trim()||busy||saving} onClick={()=>setIdentityReady(true)}><ArrowRight size={17}/></button></div></label>):null}
           {stage===2&&!mobileAccentStep?<AccentDna values={values} previewOption={previewOption}/>:null}
            {stage===0&&!identityReady?null:CHARACTERISTICS[stage].control==='blend'?<div className="ns-blend">{CHARACTERISTICS[stage].options.map((option,i)=>{
             const weight=values.toneWeights?.[option]??50;
@@ -589,7 +595,15 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
             <div className="ns-receptionist-preview-actions">{!isPhone&&<button className="ns-text-button" disabled={saving} onClick={()=>setStage(PORTRAIT_STAGE)}><ArrowLeft size={14}/> Change portrait</button>}<button className="ns-primary" onClick={save} disabled={!name.trim()||saving||portraitBusy}>{saving?(isPhone?'Hiring…':'Adding to your collection…'):isPhone?`Hire ${name.trim()}`:'Add to receptionist collection'}<ArrowRight size={15}/></button></div>{error?<p role="alert" className="ns-error">{error}</p>:null}</div>
         </div>
       </div>:null}
-      {complete?<div className="ns-complete"><span className="ns-eyebrow"><Check size={14}/> ADDED TO YOUR COLLECTION</span><h1 ref={focusHeading} tabIndex={-1}>Hello,{isPhone?' ':<br/>}<span>{name}.</span></h1><p>Your receptionist and portrait are saved in your private collection.<br/>Open the collection and choose Hire when you're ready to add them to your team.</p><button className="ns-primary" onClick={()=>onOpenCatalog?.(saved?.created_receptionist_id)}>View your collection<ArrowRight size={16}/></button><button className="ns-text-button" onClick={onReturn}>Return to Team</button>{error?<p role="alert" className="ns-error">{error}</p>:null}</div>:null}
+      {complete ? <div className="ns-complete">
+        {isPhone && selectedPortrait?.data_url && <img className="ns-complete-portrait" src={selectedPortrait.data_url} alt={`Portrait of ${name.trim()}`} />}
+        <span className="ns-eyebrow"><Check size={14}/> ADDED TO YOUR COLLECTION</span>
+        <h1 ref={focusHeading} tabIndex={-1}>Hello,{isPhone?' ':<br/>}<span>{name}.</span></h1>
+        <p>Your receptionist and portrait are saved in your private collection.<br/>Open the collection and choose Hire when you're ready to add them to your team.</p>
+        <button className="ns-primary" onClick={()=>onOpenCatalog?.(saved?.created_receptionist_id)}>View your collection<ArrowRight size={16}/></button>
+        <button className="ns-text-button" onClick={onReturn}>Return to Team</button>
+        {error ? <p role="alert" className="ns-error">{error}</p> : null}
+      </div> : null}
     </>:null}
     <div hidden={mode!=='clone'}>{cloneToken?<Suspense fallback={<CubePreloader/>}><Clone embedded active={mode==='clone'} sessionToken={cloneToken} skipSplash onDirty={()=>markDirty('clone',true)} onComplete={()=>markDirty('clone',false)} onFinish={onReturn}/></Suspense>:mode==='clone'?<div className="ns-clone-entry"><span className="ns-eyebrow">YOUR VOICE. A NEW POSSIBILITY.</span><h1 ref={focusHeading} tabIndex={-1}>Already one<br/><span>of a kind.</span></h1><p>Bring your own voice into Audition. Review your consent, record or upload a sample, then shape your receptionist.</p>{creationQuota?.capped?<div className="ns-age-name ns-creation-limit" role="status"><span>MONTHLY CREATION LIMIT</span><p>You’ve used all {creationQuota.limit} monthly Audition creations. Your allowance resets next month.</p><a className="ns-primary" href="/pricing">Upgrade plan <ArrowRight size={14}/></a></div>:<button className="ns-primary" disabled={busy||creationQuota===undefined} onClick={beginClone}>{busy?'Preparing your session…':'Begin voice cloning'}<ArrowRight size={16}/></button>}<details className="ns-script"><summary>Continue an existing clone session <ChevronDown size={14}/></summary><label>Clone session link<input value={cloneLink} placeholder="Paste your Nodemere clone link" onChange={e=>{touch();setCloneLink(e.target.value);}}/></label><button className="ns-text-button" onClick={useCloneLink}>Continue session <ArrowRight size={13}/></button></details>{error?<p className="ns-error" role="alert">{error}</p>:null}</div>:null}</div>
     </div>

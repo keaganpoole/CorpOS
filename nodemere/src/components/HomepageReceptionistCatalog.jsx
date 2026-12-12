@@ -102,6 +102,7 @@ export default function HomepageReceptionistCatalog({ active, ambientDrift, onCo
             onHire={hire}
             autoPlayOnOpen
             hideVoiceButton
+            compactPhoneDescription
             allowGalleryWheelZoom={false}
             showGalleryZoomControls={false}
             galleryDefaultZoom={typeof window !== 'undefined' && window.innerWidth > 1180 ? 2.05 : undefined}

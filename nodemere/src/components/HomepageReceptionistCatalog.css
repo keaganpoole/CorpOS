@@ -182,7 +182,7 @@
     grid-template-columns: 1fr;
   }
 
-  .ns-gallery-detail-portal .ns-catalog-review:not(.ns-catalog-video-review) .ns-receptionist-preview-image {
+  .ns-gallery-detail-portal .ns-catalog-review:not(.ns-catalog-video-review, .ns-catalog-custom-portrait) .ns-receptionist-preview-image {
     width: 100%;
     height: 340px;
     min-height: 0;
