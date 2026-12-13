@@ -127,8 +127,8 @@
     grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
     gap: 10px;
     padding: 2px 0;
-    transform: none;
   }
+  .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-guided.is-blend .ns-blend-row.is-selected { transform: translateX(4px); }
   .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-blend-name { min-height: 42px; }
   .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-blend-row input[type="range"] { min-width: 0; height: 42px; }
   .sonar-dashboard-shell[data-responsive="true"] .ns-office .ns-blend-row output { display: none; }

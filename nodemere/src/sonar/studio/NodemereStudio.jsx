@@ -168,14 +168,14 @@ function ChoiceCheck({ small = false }) {
   </svg>;
 }
 
-function BlendChoice({ option, note, value = 0, active, onChange, onPreview, index = 0, isPhone }) {
+function BlendChoice({ option, note, value = 0, selected, onChange, onPreview, onSelect, index = 0, isPhone }) {
   const amount = Math.round(value);
   const descriptor = amount >= 85 ? 'defining' : amount >= 60 ? 'strong' : amount >= 30 ? 'present' : amount > 0 ? 'subtle' : 'none';
-  return <div className={`ns-blend-row ${active ? 'is-selected' : ''}`} style={{ '--weight': `${amount}%`, '--option-index': index }} onPointerEnter={onPreview} onFocus={onPreview}>
+  return <div className={`ns-blend-row ${selected ? 'is-selected' : ''}`} style={{ '--weight': `${amount}%`, '--option-index': index }} onPointerEnter={onPreview} onFocus={onPreview}>
     <button type="button" className="ns-blend-name" aria-pressed={amount > 0} onClick={() => onChange(amount ? 0 : 55)}>
       <span>{option}</span><small>{note}</small>
     </button>
-    <input type="range" aria-label={`${option} amount`} aria-valuetext={isPhone ? `${amount}%, ${descriptor}` : undefined} min="0" max="100" step="5" value={amount} onChange={event => onChange(Number(event.target.value))}/>
+    <input type="range" aria-label={`${option} amount`} aria-valuetext={isPhone ? `${amount}%, ${descriptor}` : undefined} min="0" max="100" step="5" value={amount} onFocus={onSelect} onPointerDown={onSelect} onChange={event => onChange(Number(event.target.value))}/>
     <output>{descriptor}</output>
   </div>;
 }
@@ -262,6 +262,7 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
   const [intro,setIntro]=useState(!skipIntro), [showWelcome,setShowWelcome]=useState(true), [identityReady,setIdentityReady]=useState(false), [mode,setMode]=useState('design'), [stage,setStage]=useState(0);
   const [values,setValues]=useState({toneWeights:{},accents:[]}), [manual,setManual]=useState(null);
   const [previewOption,setPreviewOption]=useState(null);
+  const [selectedTone, setSelectedTone] = useState(null);
   const [settings,setSettings]=useState({ loudness:.5,guidance_scale:5,model_id:'eleven_ttv_v3',seed:'',should_enhance:false,quality:0 });
   const [previewText,setPreviewText]=useState('');
   const [businessName,setBusinessName]=useState('Nodemere');
@@ -363,6 +364,7 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
   };
   const blendTone=(option, amount)=>{
     touch(); clearTimeout(advance.current);
+    setSelectedTone(option);
     setPreviewOption({key:'tone',option});
     setValues(current=>{
       const toneWeights={...(current.toneWeights||{}),[option]:amount};
@@ -522,7 +524,7 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
           {stage===2&&!mobileAccentStep?<AccentDna values={values} previewOption={previewOption}/>:null}
            {stage===0&&!identityReady?null:CHARACTERISTICS[stage].control==='blend'?<div className="ns-blend">{CHARACTERISTICS[stage].options.map((option,i)=>{
             const weight=values.toneWeights?.[option]??50;
-            return <BlendChoice key={option} index={i} option={option} note={CHARACTERISTICS[stage].notes[i]} value={weight} active={values.tone===option} isPhone={isPhone} onPreview={()=>setPreviewOption({key:'tone',option})} onChange={amount=>blendTone(option,amount)}/>;
+            return <BlendChoice key={option} index={i} option={option} note={CHARACTERISTICS[stage].notes[i]} value={weight} selected={selectedTone===option} isPhone={isPhone} onPreview={()=>setPreviewOption({key:'tone',option})} onSelect={()=>setSelectedTone(option)} onChange={amount=>blendTone(option,amount)}/>;
           })}</div>:<div className={`ns-decisions ${CHARACTERISTICS[stage].options.length>3?'ns-decisions--grid':''} ${CHARACTERISTICS[stage].key==='accent'?'ns-accent-decisions':''}`}>{CHARACTERISTICS[stage].options.map((option,i)=>{
             const key=CHARACTERISTICS[stage].key;
             if(key==='accent'){
