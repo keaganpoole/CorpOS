@@ -112,7 +112,7 @@ function joinNatural(parts) {
 }
 
 function toneLevel(value) {
-  if (value >= 85) return 'defining';
+  if (value >= 85) return 'strong';
   if (value >= 60) return 'leading';
   if (value >= 30) return 'supporting';
   return 'accent';
@@ -136,18 +136,23 @@ export function buildToneDirection(toneWeights = {}, fallbackTone = '') {
   const tones = weightedTones(toneWeights);
   if (!tones.length) return fallbackTone ? `The emotional delivery should feel ${TONE_LANGUAGE[fallbackTone]?.adjective || fallbackTone.toLowerCase()}.` : '';
 
-  const defining = tones.filter(({ value }) => value >= 85);
+  const strong = tones.filter(({ value }) => value >= 85);
   const leading = tones.filter(({ value }) => value >= 60 && value < 85);
   const supporting = tones.filter(({ value }) => value >= 30 && value < 60);
   const accents = tones.filter(({ value }) => value > 0 && value < 30);
-  const leadGroup = defining.length ? defining : leading.length ? leading : tones.slice(0, 1);
+  const leadGroup = strong.length ? strong : leading.length ? leading : tones.slice(0, 1);
   const lines = [];
 
   if (leadGroup.length === 1) {
     const lead = leadGroup[0];
-    lines.push(`The emotional delivery should be led by a ${lead.language.phrase} ${lead.language.noun}.`);
+    lines.push(strong.length
+      ? `Give the delivery a strong sense of ${lead.language.phrase} ${lead.language.noun} while keeping it natural.`
+      : `The emotional delivery should be led by a ${lead.language.phrase} ${lead.language.noun}.`);
   } else {
-    lines.push(`The emotional delivery should be led by ${joinNatural(leadGroup.map(({ language }) => language.phrase))}.`);
+    const qualities = joinNatural(leadGroup.map(({ language }) => language.phrase));
+    lines.push(strong.length
+      ? `Let ${qualities} come through strongly while keeping the delivery natural.`
+      : `The emotional delivery should be led by ${qualities}.`);
   }
 
   const supportingGroup = supporting.filter(item => !leadGroup.includes(item));

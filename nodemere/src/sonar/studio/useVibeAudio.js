@@ -1,10 +1,17 @@
 import { useEffect, useRef } from 'react';
 import { api } from '../lib/api';
 
+const VIBE_LEVELS = ['none', 'subtle', 'present', 'strong'];
+export const VIBE_LEVEL_WEIGHTS = [0, 25, 50, 100];
+
+export function vibePosition(amount) {
+  if (amount >= 60) return 3;
+  if (amount >= 30) return 2;
+  return amount > 0 ? 1 : 0;
+}
+
 export function vibeIntensity(amount) {
-  if (amount >= 60) return 'defining';
-  if (amount >= 30) return 'present';
-  return amount > 0 ? 'subtle' : 'none';
+  return VIBE_LEVELS[vibePosition(amount)];
 }
 
 export default function useVibeAudio(gender, active) {
@@ -85,7 +92,10 @@ export default function useVibeAudio(gender, active) {
     const AudioContext = window.AudioContext || window.webkitAudioContext;
     if (!active || !current || !AudioContext) return;
     const trait = tone === 'Serious' ? 'professional' : tone.toLowerCase();
-    const path = `${trait}/${current.gender}/${vibeIntensity(amount)}.mp3`;
+    const level = vibeIntensity(amount);
+    // The Strong samples were uploaded under the original level name.
+    const clipLevel = level === 'strong' ? 'defining' : level;
+    const path = `${trait}/${current.gender}/${clipLevel}.mp3`;
     if (lastPath.current === path) return;
     stop();
     lastPath.current = path;

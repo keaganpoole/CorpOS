@@ -8,7 +8,7 @@ import { api } from '../lib/api';
 import ReceptionistReviewDetails from './ReceptionistReviewDetails';
 import { ACCENT_LANDSCAPES, ACCENT_PALETTES, CHARACTERISTICS, DEFAULT_PREVIEW, MAX_VOICE_PROMPT_LENGTH, SUB_ACCENTS, SUB_ACCENT_PALETTES, composeDescription, describeToneWeights, inferLoudnessFromToneWeights } from './voiceDefinition';
 import useAudition from './useAudition';
-import useVibeAudio, { vibeIntensity } from './useVibeAudio';
+import useVibeAudio, { VIBE_LEVEL_WEIGHTS, vibeIntensity, vibePosition } from './useVibeAudio';
 import IntercomVoiceLine from '../nest/IntercomVoiceLine';
 import useDashboardViewport, { useMediaQuery } from '../hooks/useDashboardViewport';
 import './studio.css';
@@ -173,13 +173,14 @@ function ChoiceCheck({ small = false }) {
 
 function BlendChoice({ option, note, value = 0, selected, onChange, onPreview, onSelect, index = 0 }) {
   const label = option === 'Serious' ? 'Professional' : option;
-  const amount = Math.round(value);
-  const descriptor = vibeIntensity(amount);
-  return <div className={`ns-blend-row ${selected ? 'is-selected' : ''}`} style={{ '--weight': `${amount}%`, '--option-index': index }} onPointerEnter={onPreview} onFocus={onPreview}>
-    <button type="button" className="ns-blend-name" aria-pressed={amount > 0} onClick={() => onChange(amount ? 0 : 55)}>
+  const position = vibePosition(value);
+  const lastPosition = VIBE_LEVEL_WEIGHTS.length - 1;
+  const descriptor = vibeIntensity(value);
+  return <div className={`ns-blend-row ${selected ? 'is-selected' : ''}`} style={{ '--weight': `${position / lastPosition * 100}%`, '--option-index': index }} onPointerEnter={onPreview} onFocus={onPreview}>
+    <button type="button" className="ns-blend-name" aria-pressed={position > 0} onClick={() => onChange(position ? 0 : VIBE_LEVEL_WEIGHTS[2])}>
       <span>{label}</span><small>{note}</small>
     </button>
-    <input type="range" aria-label={`${label} amount`} aria-valuetext={`${amount}%, ${descriptor}`} min="0" max="100" step="5" value={amount} onFocus={onSelect} onPointerDown={onSelect} onChange={event => onChange(Number(event.target.value))}/>
+    <input type="range" aria-label={`${label} amount`} aria-valuetext={descriptor} min="0" max={lastPosition} step="1" value={position} onFocus={onSelect} onPointerDown={onSelect} onChange={event => onChange(VIBE_LEVEL_WEIGHTS[Number(event.target.value)])}/>
     <output>{descriptor}</output>
   </div>;
 }
