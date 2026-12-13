@@ -309,6 +309,66 @@
     background: linear-gradient(0deg, #060606aa 0%, transparent 26%, transparent 78%, #06060655 100%);
   }
 }
+
+@media (min-width: 768px) and (max-width: 1023px), (min-width: 768px) and (max-width: 1440px) and (any-pointer: coarse) {
+  .ns-office.is-studio .ns-studio :is(.ns-control-room, .ns-audition-layout, .ns-portrait-stage, .ns-receptionist-preview-stage, .ns-complete) {
+    width: min(calc(100% - 48px), 680px);
+    margin-inline: auto;
+    padding: 24px 0 40px;
+  }
+  .ns-office.is-studio .ns-studio :is(.ns-control-room, .ns-audition-layout) {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 20px;
+    min-height: 0;
+  }
+  .ns-office.is-studio .ns-studio :is(.ns-writing, .ns-instrument-wrap, .ns-auditions) {
+    width: 100%;
+    max-width: none;
+    order: 0;
+  }
+  .ns-office.is-studio .ns-studio .ns-writing-scroll { max-height: none; overflow: visible; }
+  .ns-office.is-studio .ns-studio :is(.ns-writing, .ns-audition-heading) h1 { font-size: clamp(32px, 4.5vw, 40px); }
+  .ns-office.is-studio .ns-studio .ns-writing :is(.ns-description, .ns-script textarea) {
+    font-size: 14px;
+    line-height: 1.55;
+  }
+  .ns-office.is-studio .ns-studio .ns-writing .ns-description { min-height: 170px; }
+  .ns-office.is-studio .ns-studio .ns-mobile-generate { width: 100%; }
+  .ns-office.is-studio .ns-studio .ns-take-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 12px;
+  }
+  .ns-office.is-studio .ns-studio .ns-take-header .ns-select-take { margin: 0; min-height: 40px; }
+  .ns-office.is-studio .ns-studio .ns-portrait-options {
+    display: flex;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    padding-bottom: 12px;
+  }
+  .ns-office.is-studio .ns-studio .ns-portrait-option { flex: 0 0 72%; scroll-snap-align: center; }
+  .ns-office.is-studio .ns-studio .ns-portrait-panel-footer { flex-direction: column; align-items: stretch; }
+  .ns-office.is-studio .ns-studio .ns-portrait-panel-footer .ns-primary { width: 100%; min-width: 0; }
+  .ns-office.is-studio .ns-studio .ns-receptionist-preview-card { grid-template-columns: minmax(0, 1fr); }
+  .ns-office.is-studio .ns-studio .ns-receptionist-preview-image {
+    height: clamp(240px, 38dvh, 360px);
+    min-height: 0;
+  }
+  .ns-office.is-studio:has(.ns-complete-portrait) :is(.ns-office-environment, .ns-scene-caption) { display: none; }
+  .ns-office.is-studio .ns-complete-portrait {
+    display: block;
+    width: auto;
+    height: auto;
+    max-width: 100%;
+    max-height: clamp(200px, 35dvh, 360px);
+    margin: 0 auto 20px;
+    object-fit: contain;
+    border-radius: 16px;
+  }
+}
 .ns-accent-dna>header{height:13px}
 .ns-accent-dna>header>span{font-size:8px;letter-spacing:.24em;color:#b8b8c0}
 .ns-accent-dna>header>small,.ns-dna-meta{font-size:8px;letter-spacing:.08em;color:#81818a}

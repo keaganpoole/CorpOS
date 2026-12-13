@@ -14,7 +14,8 @@ test('additional direction preserves the generated definition', () => {
   assert.ok(composeDescription(values,'').startsWith('An adult male receptionist voice.'));
 });
 test('tone weights keep a compact UI summary without driving prompt prose', () => {
-  assert.equal(describeToneWeights({Friendly:25,Caring:90,Calm:0,Serious:60}),'caring defining, serious leading, friendly accent');
+  assert.equal(describeToneWeights({Friendly:25,Caring:90,Calm:0,Serious:60}),'caring defining, professional leading, friendly accent');
+  assert.ok(buildToneDirection({Serious:90}).includes('polished and composed professionalism'));
 });
 test('tone direction handles leading, supporting, accent, and avoid language', () => {
   const direction=buildToneDirection({Charming:75,Friendly:45,Calm:35,Caring:20,Motivational:0});

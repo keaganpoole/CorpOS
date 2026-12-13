@@ -116,6 +116,7 @@ async function strictGetJSON(endpoint, timeoutMs = API_TIMEOUT_MS) {
 
 export const api = {
   getStudioCreationQuota: () => strictGetJSON('/api/sonar/studio/quota'),
+  getStudioVibeAudio: gender => strictGetJSON(`/api/sonar/studio/vibe-audio/${encodeURIComponent(gender)}`),
   designVoice: (definition) => postJSON('/api/sonar/studio/design', definition, 150000),
   generateReceptionistPortraits: (profile) => postJSON('/api/sonar/studio/portraits', profile, 180000),
   saveDesignedVoice: (voice) => postJSON('/api/sonar/studio/save', voice, 150000),

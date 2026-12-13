@@ -8,13 +8,16 @@ import { api } from '../lib/api';
 import ReceptionistReviewDetails from './ReceptionistReviewDetails';
 import { ACCENT_LANDSCAPES, ACCENT_PALETTES, CHARACTERISTICS, DEFAULT_PREVIEW, MAX_VOICE_PROMPT_LENGTH, SUB_ACCENTS, SUB_ACCENT_PALETTES, composeDescription, describeToneWeights, inferLoudnessFromToneWeights } from './voiceDefinition';
 import useAudition from './useAudition';
+import useVibeAudio, { vibeIntensity } from './useVibeAudio';
 import IntercomVoiceLine from '../nest/IntercomVoiceLine';
-import useDashboardViewport from '../hooks/useDashboardViewport';
+import useDashboardViewport, { useMediaQuery } from '../hooks/useDashboardViewport';
 import './studio.css';
 import './studio-phone.css';
 
 const Clone = lazy(() => import('../../pages/VoiceCloneExperience'));
 const EMPTY_PREVIEWS = [];
+// Matches the tablet Audition styles in studio.css.
+const TABLET_AUDITION_QUERY = '(min-width: 768px) and (max-width: 1023px), (min-width: 768px) and (max-width: 1440px) and (any-pointer: coarse)';
 const EASE = [.22,1,.36,1];
 const ROOM_STAGE = CHARACTERISTICS.length;
 const AUDITION_STAGE = ROOM_STAGE + 1;
@@ -168,14 +171,15 @@ function ChoiceCheck({ small = false }) {
   </svg>;
 }
 
-function BlendChoice({ option, note, value = 0, selected, onChange, onPreview, onSelect, index = 0, isPhone }) {
+function BlendChoice({ option, note, value = 0, selected, onChange, onPreview, onSelect, index = 0 }) {
+  const label = option === 'Serious' ? 'Professional' : option;
   const amount = Math.round(value);
-  const descriptor = amount >= 85 ? 'defining' : amount >= 60 ? 'strong' : amount >= 30 ? 'present' : amount > 0 ? 'subtle' : 'none';
+  const descriptor = vibeIntensity(amount);
   return <div className={`ns-blend-row ${selected ? 'is-selected' : ''}`} style={{ '--weight': `${amount}%`, '--option-index': index }} onPointerEnter={onPreview} onFocus={onPreview}>
     <button type="button" className="ns-blend-name" aria-pressed={amount > 0} onClick={() => onChange(amount ? 0 : 55)}>
-      <span>{option}</span><small>{note}</small>
+      <span>{label}</span><small>{note}</small>
     </button>
-    <input type="range" aria-label={`${option} amount`} aria-valuetext={isPhone ? `${amount}%, ${descriptor}` : undefined} min="0" max="100" step="5" value={amount} onFocus={onSelect} onPointerDown={onSelect} onChange={event => onChange(Number(event.target.value))}/>
+    <input type="range" aria-label={`${label} amount`} aria-valuetext={`${amount}%, ${descriptor}`} min="0" max="100" step="5" value={amount} onFocus={onSelect} onPointerDown={onSelect} onChange={event => onChange(Number(event.target.value))}/>
     <output>{descriptor}</output>
   </div>;
 }
@@ -256,6 +260,8 @@ function AccentDna({ values, previewOption }) {
 export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpenCatalog, skipIntro = false, onSceneState, creationQuotaRequest }) {
   const reducedMotion = useReducedMotion();
   const { isPhone } = useDashboardViewport();
+  const isTablet = useMediaQuery(TABLET_AUDITION_QUERY);
+  const stackedAudition = isPhone || isTablet;
   const swipeStart = useRef(null);
   const [swipeUsed, setSwipeUsed] = useState(false);
   const [canHoverFine,setCanHoverFine]=useState(()=>typeof window !== 'undefined' ? Boolean(window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) : false);
@@ -287,6 +293,7 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
   }, [creationQuotaRequest]);
   const focusHeading=useCallback(node=>{heading.current=node;node?.focus({preventScroll:true});if(isPhone){const area=node?.closest('.ns-guided-space');if(area)area.scrollTop=0;}},[isPhone]);
   const audition=useAudition(previews);
+  const playVibeAudio = useVibeAudio(values.gender, stage === TONE_STAGE && mode === 'design' && !intro);
   const room=stage===ROOM_STAGE, auditioning=stage===AUDITION_STAGE, portraits=stage===PORTRAIT_STAGE, previewing=stage===PREVIEW_STAGE, complete=stage===COMPLETE_STAGE;
   useEffect(() => {
     if (room) reachedVoicePrompt.current = true;
@@ -362,10 +369,12 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
     returnToRoom.current=false;
     setStage(s=>returnToEditing?ROOM_STAGE:Math.min(s+1,ROOM_STAGE));
   };
+  const previewTone = (option, amount) => setPreviewOption({ key: 'tone', option: amount > 0 ? option : 'Caring' });
   const blendTone=(option, amount)=>{
     touch(); clearTimeout(advance.current);
     setSelectedTone(option);
-    setPreviewOption({key:'tone',option});
+    previewTone(option, amount);
+    playVibeAudio(option, amount);
     setValues(current=>{
       const toneWeights={...(current.toneWeights||{}),[option]:amount};
       const [dominant]=Object.entries(toneWeights).filter(([,weight])=>Number(weight)>0).sort((a,b)=>Number(b[1])-Number(a[1]))[0]||[];
@@ -482,7 +491,7 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
       <div className="ns-revisit"><span className="ns-eyebrow">CHARACTER</span>{CHARACTERISTICS.map((item,i)=><button key={item.key} onClick={()=>{returnToRoom.current=true;setStage(i);}}><span>{item.label}</span><b>{item.key==='tone'?describeToneWeights(values.toneWeights)||values.tone:item.key==='accent'?accentSelections(values).map(accentName).join(' · '):values[item.key]} <ArrowRight size={11}/></b></button>)}</div>
     </aside></motion.div>
   ) : null;
-  const generateButton = room ? <button className={`ns-primary${isPhone ? ' ns-mobile-generate' : ''}`} disabled={!valid||busy} onClick={generate}>{busy?'Preparing the audition…':'Give them a voice'} {busy?<span className="ns-busy-dot"/>:<ArrowRight size={17}/>}</button> : null;
+  const generateButton = room ? <button className={`ns-primary${stackedAudition ? ' ns-mobile-generate' : ''}`} disabled={!valid||busy} onClick={generate}>{busy?'Preparing the audition…':'Give them a voice'} {busy?<span className="ns-busy-dot"/>:<ArrowRight size={17}/>}</button> : null;
   return <section onTouchStart={event => {
     if (!mobileGuided || event.target.closest('input, textarea, select, button')) return;
     const t = event.touches[0]; swipeStart.current = t.clientX > 24 && t.clientX < window.innerWidth - 24 ? { x: t.clientX, y: t.clientY } : null;
@@ -524,7 +533,7 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
           {stage===2&&!mobileAccentStep?<AccentDna values={values} previewOption={previewOption}/>:null}
            {stage===0&&!identityReady?null:CHARACTERISTICS[stage].control==='blend'?<div className="ns-blend">{CHARACTERISTICS[stage].options.map((option,i)=>{
             const weight=values.toneWeights?.[option]??50;
-            return <BlendChoice key={option} index={i} option={option} note={CHARACTERISTICS[stage].notes[i]} value={weight} selected={selectedTone===option} isPhone={isPhone} onPreview={()=>setPreviewOption({key:'tone',option})} onSelect={()=>setSelectedTone(option)} onChange={amount=>blendTone(option,amount)}/>;
+            return <BlendChoice key={option} index={i} option={option} note={CHARACTERISTICS[stage].notes[i]} value={weight} selected={selectedTone===option} onPreview={()=>previewTone(option,weight)} onSelect={()=>setSelectedTone(option)} onChange={amount=>blendTone(option,amount)}/>;
           })}</div>:<div className={`ns-decisions ${CHARACTERISTICS[stage].options.length>3?'ns-decisions--grid':''} ${CHARACTERISTICS[stage].key==='accent'?'ns-accent-decisions':''}`}>{CHARACTERISTICS[stage].options.map((option,i)=>{
             const key=CHARACTERISTICS[stage].key;
             if(key==='accent'){
@@ -543,9 +552,9 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
         </motion.div></AnimatePresence></div></motion.div>
       </>:null}
       {room?<div className="ns-control-room ns-fade-in">
-        {!isPhone && voiceInstruments}
+        {!stackedAudition && voiceInstruments}
         <div className="ns-writing" aria-busy={busy}>
-          <span className="ns-eyebrow">VOICE PROMPT</span><h1 tabIndex={-1} ref={focusHeading}>Describe the{isPhone?' ':<br/>}<span>voice.</span></h1>
+          <span className="ns-eyebrow">VOICE PROMPT</span><h1 tabIndex={-1} ref={focusHeading}>Describe the{stackedAudition?' ':<br/>}<span>voice.</span></h1>
           <div className="ns-writing-scroll">
             <label className="ns-description-label" htmlFor="studio-description">Voice prompt {description.length>500?<span className="ns-description-remaining" aria-label={`${MAX_VOICE_PROMPT_LENGTH-description.length} characters left`}>{MAX_VOICE_PROMPT_LENGTH-description.length} characters left</span>:null}</label>
             <textarea id="studio-description" className="ns-description" readOnly={busy} maxLength={MAX_VOICE_PROMPT_LENGTH} value={description} onChange={e=>{touch();setManual(e.target.value);}} spellCheck/>
@@ -553,21 +562,21 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
             <details className="ns-script" inert={busy?'':undefined}><summary>Audition script <ChevronDown size={14}/></summary><textarea aria-label="Audition script" value={previewText} maxLength={1000} placeholder={`Hello, thank you for calling ${businessName}. I’m here to help you find what you need. How can I make your day easier?`} onChange={e=>{touch();setPreviewText(e.target.value);}}/><small>{previewText.length} / 1000 characters · leave blank to auto-generate</small></details>
             {error?<p className="ns-error" role="alert">{error}</p>:null}
           </div>
-          {!isPhone && generateButton}
+          {!stackedAudition && generateButton}
 
         </div>
-        {isPhone && <>{voiceInstruments}{generateButton}</>}
+        {stackedAudition && <>{voiceInstruments}{generateButton}</>}
       </div>:null}</LayoutGroup>
       {auditioning?<div className="ns-audition-layout ns-fade-in">
-        <div className="ns-audition-heading"><span className="ns-eyebrow"><Headphones size={13}/> VOICE OPTIONS</span><h1 ref={focusHeading} tabIndex={-1}>Review your{isPhone?' ':<br/>}<span>voice.</span></h1><p>{previews.length} interpretations. One receptionist.<br/>Choose the one that fits.</p><button className="ns-text-button" disabled={busy||saving} onClick={()=>{audition.stop();setStage(ROOM_STAGE);}}><ArrowLeft size={14}/> Return to editing</button></div>
+        <div className="ns-audition-heading"><span className="ns-eyebrow"><Headphones size={13}/> VOICE OPTIONS</span><h1 ref={focusHeading} tabIndex={-1}>Review your{stackedAudition?' ':<br/>}<span>voice.</span></h1><p>{previews.length} interpretations. One receptionist.<br/>Choose the one that fits.</p><button className="ns-text-button" disabled={busy||saving} onClick={()=>{audition.stop();setStage(ROOM_STAGE);}}><ArrowLeft size={14}/> Return to editing</button></div>
         <div className="ns-auditions"><div className="ns-audition-list" role="group" aria-label="Generated voice auditions">{audition.tracks.map((track,i)=>{
           const isSelected = selected?.generated_voice_id === track.generated_voice_id;
           const selectVoice = <button className="ns-select-take" disabled={busy||saving} aria-pressed={isSelected} onClick={()=>{touch();setSelected(track);}}>{isSelected?<><Check size={13}/> Selected voice</>:'Choose this voice'}</button>;
           return <div key={track.generated_voice_id} className={`ns-take ${isSelected?'is-selected':''}`}>
-          <div className="ns-take-header"><span>AUDITION {String(i+1).padStart(2,'0')}</span>{isPhone && selectVoice}<span>{Number(track.duration_secs||0).toFixed(1)}s</span></div>
+          <div className="ns-take-header"><span>AUDITION {String(i+1).padStart(2,'0')}</span>{stackedAudition && selectVoice}<span>{Number(track.duration_secs||0).toFixed(1)}s</span></div>
           <div className="ns-take-player"><button aria-label={`${audition.playing===track.generated_voice_id?'Pause':'Play'} audition ${i+1}`} onClick={()=>audition.play(track)}>{audition.playing===track.generated_voice_id?<Pause size={21}/>:<Play size={21}/>}</button>
             {track.peaks.length?<IntercomVoiceLine enabled={audition.playing===track.generated_voice_id} level={audition.playing===track.generated_voice_id?track.peaks[Math.min(track.peaks.length-1,Math.floor(audition.progress*(track.peaks.length-1)))] : 0}/>:<span className="ns-footnote">Audio preview ready</span>}
-          </div>{!isPhone && selectVoice}
+          </div>{!stackedAudition && selectVoice}
         </div>})}</div>
           <div className="ns-audition-repeat">
             <button className="ns-text-button" disabled={busy||saving} onClick={generate}><RotateCcw size={13}/>{busy?'Preparing new auditions…':'Audition another set'}</button>
@@ -598,9 +607,9 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
         </div>
       </div>:null}
       {complete ? <div className="ns-complete">
-        {isPhone && selectedPortrait?.data_url && <img className="ns-complete-portrait" src={selectedPortrait.data_url} alt={`Portrait of ${name.trim()}`} />}
+        {stackedAudition && selectedPortrait?.data_url && <img className="ns-complete-portrait" src={selectedPortrait.data_url} alt={`Portrait of ${name.trim()}`} />}
         <span className="ns-eyebrow"><Check size={14}/> ADDED TO YOUR COLLECTION</span>
-        <h1 ref={focusHeading} tabIndex={-1}>Hello,{isPhone?' ':<br/>}<span>{name}.</span></h1>
+        <h1 ref={focusHeading} tabIndex={-1}>Hello,{stackedAudition?' ':<br/>}<span>{name}.</span></h1>
         <p>Your receptionist and portrait are saved in your private collection.<br/>Open the collection and choose Hire when you're ready to add them to your team.</p>
         <button className="ns-primary" onClick={()=>onOpenCatalog?.(saved?.created_receptionist_id)}>View your collection<ArrowRight size={16}/></button>
         <button className="ns-text-button" onClick={onReturn}>Return to Team</button>

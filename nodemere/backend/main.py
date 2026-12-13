@@ -7566,6 +7566,21 @@ def studio_creation_quota(current_user: dict = Depends(get_current_user)):
     return quota_snapshot(supabase_admin.raw, owner_id, context['plan'])
 
 
+@app.get('/api/sonar/studio/vibe-audio/{gender}', tags=['Nodemere Studio'])
+def studio_vibe_audio(gender: Literal['female', 'male'], current_user: dict = Depends(get_current_user)):
+    traits = ('calm', 'caring', 'charming', 'friendly', 'motivational', 'playful', 'professional')
+    levels = ('none', 'subtle', 'present', 'defining')
+    paths = [f'{trait}/{gender}/{level}.mp3' for trait in traits for level in levels]
+    expires_in = 1800
+    try:
+        signed = supabase_admin.storage.from_('audition_audio').create_signed_urls(paths, expires_in)
+    except Exception:
+        logging.warning('Could not sign Audition vibe audio files', exc_info=True)
+        raise HTTPException(503, 'Vibe audio previews are temporarily unavailable') from None
+    urls = {item['path']: item['signedURL'] for item in signed if item.get('signedURL') and not item.get('error')}
+    return {'urls': {path: urls[path] for path in paths if path in urls}, 'expires_in': expires_in}
+
+
 @app.post('/api/sonar/studio/design', tags=['Nodemere Studio'])
 def studio_design_voice(payload: VoiceDesignRequest, current_user: dict = Depends(get_current_user)):
     owner_id = business_owner_id(current_user)

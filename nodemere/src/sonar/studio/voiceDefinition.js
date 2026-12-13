@@ -85,7 +85,7 @@ const TONE_LANGUAGE = {
   Friendly: { noun: 'friendliness', adjective: 'friendly', phrase: 'open and welcoming' },
   Motivational: { noun: 'energy', adjective: 'motivational', phrase: 'bright and encouraging' },
   Playful: { noun: 'playfulness', adjective: 'playful', phrase: 'light and expressive' },
-  Serious: { noun: 'seriousness', adjective: 'serious', phrase: 'focused and composed' },
+  Serious: { noun: 'professionalism', adjective: 'professional', phrase: 'polished and composed', avoid: 'overly formal' },
 };
 
 const TONE_LOUDNESS = {
@@ -120,7 +120,7 @@ function toneLevel(value) {
 
 export function describeToneWeights(toneWeights = {}) {
   return weightedTones(toneWeights)
-    .map(({ tone, value }) => `${tone.toLowerCase()} ${toneLevel(value)}`)
+    .map(({ language, value }) => `${language.adjective} ${toneLevel(value)}`)
     .join(', ');
 }
 
@@ -134,7 +134,7 @@ export function inferLoudnessFromToneWeights(toneWeights = {}, fallback = .25) {
 
 export function buildToneDirection(toneWeights = {}, fallbackTone = '') {
   const tones = weightedTones(toneWeights);
-  if (!tones.length) return fallbackTone ? `The emotional delivery should feel ${fallbackTone.toLowerCase()}.` : '';
+  if (!tones.length) return fallbackTone ? `The emotional delivery should feel ${TONE_LANGUAGE[fallbackTone]?.adjective || fallbackTone.toLowerCase()}.` : '';
 
   const defining = tones.filter(({ value }) => value >= 85);
   const leading = tones.filter(({ value }) => value >= 60 && value < 85);
@@ -157,7 +157,7 @@ export function buildToneDirection(toneWeights = {}, fallbackTone = '') {
   const omitted = CHARACTERISTICS.find(item => item.key === 'tone')?.options
     .filter(tone => !tones.some(item => item.tone === tone)) || [];
   const avoid = omitted.filter(tone => ['Motivational', 'Playful', 'Serious'].includes(tone));
-  if (avoid.length && tones.length >= 2) lines.push(`Avoid making the delivery feel ${joinNatural(avoid.map(tone => TONE_LANGUAGE[tone].adjective))}.`);
+  if (avoid.length && tones.length >= 2) lines.push(`Avoid making the delivery feel ${joinNatural(avoid.map(tone => TONE_LANGUAGE[tone].avoid || TONE_LANGUAGE[tone].adjective))}.`);
 
   return lines.join(' ');
 }
