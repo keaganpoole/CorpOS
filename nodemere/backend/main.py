@@ -7554,9 +7554,39 @@ async def check_document_upload_status_tool(request: Request):
 
 
 from .voice_design import VoiceDesignRequest, VoiceSaveRequest, design_voice, save_voice, verify_ticket
+from .voice_design import AuditionPromptRequest, AuditionReviewSummaryRequest, _write_audition_prompt, write_audition_review_summary
+from .visitor_intelligence import RateLimiter as AuditionPromptRateLimiter
 from .audition_quota import quota_snapshot, reserve_creation, finish_creation, reserve_generation, finish_generation
 from .portrait_generation import PortraitGenerationRequest, generate_portraits
 from .receptionist_catalog import private_created_catalog, hire_created_receptionist, created_receptionist_lifecycle, normalize_created_receptionist
+
+
+audition_prompt_limiter = AuditionPromptRateLimiter()
+
+
+@app.post('/api/sonar/studio/review-summary', tags=['Nodemere Studio'])
+def studio_review_summary(payload: AuditionReviewSummaryRequest, current_user: dict = Depends(get_current_user)):
+    owner_id = business_owner_id(current_user)
+    require_plan_access(owner_id, 'receptionists')
+    candidate = verify_ticket(payload.generation_ticket, owner_id, elevenlabs_api_key)
+    key = openrouter_api_key
+    if not key:
+        return {'summary': ''}
+    audition_prompt_limiter.check(f'review-summary:{owner_id}', key.encode(), limit=10)
+    return {'summary': write_audition_review_summary(candidate['description'], key)}
+
+
+@app.post('/api/sonar/studio/voice-prompt', tags=['Nodemere Studio'])
+def studio_voice_prompt(payload: AuditionPromptRequest, current_user: dict = Depends(get_current_user)):
+    owner_id = business_owner_id(current_user)
+    context = require_plan_access(owner_id, 'receptionists')
+    key = openrouter_api_key
+    if not key or quota_snapshot(supabase_admin.raw, owner_id, context['plan'])['capped']:
+        return {'voice_description': payload.voice_description, 'generated': False}
+    audition_prompt_limiter.check(str(owner_id), key.encode(), limit=10)
+    description = _write_audition_prompt(payload.profile, payload.voice_description, key,
+                                         written_limit=payload.max_description_chars)
+    return {'voice_description': description, 'generated': description != payload.voice_description}
 
 
 @app.get('/api/sonar/studio/quota', tags=['Nodemere Studio'])
@@ -7590,7 +7620,8 @@ def studio_design_voice(payload: VoiceDesignRequest, current_user: dict = Depend
         raise HTTPException(404, 'Business not found')
     generation_id = reserve_generation(supabase_admin.raw, owner_id, business['id'], context['plan'])
     try:
-        result = design_voice(payload, api_key=elevenlabs_api_key, owner_id=owner_id, generation_id=generation_id)
+        result = design_voice(payload, api_key=elevenlabs_api_key, owner_id=owner_id,
+                              generation_id=generation_id, prompt_api_key=openrouter_api_key)
         finish_generation(supabase_admin.raw, owner_id, business['id'], generation_id, True)
         return result
     except Exception:

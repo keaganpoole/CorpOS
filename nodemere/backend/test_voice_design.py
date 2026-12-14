@@ -6,11 +6,11 @@ from types import SimpleNamespace
 from unittest.mock import patch, Mock
 from fastapi import HTTPException
 from pydantic import ValidationError
-from backend.voice_design import VoiceDesignRequest, VoiceSaveRequest, candidate_ticket, verify_ticket, design_voice, save_voice, _upload_preview
+from backend.voice_design import VoiceDesignRequest, VoiceSaveRequest, candidate_ticket, verify_ticket, design_voice, save_voice, _upload_preview, VOICE_AUDIO_QUALITY_GUIDANCE
 from backend.audition_quota import LIMITS, quota_snapshot, reserve_creation
 
 SECRET = 'test-only-signing-key'
-DESCRIPTION = 'A warm adult receptionist with a clear American accent and thoughtful delivery.'
+DESCRIPTION = 'A warm adult voice with a clear American accent and thoughtful delivery.'
 
 
 class MemoryDB:
@@ -104,6 +104,62 @@ class VoiceDesignTests(unittest.TestCase):
         post.return_value={'previews':[]}
         with self.assertRaises(HTTPException): design_voice(VoiceDesignRequest(voice_description=DESCRIPTION,auto_generate_text=True),api_key=SECRET,owner_id='owner')
 
+    @patch('backend.voice_design.requests.post')
+    @patch('backend.voice_design.provider_post')
+    def test_preset_writes_the_entire_description_and_leaves_room_for_additional_direction(self, elevenlabs, openrouter):
+        elevenlabs.return_value = {'previews': [{'generated_voice_id': 'candidate', 'audio_base_64': 'YWJj'}]}
+        delivery = 'Her measured New England cadence has a gentle lift, with the easy rhythm of a woman in middle age.'
+        addition = 'Leave room for a natural pause between thoughts.'
+        request = VoiceDesignRequest(voice_description=DESCRIPTION, auto_generate_text=True, audition_prompt_profile={
+            'age': 'Middle-aged', 'gender': 'Female', 'accents': ['New England'],
+            'vibes': {'Calm': 'strong', 'Playful': 'subtle', 'Professional': 'none'},
+            'delivery': 'Keep the pace steady.', 'additional_direction': addition,
+        })
+        for content, expected in [
+            (delivery, f'{delivery} {addition}'),
+            ('She has a relaxed, measured pace and a general American accent.', f'{DESCRIPTION} {addition}'),
+            ('Speak like a receptionist at a front desk.', f'{DESCRIPTION} {addition}'),
+            ('x' * 650, f'{DESCRIPTION} {addition}'),
+        ]:
+            openrouter.return_value.json.return_value = {'choices': [{'finish_reason': 'stop', 'message': {'content': content}}]}
+            result = design_voice(request, api_key=SECRET, owner_id='owner', prompt_api_key='preset-key')
+            self.assertEqual(result['voice_description'], expected)
+            self.assertEqual(verify_ticket(result['previews'][0]['ticket'], 'owner', SECRET)['description'], expected)
+            body = elevenlabs.call_args.args[1]
+            self.assertNotIn('audition_prompt_profile', body)
+            self.assertEqual(body['voice_description'], f'{expected} {VOICE_AUDIO_QUALITY_GUIDANCE}')
+        outgoing = openrouter.call_args.kwargs['json']
+        self.assertEqual(outgoing['model'], '@preset/nodemere-audition-prompting')
+        self.assertIn('Professional suggests relaxed, informal phrasing', outgoing['messages'][0]['content'])
+        self.assertIn('"Professional":"none"', outgoing['messages'][-1]['content'])
+        self.assertNotIn(addition, outgoing['messages'][-1]['content'])
+
+    @patch('backend.voice_design.requests.post')
+    def test_preset_budget_can_shrink_to_make_room_for_direction(self, openrouter):
+        from backend.voice_design import AuditionPromptProfile, _write_audition_prompt
+
+        profile = AuditionPromptProfile(age='Mature', gender='Male', accents=['New England'], vibes={'Calm': 'strong'}, delivery='Speak naturally.')
+        opening = 'He has a New England accent and an easy rhythm. '
+        delivery = opening + 'Keep a steady, natural pace. ' * 20
+        openrouter.return_value.json.return_value = {'choices': [{'finish_reason': 'stop', 'message': {'content': delivery}}]}
+        expanded = _write_audition_prompt(profile, DESCRIPTION, 'preset-key')
+        self.assertGreater(len(expanded), 560)
+        self.assertLessEqual(len(expanded), 650)
+        smaller = _write_audition_prompt(profile, DESCRIPTION, 'preset-key', written_limit=567)
+        self.assertNotEqual(smaller, DESCRIPTION)
+        self.assertTrue(smaller.startswith(opening))
+        self.assertTrue(smaller.endswith('Keep a steady, natural pace.'))
+        self.assertLessEqual(len(smaller), 567)
+
+    @patch('backend.voice_design.provider_post')
+    def test_provider_prompt_limit_includes_quality_and_unicode(self, elevenlabs):
+        elevenlabs.return_value = {'previews': [{'generated_voice_id': 'candidate', 'audio_base_64': 'YWJj'}]}
+        request = VoiceDesignRequest(voice_description='Speak naturally. ' + '🎙' * 780, auto_generate_text=True)
+        design_voice(request, api_key=SECRET, owner_id='owner')
+        prompt = elevenlabs.call_args.args[1]['voice_description']
+        self.assertLessEqual(len(prompt.encode('utf-16-le')) // 2, 1000)
+        self.assertTrue(prompt.endswith(VOICE_AUDIO_QUALITY_GUIDANCE))
+
     def payload(self):
         return VoiceSaveRequest(ticket=candidate_ticket('candidate',DESCRIPTION,'owner',SECRET),voice_name='Avery',traits=['Thoughtful'])
 
@@ -113,8 +169,7 @@ class VoiceDesignTests(unittest.TestCase):
         db=MemoryDB(); args=dict(db=db,api_key=SECRET,owner_id='owner',business_id=7)
         first=save_voice(self.payload(),**args); second=save_voice(self.payload(),**args)
         self.assertEqual(first,second); self.assertEqual(post.call_count,1)
-        self.assertTrue(post.call_args.args[1]['voice_description'].startswith(DESCRIPTION))
-        self.assertIn('Acme', post.call_args.args[1]['voice_description'])
+        self.assertEqual(post.call_args.args[1]['voice_description'], f'{DESCRIPTION} {VOICE_AUDIO_QUALITY_GUIDANCE}')
         row=next(iter(db.rows.values())); self.assertEqual(row['status'],'ready'); self.assertEqual(row['design_candidate_id'],'candidate')
         self.assertEqual(row['voice_preview_url'], 'https://example.com/preview.mp3')
         self.assertEqual(first['created_receptionist_id'], row['id'])

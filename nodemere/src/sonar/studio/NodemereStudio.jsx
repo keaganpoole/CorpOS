@@ -6,9 +6,13 @@ import CubePreloader from '../components/CubePreloader';
 import useInstrumentTilt from '../hooks/useInstrumentTilt';
 import { api } from '../lib/api';
 import ReceptionistReviewDetails from './ReceptionistReviewDetails';
-import { ACCENT_LANDSCAPES, ACCENT_PALETTES, CHARACTERISTICS, DEFAULT_PREVIEW, MAX_VOICE_PROMPT_LENGTH, SUB_ACCENTS, SUB_ACCENT_PALETTES, composeDescription, describeToneWeights, inferLoudnessFromToneWeights } from './voiceDefinition';
+import {
+  ACCENT_LANDSCAPES, ACCENT_PALETTES, CHARACTERISTICS, DEFAULT_PREVIEW, MAX_GENERATED_VOICE_PROMPT_LENGTH, MAX_VOICE_PROMPT_LENGTH,
+  SUB_ACCENTS, SUB_ACCENT_PALETTES, VIBE_LEVEL_WEIGHTS, buildToneDirection, composeDescription, describeToneWeights,
+  inferLoudnessFromToneWeights, vibeIntensity, vibePosition, voiceAccentNames,
+} from './voiceDefinition';
 import useAudition from './useAudition';
-import useVibeAudio, { VIBE_LEVEL_WEIGHTS, vibeIntensity, vibePosition } from './useVibeAudio';
+import useVibeAudio from './useVibeAudio';
 import IntercomVoiceLine from '../nest/IntercomVoiceLine';
 import useDashboardViewport, { useMediaQuery } from '../hooks/useDashboardViewport';
 import './studio.css';
@@ -268,6 +272,11 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
   const [canHoverFine,setCanHoverFine]=useState(()=>typeof window !== 'undefined' ? Boolean(window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) : false);
   const [intro,setIntro]=useState(!skipIntro), [showWelcome,setShowWelcome]=useState(true), [identityReady,setIdentityReady]=useState(false), [mode,setMode]=useState('design'), [stage,setStage]=useState(0);
   const [values,setValues]=useState({toneWeights:{},accents:[]}), [manual,setManual]=useState(null);
+  const [additionalDirection, setAdditionalDirection] = useState('');
+  const [promptBudget, setPromptBudget] = useState(MAX_GENERATED_VOICE_PROMPT_LENGTH);
+  const [preparedPrompt, setPreparedPrompt] = useState(null);
+  const [promptRevision, setPromptRevision] = useState(0);
+  const promptRequest = useRef(null);
   const [previewOption,setPreviewOption]=useState(null);
   const [selectedTone, setSelectedTone] = useState(null);
   const [settings,setSettings]=useState({ loudness:.5,guidance_scale:5,model_id:'eleven_ttv_v3',seed:'',should_enhance:false,quality:0 });
@@ -275,6 +284,8 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
   const [businessName,setBusinessName]=useState('Nodemere');
   const [previews,setPreviews]=useState(EMPTY_PREVIEWS), [generation,setGeneration]=useState(null), [selected,setSelected]=useState(null);
   const [portraitOptions,setPortraitOptions]=useState([]), [selectedPortrait,setSelectedPortrait]=useState(null), [portraitBusy,setPortraitBusy]=useState(false);
+  const reviewSummaryRequests = useRef(new Map());
+  const [reviewSummary, setReviewSummary] = useState(null);
   const [busy,setBusy]=useState(false), [saving,setSaving]=useState(false), [error,setError]=useState(''), [name,setName]=useState('');
   const [creationQuota,setCreationQuota]=useState(undefined);
   const [saved,setSaved]=useState(null), [cloneToken,setCloneToken]=useState('');
@@ -323,7 +334,45 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
   const touch=()=>{markDirty(mode,true);if(mode==='design')setSaved(null);};
   const showPlanLimit=detail=>window.dispatchEvent(new CustomEvent('nodemere:plan-limit',{detail:{...detail,resource:'receptionists'}}));
   const changeSetting=(key,value)=>{touch();setSettings(s=>({...s,[key]:value}));};
-  const description=manual??composeDescription(values,'');
+  const promptDraft = composeDescription(values, '');
+  const promptKey = JSON.stringify([values.age, values.gender, voiceAccentNames(values), promptDraft, promptBudget, promptRevision]);
+  const canWritePrompt = room && mode === 'design' && manual === null && values.gender && values.age && values.accent && !creationQuota?.capped;
+  const currentPrompt = preparedPrompt?.key === promptKey ? preparedPrompt : null;
+  const writingPrompt = Boolean(canWritePrompt && !currentPrompt);
+  const addition = additionalDirection.trim();
+  const basePrompt = currentPrompt?.generated ? currentPrompt.description : '';
+  const available = MAX_VOICE_PROMPT_LENGTH - (addition ? addition.length + 1 : 0);
+  const shortened = basePrompt.slice(0, available).trimEnd();
+  const lastSentence = shortened.lastIndexOf('.');
+  const fittedPrompt = basePrompt.length > available && lastSentence >= 0 ? shortened.slice(0, lastSentence + 1) : shortened;
+  const description = manual ?? (fittedPrompt ? [fittedPrompt, addition].filter(Boolean).join(' ') : '');
+  useEffect(() => {
+    if (!canWritePrompt) return;
+    if (promptRequest.current?.key !== promptKey) {
+      const profile = {
+        age: values.age,
+        gender: values.gender,
+        accents: voiceAccentNames(values),
+        vibes: Object.fromEntries(CHARACTERISTICS[TONE_STAGE].options.map(tone => [
+          tone === 'Serious' ? 'Professional' : tone, vibeIntensity(values.toneWeights?.[tone]),
+        ])),
+        delivery: buildToneDirection(values.toneWeights, values.tone),
+      };
+      promptRequest.current = {
+        key: promptKey,
+        result: api.generateStudioVoicePrompt({voice_description: promptDraft, profile, max_description_chars: promptBudget})
+          .catch(() => ({voice_description: promptDraft, generated: false})),
+      };
+    }
+    let active = true;
+    promptRequest.current.result.then(result => {
+      if (active) {
+        setPreparedPrompt({key: promptKey, description: result.voice_description, generated: result.generated});
+        if (!result.generated && promptRequest.current?.key === promptKey) promptRequest.current = null;
+      }
+    });
+    return () => { active = false; };
+  }, [canWritePrompt, promptDraft, promptKey, promptBudget, values]);
   useEffect(()=>{
     if(stage!==TONE_STAGE || toneDefaultsInitialized.current || Object.keys(values.toneWeights||{}).length)return;
     toneDefaultsInitialized.current=true;
@@ -384,14 +433,20 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
     });
   };
   const generate=async()=>{
-    if(busy||saving)return; touch();setBusy(true);setError('');audition.stop();
+    if(busy||saving||writingPrompt)return; touch();setBusy(true);setError('');audition.stop();
     try {
       const script=previewText.trim();
       const payload={...settings, voice_description:description, gender:values.gender||null, auto_generate_text:!script, ...(script?{text:script}:{}), seed:settings.seed===''?null:Number(settings.seed)};
       if(settings.model_id==='eleven_ttv_v3')delete payload.quality;
       const result=await api.designVoice(payload);
       if(!result?.previews?.length)throw new Error('No auditions were returned. Please try again.');
-      if(mounted.current){setPreviews(result.previews);setGeneration({description,text:result.text,values:{...values,toneWeights:{...(values.toneWeights||{})}}});setSelected(null);setStage(AUDITION_STAGE);}
+      const usedDescription = result.voice_description ?? description;
+      if(mounted.current){
+        setPreviews(result.previews);
+        setGeneration({description:usedDescription, text:result.text, values:{...values,toneWeights:{...(values.toneWeights||{})}}});
+        setSelected(null);
+        setStage(AUDITION_STAGE);
+      }
       if (isPhone) {
         const quota = await api.getStudioCreationQuota().catch(() => null);
         if (mounted.current) setCreationQuota(quota);
@@ -401,19 +456,37 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
   };
   const continueToPortraits=async()=>{
     if(!selected||portraitBusy||saving)return;
-    if(portraitOptions.length){
-      audition.stop();
-      setError('');
-      setStage(PORTRAIT_STAGE);
-      return;
-    }
     audition.stop(); setError(''); setPortraitBusy(true); touch();
     try {
+      const voiceDescription = (generation?.description || description).trim();
+      let summaryRequest = reviewSummaryRequests.current.get(voiceDescription);
+      if (!summaryRequest) {
+        summaryRequest = api.generateStudioReviewSummary(selected.ticket)
+          .then(result => result.summary || '')
+          .catch(() => '');
+        reviewSummaryRequests.current.set(voiceDescription, summaryRequest);
+      }
+      if (portraitOptions.length) {
+        const summary = await summaryRequest;
+        if (mounted.current) {
+          setReviewSummary({description: voiceDescription, text: summary});
+          setStage(PORTRAIT_STAGE);
+        }
+        return;
+      }
       const voiceValues=generation?.values||values;
       const traits=[...accentSelections(voiceValues).map(accentName), ...describeToneWeights(voiceValues.toneWeights||{}).split(', ').filter(Boolean)].filter(Boolean).slice(0,8);
-      const result=await api.generateReceptionistPortraits({generation_ticket:selected.ticket,gender:voiceValues.gender||null, age:voiceValues.age||null, voice_traits:traits, voice_description:generation?.description||description});
+      const [result, summary] = await Promise.all([
+        api.generateReceptionistPortraits({generation_ticket:selected.ticket,gender:voiceValues.gender||null, age:voiceValues.age||null, voice_traits:traits, voice_description:voiceDescription}),
+        summaryRequest,
+      ]);
       if(!result?.images?.length)throw new Error('No portrait options were returned. Please try again.');
-      if(mounted.current){setPortraitOptions(result.images.slice(0,2));setSelectedPortrait(null);setStage(PORTRAIT_STAGE);}
+      if(mounted.current){
+        setReviewSummary({description: voiceDescription, text: summary});
+        setPortraitOptions(result.images.slice(0,2));
+        setSelectedPortrait(null);
+        setStage(PORTRAIT_STAGE);
+      }
     } catch(err) { if(mounted.current){if(err.detail?.code==='audition_creation_limit_reached'){setCreationQuota(err.detail);showPlanLimit(err.detail);}else setError(err.message||'The portrait studio could not finish these options.');} }
     finally { if(mounted.current)setPortraitBusy(false); }
   };
@@ -446,7 +519,7 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
   const switchMode=next=>{clearTimeout(advance.current);audition.stop();setMode(next);setError('');};
   const scriptLength=previewText.trim().length;
   const scriptValid=!scriptLength||(scriptLength>=100&&previewText.length<=1000);
-  const valid=description.trim().length>=20&&description.length<=MAX_VOICE_PROMPT_LENGTH&&scriptValid&&(settings.seed===''||(Number.isInteger(Number(settings.seed))&&Number(settings.seed)>=0&&Number(settings.seed)<=2147483647));
+  const valid=!writingPrompt&&description.trim().length>=20&&description.length<=MAX_VOICE_PROMPT_LENGTH&&scriptValid&&(settings.seed===''||(Number.isInteger(Number(settings.seed))&&Number(settings.seed)>=0&&Number(settings.seed)<=2147483647));
   const namedReceptionist=name.trim();
   const hasShortName=namedReceptionist.length>0&&namedReceptionist.length<=50;
   const guidedHint=stage===0&&!identityReady
@@ -467,10 +540,10 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
   const canOpenVoicePrompt = stage >= ROOM_STAGE || (
     reachedVoicePrompt.current && creationQuota !== undefined && !creationQuota?.capped && !busy && !saving
     && Boolean(namedReceptionist) && CHARACTERISTICS.every(({ key }) => (
-      key === 'tone' ? Object.values(values.toneWeights || {}).some(weight => Number(weight) > 0) : Boolean(values[key])
+      key === 'tone' || Boolean(values[key])
     ))
   );
-  const canAdvance = creationQuota !== undefined && !creationQuota?.capped && !busy && !saving && (stage === 0 ? Boolean(name.trim()) && (!identityReady || Boolean(values.gender)) : stage === TONE_STAGE ? Object.values(values.toneWeights || {}).some(weight => Number(weight) > 0) : Boolean(values[CHARACTERISTICS[stage]?.key]));
+  const canAdvance = creationQuota !== undefined && !creationQuota?.capped && !busy && !saving && (stage === 0 ? Boolean(name.trim()) && (!identityReady || Boolean(values.gender)) : stage === TONE_STAGE || Boolean(values[CHARACTERISTICS[stage]?.key]));
   const mobileNext = () => { if (!canAdvance) return; if (stage === 0 && !identityReady) setIdentityReady(true); else continueGuided(); };
   const mobileBack = () => { clearTimeout(advance.current); if (stage === 0) setIdentityReady(false); else setStage(s => s - 1); };
   const navigateGuide = (target) => {
@@ -521,7 +594,7 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
     {mobileGuided && <nav className="ns-mobile-progress" aria-label="Audition steps"><button type="button" aria-label="Previous step" disabled={stage === 0 && !identityReady} onClick={mobileBack}><ArrowLeft size={19} /></button><div><span>{stage === 0 ? identityReady ? 2 : 1 : stage + 2} / {ROOM_STAGE + 1}</span>{!swipeUsed && <small>Swipe left to continue</small>}</div><button type="button" aria-label="Next step" disabled={!canAdvance} onClick={mobileNext}><ArrowRight size={19} /></button></nav>}
     {mode==='design'?<>
       {mobileAccentStep && <div className="ns-mobile-accent-overlay"><AccentDna values={values} previewOption={previewOption}/></div>}
-      {audition.playing||complete?<div className="ns-scene-caption"><span className={audition.playing?'is-speaking':''}/>{audition.playing?'YOUR VOICE, IN THE ROOM':name}</div>:null}
+      {audition.playing || complete ? <div className="ns-scene-caption"><span className={audition.playing ? 'is-speaking' : ''}/>{complete && name}</div> : null}
       <LayoutGroup id="studio-primary-surface">{showWelcome?<div className="ns-welcome ns-fade-in">
         <div className="ns-welcome-copy"><span className="ns-eyebrow">NODEMERE AUDITION</span><h1>Build your dream{isPhone?' ':<br/>}<span>receptionist.</span></h1><p>Create a receptionist that feels made for your business, from the voice customers hear to the personality they remember.</p><button className="ns-primary" onClick={()=>setShowWelcome(false)}>Create a receptionist <ArrowRight size={16}/></button></div>
       </div>:stage<ROOM_STAGE?<>
@@ -554,12 +627,22 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
       </>:null}
       {room?<div className="ns-control-room ns-fade-in">
         {!stackedAudition && voiceInstruments}
-        <div className="ns-writing" aria-busy={busy}>
+        <div className="ns-writing" aria-busy={busy || writingPrompt}>
           <span className="ns-eyebrow">VOICE PROMPT</span><h1 tabIndex={-1} ref={focusHeading}>Describe the{stackedAudition?' ':<br/>}<span>voice.</span></h1>
           <div className="ns-writing-scroll">
             <label className="ns-description-label" htmlFor="studio-description">Voice prompt {description.length>500?<span className="ns-description-remaining" aria-label={`${MAX_VOICE_PROMPT_LENGTH-description.length} characters left`}>{MAX_VOICE_PROMPT_LENGTH-description.length} characters left</span>:null}</label>
-            <textarea id="studio-description" className="ns-description" readOnly={busy} maxLength={MAX_VOICE_PROMPT_LENGTH} value={description} onChange={e=>{touch();setManual(e.target.value);}} spellCheck/>
+            <textarea id="studio-description" className="ns-description" readOnly={busy || writingPrompt} maxLength={MAX_VOICE_PROMPT_LENGTH} value={writingPrompt ? '' : description} onChange={e=>{touch();setManual(e.target.value);}} spellCheck/>
+            {writingPrompt && <p className="ns-manual-note" role="status">Writing your voice prompt…</p>}
+            {manual === null && currentPrompt && <div className="ns-manual-note">
+              <span role="status">{currentPrompt.generated ? 'Written with OpenRouter' : 'OpenRouter did not return a usable prompt. Retry or write your own.'}</span>
+              <button type="button" disabled={busy} onClick={() => setPromptRevision(revision => revision + 1)}>{currentPrompt.generated ? 'Rewrite with AI' : 'Retry with AI'}</button>
+            </div>}
             {manual!==null?<div className="ns-manual-note">Your writing is in control. Character choices won’t overwrite it.<button disabled={busy} onClick={()=>{touch();setManual(null);}}>Rebuild from choices</button></div>:null}
+            {manual === null && <details className="ns-script" inert={busy?'':undefined}>
+              <summary>Additional direction <ChevronDown size={14}/></summary>
+              <textarea aria-label="Additional direction" maxLength={250} value={additionalDirection} placeholder="Add any details you want the voice to follow" onChange={event=>{touch();setAdditionalDirection(event.target.value);}} onBlur={() => setPromptBudget(Math.min(MAX_GENERATED_VOICE_PROMPT_LENGTH, available))}/>
+              <small>{additionalDirection.length} / 250 characters</small>
+            </details>}
             <details className="ns-script" inert={busy?'':undefined}><summary>Audition script <ChevronDown size={14}/></summary><textarea aria-label="Audition script" value={previewText} maxLength={1000} placeholder={`Hello, thank you for calling ${businessName}. I’m here to help you find what you need. How can I make your day easier?`} onChange={e=>{touch();setPreviewText(e.target.value);}}/><small>{previewText.length} / 1000 characters · leave blank to auto-generate</small></details>
             {error?<p className="ns-error" role="alert">{error}</p>:null}
           </div>
@@ -595,7 +678,7 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
               <span className="ns-portrait-option-image"><img src={portrait.data_url} alt={`Portrait option ${index+1}`} /></span><span className="ns-portrait-option-label">{selectedPortrait?.id===portrait.id?<><Check size={13}/> Selected</>:`Option ${String(index+1).padStart(2,'0')}`}</span>
             </button>)}
           </div>
-          <div className="ns-portrait-panel-footer"><button className="ns-text-button" disabled={portraitBusy||saving} onClick={()=>{setStage(AUDITION_STAGE);setSelectedPortrait(null);}}><ArrowLeft size={14}/> Back to voice</button><button className="ns-primary" disabled={!selectedPortrait||portraitBusy||saving} onClick={continueToPreview}>Continue with this portrait <ArrowRight size={16}/></button></div>
+          <div className="ns-portrait-panel-footer"><button className="ns-primary" disabled={!selectedPortrait||portraitBusy||saving} onClick={continueToPreview}>Continue with this portrait <ArrowRight size={16}/></button></div>
           {error?<p role="alert" className="ns-error">{error}</p>:null}
         </div>
       </div>:null}
@@ -603,7 +686,7 @@ export default function NodemereStudio({ onReturn, onDirtyChange, onSaved, onOpe
         <div className="ns-review-stage-heading"><h1 ref={focusHeading} tabIndex={-1}>Review &amp; confirm</h1></div>
         <div className="ns-receptionist-preview-card">
           <div className="ns-receptionist-preview-image"><img src={selectedPortrait?.data_url} alt="Selected receptionist portrait" /><div className="ns-receptionist-preview-image-wash" /></div>
-           <div className="ns-receptionist-preview-body"><ReceptionistReviewDetails name={name} gender={generation?.values?.gender} age={generation?.values?.age} accent={accentSelections(generation?.values || {}).map(accentName).join(' · ')} personality={describeToneWeights(generation?.values?.toneWeights || {}) || generation?.values?.tone}/>
+           <div className="ns-receptionist-preview-body"><ReceptionistReviewDetails name={name} gender={generation?.values?.gender} age={generation?.values?.age} accent={accentSelections(generation?.values || {}).map(accentName).join(' · ')} personality={describeToneWeights(generation?.values?.toneWeights || {}) || generation?.values?.tone} summary={reviewSummary?.description === generation?.description?.trim() ? reviewSummary?.text : ''}/>
             <div className="ns-receptionist-preview-actions">{!isPhone&&<button className="ns-text-button" disabled={saving} onClick={()=>setStage(PORTRAIT_STAGE)}><ArrowLeft size={14}/> Change portrait</button>}<button className="ns-primary" onClick={save} disabled={!name.trim()||saving||portraitBusy}>{saving?(isPhone?'Hiring…':'Adding to your collection…'):isPhone?`Hire ${name.trim()}`:'Add to receptionist collection'}<ArrowRight size={15}/></button></div>{error?<p role="alert" className="ns-error">{error}</p>:null}</div>
         </div>
       </div>:null}

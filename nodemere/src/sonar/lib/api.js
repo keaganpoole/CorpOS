@@ -116,8 +116,10 @@ async function strictGetJSON(endpoint, timeoutMs = API_TIMEOUT_MS) {
 
 export const api = {
   getStudioCreationQuota: () => strictGetJSON('/api/sonar/studio/quota'),
+  generateStudioVoicePrompt: (definition) => postJSON('/api/sonar/studio/voice-prompt', definition, 20000),
+  generateStudioReviewSummary: (ticket) => postJSON('/api/sonar/studio/review-summary', {generation_ticket: ticket}, 15000),
   getStudioVibeAudio: gender => strictGetJSON(`/api/sonar/studio/vibe-audio/${encodeURIComponent(gender)}`),
-  designVoice: (definition) => postJSON('/api/sonar/studio/design', definition, 150000),
+  designVoice: (definition) => postJSON('/api/sonar/studio/design', definition, 150000, { refreshRejectedSession: true }),
   generateReceptionistPortraits: (profile) => postJSON('/api/sonar/studio/portraits', profile, 180000),
   saveDesignedVoice: (voice) => postJSON('/api/sonar/studio/save', voice, 150000),
   createStudioCloneSession: () => postJSON('/api/contracts', { metadata: { source: 'nodemere_studio' } }),
@@ -248,15 +250,39 @@ export const api = {
   pingMax: () => postJSON('/api/control/ping-max', {}),
 };
 
-async function postJSON(endpoint, body, timeoutMs = API_TIMEOUT_MS) {
+async function postJSON(endpoint, body, timeoutMs = API_TIMEOUT_MS, { refreshRejectedSession = false } = {}) {
   try {
     const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
-    const res = await fetchWithTimeout(`${API_BASE}${endpoint}`, {
+    const request = {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
-    }, timeoutMs);
-    if (!res.ok) throw await parseApiError(res);
+    };
+    const url = `${API_BASE}${endpoint}`;
+    let res = await fetchWithTimeout(url, request, timeoutMs);
+    if (!res.ok) {
+      const failure = await parseApiError(res);
+      // The auth middleware returns this before a voice-generation request can run.
+      if (!refreshRejectedSession || failure.status !== 401 || failure.detail !== 'Invalid or expired authentication token.') {
+        throw failure;
+      }
+      const { supabase } = await import('./supabase');
+      const { data, error } = await supabase.auth.refreshSession();
+      const token = data?.session?.access_token;
+      if (error?.retryable || error?.name === 'AuthRetryableFetchError') {
+        throw new Error('Could not refresh your session. Try generating the voice again.');
+      }
+      if (!token || error) throw reportApiError('Your session expired. Sign in again to generate voices.', 401);
+      request.headers = { ...headers, Authorization: `Bearer ${token}` };
+      res = await fetchWithTimeout(url, request, timeoutMs);
+      if (!res.ok) {
+        const retryFailure = await parseApiError(res);
+        if (retryFailure.status === 401 && retryFailure.detail === 'Invalid or expired authentication token.') {
+          throw reportApiError('Your session expired. Sign in again to generate voices.', 401);
+        }
+        throw retryFailure;
+      }
+    }
     return await res.json();
   } catch (err) {
     console.error(`api.js:event_150 ${endpoint} ${err?.status || ''} ${err?.message || String(err)}`);

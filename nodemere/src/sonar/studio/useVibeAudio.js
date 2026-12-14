@@ -1,18 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { api } from '../lib/api';
-
-const VIBE_LEVELS = ['none', 'subtle', 'present', 'strong'];
-export const VIBE_LEVEL_WEIGHTS = [0, 25, 50, 100];
-
-export function vibePosition(amount) {
-  if (amount >= 60) return 3;
-  if (amount >= 30) return 2;
-  return amount > 0 ? 1 : 0;
-}
-
-export function vibeIntensity(amount) {
-  return VIBE_LEVELS[vibePosition(amount)];
-}
+import { vibeIntensity } from './voiceDefinition';
 
 export default function useVibeAudio(gender, active) {
   const library = useRef(null);

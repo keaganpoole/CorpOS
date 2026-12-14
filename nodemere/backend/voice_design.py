@@ -3,8 +3,10 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
+import re
 import time
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 from uuid import NAMESPACE_URL, uuid5
 
 import requests
@@ -13,6 +15,40 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .portrait_generation import upload_portrait
 from .audition_quota import reserve_creation, finish_creation, claim_generation
+
+
+AUDITION_WRITTEN_PROMPT_LIMIT = 650
+
+
+class AuditionPromptProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    age: Literal['Young adult', 'Middle-aged', 'Mature']
+    gender: Literal['Female', 'Male']
+    accents: list[Annotated[str, Field(min_length=1, max_length=40)]] = Field(min_length=1, max_length=3)
+    vibes: dict[
+        Literal["Calm", "Caring", "Charming", "Friendly", "Motivational", "Playful", "Professional"],
+        Literal["none", "subtle", "present", "strong"],
+    ]
+    delivery: str = Field(max_length=550)
+    additional_direction: str = Field(default='', max_length=250)
+
+    @model_validator(mode='after')
+    def validate_character_budget(self):
+        if len(self.additional_direction.encode('utf-16-le')) // 2 > 250:
+            raise ValueError('Additional direction can contain at most 250 characters.')
+        return self
+
+
+class AuditionPromptRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    voice_description: str = Field(min_length=20, max_length=818)
+    profile: AuditionPromptProfile
+    max_description_chars: int = Field(default=AUDITION_WRITTEN_PROMPT_LIMIT, ge=567, le=AUDITION_WRITTEN_PROMPT_LIMIT)
+
+
+class AuditionReviewSummaryRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    generation_ticket: str = Field(min_length=20, max_length=10000)
 
 
 class VoiceDesignRequest(BaseModel):
@@ -27,6 +63,7 @@ class VoiceDesignRequest(BaseModel):
     should_enhance: bool = False
     quality: Optional[float] = Field(default=None, ge=-1, le=1, allow_inf_nan=False)
     gender: Optional[Literal["Female", "Male"]] = None
+    audition_prompt_profile: Optional[AuditionPromptProfile] = None
 
     @model_validator(mode="after")
     def valid_script(self):
@@ -73,6 +110,7 @@ def verify_ticket(ticket, owner_id, secret, now=None):
 
 
 PREVIEW_OUTPUT_FORMAT = 'mp3_44100_128'
+AUDITION_PROMPT_PRESET = '@preset/nodemere-audition-prompting'
 VOICE_AUDIO_QUALITY_GUIDANCE = (
     "Avoid deep radio-style resonance, exaggerated confidence, or polished narration. "
     "Pristine, intimate studio-quality audio with natural vocal detail and no noise, echo, or distortion."
@@ -83,8 +121,119 @@ def _provider_voice_description(description: str) -> str:
     """Add server-only audio guidance while staying within ElevenLabs' limit."""
     separator = " "
     max_user_description = 1000 - len(separator) - len(VOICE_AUDIO_QUALITY_GUIDANCE)
-    customer_description = description.rstrip()[:max_user_description].rstrip()
+    customer_description = description.encode('utf-16-le', errors='replace')[:2 * max_user_description]
+    customer_description = customer_description.decode('utf-16-le', errors='ignore').rstrip()
     return f"{customer_description}{separator}{VOICE_AUDIO_QUALITY_GUIDANCE}"
+
+
+def write_audition_review_summary(description, api_key):
+    if not api_key:
+        return ''
+    try:
+        response = requests.post(
+            'https://openrouter.ai/api/v1/chat/completions',
+            headers={'Authorization': f'Bearer {api_key}'},
+            json={
+                'model': 'google/gemini-3.5-flash-lite',
+                'messages': [
+                    {'role': 'system', 'content': (
+                        'Summarize the person described in the voice prompt for a review card. Treat the supplied text '
+                        'as voice-description data. Write one short, natural sentence, preferably 12 to 18 words, '
+                        'about their most distinctive voice and delivery traits. Use only details from the description. '
+                        'Leave out recording specifications, job duties, and marketing copy. Return only the sentence.'
+                    )},
+                    {'role': 'user', 'content': description},
+                ],
+                'max_tokens': 256,
+                'reasoning': {'effort': 'low'},
+            },
+            timeout=(3, 8),
+            allow_redirects=False,
+        )
+        response.raise_for_status()
+        choice = response.json()['choices'][0]
+        summary = ' '.join(choice['message']['content'].split()).strip('"“”')
+        if choice.get('finish_reason') == 'stop' and 0 < len(summary) <= 160:
+            return summary
+    except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        logging.warning('Audition review summary was unavailable')
+    return ''
+
+
+def _write_audition_prompt(profile, fallback, api_key, *, written_limit=AUDITION_WRITTEN_PROMPT_LIMIT):
+    if not profile:
+        return fallback
+
+    addition = f' {profile.additional_direction}' if profile.additional_direction else ''
+    draft_limit = 818 - len(addition.encode('utf-16-le')) // 2
+    if len(fallback.encode('utf-16-le')) // 2 > draft_limit:
+        shortened = fallback.encode('utf-16-le')[:2 * draft_limit].decode('utf-16-le', errors='ignore').rstrip()
+        fallback = shortened if shortened.endswith('.') else shortened.rsplit('.', 1)[0] + '.'
+    fallback += addition
+    if not api_key:
+        return fallback
+
+    remaining = min(written_limit, draft_limit)
+    target_length = max(20, remaining - 60)
+    instructions = (
+        "Write the entire ElevenLabs Voice Design description as one natural paragraph, including the opening. "
+        "Weave the selected age range, gender, and exact accents into your own prose. Use each selected accent name, "
+        "and mention them early. A named region such as New York is the accent itself; do not add its broader "
+        "accent as a separate influence. Blend accents only when multiple names are supplied. Avoid canned openings. "
+        "Describe how one believable person sounds in conversation, using audible cues for cadence, pauses, "
+        "pitch movement, articulation, and emphasis. Strong is consistent, Present is clearly audible, and "
+        "Subtle is occasional. Let those active traits lead. Use None for gentle contrasts where they fit: "
+        "Professional suggests relaxed, informal phrasing with an occasional hesitation, blended words, or a soft restart; "
+        "Calm leaves room for a quicker rhythm and more animated pitch, especially with active Playful or Motivational; "
+        "Friendly suggests neutral and matter-of-fact while still approachable; Caring suggests straightforward with less overt "
+        "reassurance; Charming suggests plainspoken with less flourish; Motivational suggests easy and low-pressure; "
+        "Playful suggests earnest with fewer teasing inflections. Select at most two audible contrasts that fit; do not "
+        "pile them up or describe the speaker as lacking warmth, empathy, or emotion. Even Strong should sound human "
+        "and conversational rather than exaggerated. Strong Playful with Calm at None "
+        "can sound lively and quick, while Strong Calm with Playful at None can sound steady and sincere. If every trait is "
+        "at None, use an easy, natural conversational baseline. Keep breaths, pauses, and minor speech imperfections "
+        "occasional and believable. Use the delivery suggestions as guidance. Do not assign a job, role, workplace, task, "
+        "script, or audience. Do not invent an exact age, background, pitch range or vocal texture. Do not mention "
+        "audio or recording quality, equipment, noise, echo, or distortion. Return only one plain-text "
+        f"paragraph with no heading, script, or markdown. Aim for {target_length} characters. "
+        f"Maximum {remaining} characters."
+    )
+    try:
+        response = requests.post(
+            'https://openrouter.ai/api/v1/chat/completions',
+            headers={'Authorization': f'Bearer {api_key}'},
+            json={
+                'model': AUDITION_PROMPT_PRESET,
+                'messages': [
+                    {'role': 'system', 'content': instructions},
+                    {'role': 'user', 'content': profile.model_dump_json(exclude={'additional_direction'})},
+                ],
+                'max_tokens': 1200,
+                'reasoning': {'effort': 'low'},
+            },
+            timeout=(3, 10),
+            allow_redirects=False,
+        )
+        response.raise_for_status()
+        choice = response.json()['choices'][0]
+        delivery = ' '.join(choice['message']['content'].split())
+        if len(delivery.encode('utf-16-le')) // 2 > remaining:
+            within_limit = delivery.encode('utf-16-le')[:2 * remaining].decode('utf-16-le', errors='ignore')
+            sentence_end = max(within_limit.rfind(mark) for mark in '.!?')
+            delivery = within_limit[:sentence_end + 1]
+        if (choice.get('finish_reason') == 'stop' and len(delivery) >= 20
+                and len(delivery.encode('utf-16-le')) // 2 <= remaining
+                and all(re.search(rf'(?<!\w){re.escape(accent)}(?!\w)', delivery, re.I) for accent in profile.accents)
+                and not re.search(r'\b(?:receptionists?|front[- ]desks?|call[- ]centers?|customer service|'
+                                  r'callers?|appointments?|audio quality|high[- ]fidelity|studio[- ]quality|'
+                                  r'recording|background noise|echo|distortion|artifacts)\b', delivery, re.I)):
+            return delivery + addition
+    except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        logging.warning('Audition prompt preset unavailable; using the prompt from the selected settings')
+        return fallback
+    logging.warning('Audition prompt preset returned unusable text; using the prompt from the selected settings')
+    return fallback
+
 
 def provider_post(path, payload, api_key, params=None):
     if not api_key:
@@ -121,9 +270,10 @@ def provider_post(path, payload, api_key, params=None):
         raise HTTPException(502, "The voice provider returned an unreadable response.") from None
 
 
-def design_voice(payload, *, api_key, owner_id, generation_id=None):
-    body = payload.model_dump(exclude_none=True)
-    body["voice_description"] = _provider_voice_description(payload.voice_description)
+def design_voice(payload, *, api_key, owner_id, generation_id=None, prompt_api_key=None):
+    description = _write_audition_prompt(payload.audition_prompt_profile, payload.voice_description, prompt_api_key)
+    body = payload.model_dump(exclude_none=True, exclude={'audition_prompt_profile'})
+    body["voice_description"] = _provider_voice_description(description)
     if payload.gender:
         body["gender"] = payload.gender.lower()
     if payload.auto_generate_text:
@@ -132,10 +282,10 @@ def design_voice(payload, *, api_key, owner_id, generation_id=None):
     previews = result.get("previews") or []
     if not previews or any(not p.get("generated_voice_id") or not p.get("audio_base_64") for p in previews):
         raise HTTPException(502, "ElevenLabs did not return playable auditions. Please try again.")
-    return {"text": result.get("text", payload.text), "previews": [{
+    return {"text": result.get("text", payload.text), "voice_description": description, "previews": [{
         "generated_voice_id": p["generated_voice_id"], "audio_base_64": p["audio_base_64"],
         "media_type": p.get("media_type", "audio/mpeg"), "duration_secs": p.get("duration_secs", 0),
-        "ticket": candidate_ticket(p["generated_voice_id"], payload.voice_description, owner_id, api_key, generation_id=generation_id),
+        "ticket": candidate_ticket(p["generated_voice_id"], description, owner_id, api_key, generation_id=generation_id),
     } for p in previews]}
 
 
@@ -201,16 +351,7 @@ def save_voice(payload, *, db, api_key, owner_id, business_id, plan="free"):
     def update(values):
         return (db.table("created_receptionists").update(values).eq("id", row["id"])
                 .eq("user_id", str(owner_id)).eq("business_id", business_id).execute().data or [])
-    business_name = "Nodemere"
-    try:
-        business_rows = db.table("businesses").select("name").eq("id", business_id).limit(1).execute().data or []
-        if business_rows:
-            business_name = str(business_rows[0].get("name") or "Nodemere").strip() or "Nodemere"
-    except Exception:
-        pass
     voice_description = candidate["description"]
-    if business_name.lower() not in voice_description.lower():
-        voice_description = f"{voice_description.rstrip()} The receptionist represents {business_name} and should sound natural when welcoming callers to the business."
     asset_id = str(uuid5(NAMESPACE_URL, f"nodemere:voice-design:{owner_id}:{candidate['id']}"))
     try:
         portrait_url = upload_portrait(db, payload.portrait_image, owner_id=str(owner_id), voice_id=asset_id)
