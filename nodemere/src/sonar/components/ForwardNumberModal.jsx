@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { CheckCircle2, Copy, Phone, Search, X } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import CubePreloader from './CubePreloader';
+import ResponsiveDialog from './ResponsiveDialog';
 
 const PHONE_PROVIDERS = [
   { id: 'verizon', label: 'Verizon', category: 'Wireless', summary: 'Forward with a dialing code.', logo: '/provider-logos/verizon.ico', darkName: '#FF5A58', lightName: '#D90000' },
@@ -231,7 +232,7 @@ const getProviderGuide = (providerId, mode, forwardingNumber) => {
   }
 };
 
-export const FORWARDING_API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+export const FORWARDING_API_BASE_URL = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? '' : 'http://localhost:8000');
 
 const ForwardNumberModal = ({ agent = null, authSession, onClose, onSaved, preview = false }) => {
   const previewMode = import.meta.env.DEV && preview;
@@ -924,7 +925,7 @@ const ForwardNumberModal = ({ agent = null, authSession, onClose, onSaved, previ
       ];
       return (
         <>
-        <div className="grid gap-4 sm:grid-cols-2" role="group" aria-label="How to connect your phone number">
+        <div className="grid gap-2 md:grid-cols-2 md:gap-4" role="group" aria-label="How to connect your phone number">
           {choices.map((choice, index) => {
             const active = connectionChoice === choice.id;
             return (
@@ -942,21 +943,21 @@ const ForwardNumberModal = ({ agent = null, authSession, onClose, onSaved, previ
                   setError('');
                   setSlide(SLIDE.number);
                 }}
-                className="phone-choice-card flex min-h-[240px] flex-col rounded-[8px] border p-5 text-left sm:min-h-[360px] sm:p-7"
+                className="phone-choice-card flex min-h-36 flex-col rounded-[8px] border p-3.5 text-left md:min-h-[360px] md:p-7"
               >
-                <span className="relative z-10 flex items-start gap-3 sm:gap-6">
-                  <span aria-hidden="true" className="phone-choice-card__number shrink-0 text-[48px] leading-none tracking-[-0.06em] sm:text-[72px]">
+                <span className="relative z-10 flex items-start gap-3 md:gap-6">
+                  <span aria-hidden="true" className="phone-choice-card__number shrink-0 text-[28px] leading-none tracking-[-0.06em] md:text-[72px]">
                     {index + 1}
                   </span>
-                  <span className="flex min-w-0 flex-col pt-1 sm:pt-2">
+                  <span className="flex min-w-0 flex-col md:pt-2">
                     <span className="text-[10px] font-semibold uppercase tracking-[0.14em] opacity-60">
                       {choice.id === 'direct' ? 'Direct line' : 'Call forwarding'}
                     </span>
-                    <span className="mt-2 text-base font-semibold leading-5 tracking-[-0.04em] sm:mt-3 sm:text-lg sm:leading-6">{choice.title}</span>
+                    <span className="mt-0.5 text-sm font-semibold leading-5 tracking-[-0.04em] md:mt-3 md:text-lg md:leading-6">{choice.title}</span>
                   </span>
                 </span>
-                <span className="relative z-10 mt-4 max-w-[290px] text-[13px] leading-5 opacity-75 sm:mt-8 sm:text-sm sm:leading-6">{choice.description}</span>
-                <span className="relative z-10 mt-auto pt-4 text-xs font-semibold opacity-75 sm:pt-8">
+                <span className="relative z-10 mt-2 max-w-[290px] text-xs leading-4 opacity-75 md:mt-8 md:text-sm md:leading-6">{choice.description}</span>
+                <span className="relative z-10 mt-auto pt-2.5 text-xs font-semibold opacity-75 md:pt-8">
                   {active ? 'Selected' : 'Choose this option →'}
                 </span>
               </button>
@@ -1514,11 +1515,13 @@ const ForwardNumberModal = ({ agent = null, authSession, onClose, onSaved, previ
   };
 
   return (
-    <motion.div
+    <ResponsiveDialog
+      phoneOnly
+      aria-label="Forwarding setup"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/80 p-4 text-white backdrop-blur-md sm:p-8 font-sans"
+      className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/80 p-4 font-sans text-white backdrop-blur-md sm:p-8 max-md:bottom-auto max-md:h-[100dvh] max-md:px-3 max-md:pt-[max(12px,env(safe-area-inset-top))] max-md:pb-[max(12px,env(safe-area-inset-bottom))]"
       onClick={handleClose}
     >
       <motion.div
@@ -1526,12 +1529,12 @@ const ForwardNumberModal = ({ agent = null, authSession, onClose, onSaved, previ
         animate={{ scale: 1, opacity: 1, y: 0 }}
         exit={{ scale: 0.96, opacity: 0, y: 18 }}
         onClick={(e) => e.stopPropagation()}
-        className={`relative max-h-[calc(100vh-24px)] w-full overflow-hidden rounded-[34px] border border-white/[0.08] bg-[#070707]/95 shadow-[0_28px_90px_rgba(0,0,0,0.55)] backdrop-blur-xl ${slide === SLIDE.provider ? 'max-w-[920px]' : slide === SLIDE.choice ? 'max-w-[800px]' : 'max-w-[700px]'}`}
+        className={`relative max-h-[calc(100vh-24px)] w-full overflow-hidden rounded-[34px] border border-white/[0.08] bg-[#070707]/95 shadow-[0_28px_90px_rgba(0,0,0,0.55)] backdrop-blur-xl max-md:flex max-md:max-h-full max-md:flex-col ${slide === SLIDE.provider ? 'max-w-[920px]' : slide === SLIDE.choice ? 'max-w-[800px]' : 'max-w-[700px]'}`}
       >
         <div className="pointer-events-none absolute right-[-64px] top-[-80px] h-56 w-56 rounded-full bg-white/[0.035] blur-[70px]" />
 
-        <div className="relative max-h-[calc(100vh-24px)] overflow-y-auto p-6 sm:p-8">
-          <div className="mb-6 flex items-start justify-between gap-5">
+        <div className="relative max-h-[calc(100vh-24px)] overflow-y-auto p-6 sm:p-8 max-md:min-h-0 max-md:overscroll-contain max-md:p-4">
+          <div className="mb-6 flex items-start justify-between gap-5 max-md:mb-4 max-md:gap-2">
             <div className="min-w-0 flex-1">
               <div className="flex h-4 w-full items-center gap-3 pr-8">
                 <p className="shrink-0 text-[13px] font-normal leading-4 text-zinc-300">{forwardingSteps[0].label} · {slide + 1} of {totalSlides}</p>
@@ -1539,14 +1542,15 @@ const ForwardNumberModal = ({ agent = null, authSession, onClose, onSaved, previ
                   <div className="h-full rounded-full brand-gradient transition-all duration-500" style={{ width: `${((slide + 1) / totalSlides) * 100}%` }} />
                 </div>
               </div>
-              <h2 className="mt-5 text-2xl font-semibold tracking-[-0.04em] text-white sm:text-3xl">{forwardingSteps[0].title}</h2>
-              <p className="mt-3 max-w-none text-sm leading-6 text-zinc-500">
+              <h2 className="mt-5 text-2xl font-semibold tracking-[-0.04em] text-white sm:text-3xl max-md:mt-3 max-md:text-xl">{forwardingSteps[0].title}</h2>
+              <p className="mt-3 max-w-none text-sm leading-6 text-zinc-500 max-md:mt-2 max-md:leading-5">
                 {forwardingSteps[0].description}
               </p>
             </div>
             <button
               type="button"
               onClick={handleClose}
+              aria-label="Close forwarding setup"
               className="shrink-0 rounded-full p-2 text-zinc-500 transition hover:bg-white/[0.04] hover:text-white"
             >
               <X size={16} />
@@ -1624,7 +1628,7 @@ const ForwardNumberModal = ({ agent = null, authSession, onClose, onSaved, previ
 
         </div>
       </motion.div>
-    </motion.div>
+    </ResponsiveDialog>
   );
 };
 
