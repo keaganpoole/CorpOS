@@ -1956,6 +1956,7 @@ const SonarDashboard = () => {
   const [scenarioFromTasks, setScenarioFromTasks] = useState(null);
   const clearScenarioFromTasks = useCallback(() => setScenarioFromTasks(null), []);
   const responsiveEnabled = currentRoute !== 'scenarios' || isPhone;
+  const tabletNavigation = responsiveEnabled && isCompact && !isPhone;
   useEffect(() => {
     if (responsiveEnabled && isCompact) document.body.dataset.nodemereResponsive = 'true';
     else delete document.body.dataset.nodemereResponsive;
@@ -2616,7 +2617,8 @@ const SonarDashboard = () => {
     { id: 'scenarios', icon: <Webhook size={18} />, label: 'Scenarios', beta: true },
     { id: 'live-monitoring', icon: <Activity size={18} />, label: 'Reports' },
     { id: 'call-logs', icon: <Phone size={18} />, label: 'Call Logs' },
-  ].filter(item => workforce?.tenant?.role !== 'STAFF' || ['calendar','pipeline'].includes(item.id));
+    ...(tabletNavigation ? [{ id: 'settings', icon: <Settings size={18} />, label: 'Settings' }] : []),
+  ].filter(item => workforce?.tenant?.role !== 'STAFF' || ['calendar', 'pipeline', 'settings'].includes(item.id));
 
   const renderView = (route = currentRoute) => {
     if (workforce?.tenant?.role === 'STAFF' && !['calendar','pipeline','settings'].includes(route)) {
@@ -3058,7 +3060,7 @@ const SonarDashboard = () => {
                 Report a problem
               </span>
             </button>
-            <button
+            {!tabletNavigation && <button
               type="button"
               onClick={() => {
                 setSidebarCollapsed(true);
@@ -3071,7 +3073,7 @@ const SonarDashboard = () => {
               <span className={`overflow-hidden font-bold tracking-tight whitespace-nowrap transition-[max-width,opacity,transform,margin] duration-180 ease-out ${railCollapsed ? 'ml-0 max-w-0 opacity-0 translate-x-[-4px]' : 'ml-0.5 max-w-[140px] opacity-100 translate-x-0'}`}>
                 Settings
               </span>
-            </button>
+            </button>}
           </div>
         </aside>
 

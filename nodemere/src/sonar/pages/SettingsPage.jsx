@@ -825,6 +825,117 @@ const LateHoursTermsModal = ({ isSaving = false, onAccept, onClose }) => {
   );
 };
 
+const ScheduleToolbar = ({
+  layers, snapMinutes, onSnapChange, colorblindMode, onColorblindChange, onImport, onExport, staffLayout = false,
+}) => (
+  <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+    <div className="flex flex-wrap items-center gap-4">
+      <span className="flex items-center gap-1.5 font-medium text-zinc-500">
+        {staffLayout ? <CalendarClock className="h-3.5 w-3.5" /> : <Layers className="h-3.5 w-3.5" />}
+        {staffLayout ? 'Schedule:' : 'Layers:'}
+      </span>
+      {layers.map(({ id, label, gradient, enabled, blocked, onToggle }) => (
+        <button key={id} type="button" onClick={onToggle} aria-pressed={enabled} className={`flex items-center gap-1.5 text-[11px] font-medium transition ${staffLayout ? 'hover:text-white' : ''} ${enabled ? 'text-zinc-300' : 'text-zinc-700'} ${blocked ? 'cursor-not-allowed' : ''}`}>
+          <span className={`h-2.5 w-2.5 rounded-full bg-gradient-to-r ${gradient} ${enabled ? '' : 'opacity-30'}`} />{label}
+        </button>
+      ))}
+      <div className="responsive-schedule-snap flex items-center gap-2 text-[11px] text-zinc-500">
+        <span>Snap</span>
+        <SnapDropdown value={snapMinutes} onChange={onSnapChange} />
+      </div>
+    </div>
+    <div className="flex items-center gap-2">
+      <button type="button" onClick={onColorblindChange} aria-pressed={colorblindMode} className={`relative flex h-8 w-8 items-center justify-center rounded-lg border transition ${colorblindMode ? 'border-emerald-300/30 bg-emerald-300/10 text-emerald-200' : 'border-white/[0.07] bg-white/[0.025] text-zinc-500 hover:border-white/[0.14] hover:text-white'}`} aria-label="Colorblind-friendly colors" title="Colorblind-friendly colors">
+        <Eye className="h-4 w-4" />
+        <span className={`pointer-events-none absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full ring-1 ring-black/30 ${staffLayout ? 'bg-[conic-gradient(from_90deg,#0072b2,#009e73,#8b8b8b,#56b4e9,#0072b2)]' : 'bg-[conic-gradient(from_90deg,#0072b2,#009e73,#d55e00,#56b4e9,#0072b2)]'}`} />
+      </button>
+      <button type="button" onClick={onImport} className="flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.025] px-2.5 text-[11px] font-medium text-zinc-500 transition hover:border-white/[0.14] hover:text-white"><FileText className="h-3.5 w-3.5" /> Import</button>
+      <button type="button" onClick={onExport} className="flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.025] px-2.5 text-[11px] font-medium text-zinc-500 transition hover:border-white/[0.14] hover:text-white"><Download className="h-3.5 w-3.5" /> Export</button>
+    </div>
+  </div>
+);
+
+const ScheduleTimeline = ({
+  dayEnabled, tracksFor, onToggleDay, onToggleTrack, onCopy, onPointerDown,
+  drag, hoveredBar, setHoveredBar, totals, staff = false, compactLabels = false,
+}) => {
+  const timelineHours = 24;
+
+  return (
+    <div className="responsive-schedule-timeline space-y-4 rounded-[22px] border border-white/[0.06] bg-black/20 p-4 sm:p-5">
+      <div className={`flex pr-12 text-[11px] font-mono text-zinc-600 ${compactLabels ? 'pl-24' : 'pl-32'}`}>
+        <div className="relative h-5 flex-1 select-none">{[0, 4, 8, 12, 16, 20, 24].map((hour) => <span key={hour} className="absolute -translate-x-1/2" style={{ left: `${(hour / timelineHours) * 100}%` }}>{formatScheduleTime(hour)}</span>)}</div>
+      </div>
+
+      <div className="space-y-1.5">
+        {DAYS.map((day) => {
+          const enabled = dayEnabled(day);
+          return (
+            <div key={day} className={`group relative flex items-center rounded-xl border px-3 py-2 transition-all duration-200 ${enabled ? 'border-white/[0.06] bg-white/[0.018] hover:bg-white/[0.035]' : 'border-transparent bg-black/20 opacity-50 hover:opacity-75'}`}>
+              <div className={`flex shrink-0 items-center gap-2.5 ${compactLabels ? 'w-20' : 'w-28'}`}>
+                <button type="button" onClick={() => onToggleDay(day)} aria-pressed={enabled} className={`flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 ${enabled ? 'bg-zinc-100/90 shadow-[0_0_10px_rgba(244,244,245,0.16)]' : 'bg-zinc-800'}`} aria-label={`Toggle all schedules for ${day}`}><span className={`block h-3 w-3 rounded-full shadow-md transition-transform duration-200 ${enabled ? 'translate-x-3 bg-zinc-900' : 'translate-x-0 bg-white'}`} /></button>
+                <span className={`text-xs font-semibold uppercase tracking-wider ${enabled ? 'text-zinc-200' : 'text-zinc-500'}`}>{day.slice(0, 3)}</span>
+              </div>
+              <div data-settings-schedule-track={staff ? undefined : day}
+                data-staff-schedule-track={staff ? day : undefined}
+                className={`settings-business-schedule-track relative mx-2 flex min-w-0 flex-1 items-center ${compactLabels ? 'h-10' : 'h-14'}`}>
+                <div className="pointer-events-none absolute inset-0 flex justify-between opacity-10">{Array.from({ length: timelineHours + 1 }).map((_, index) => <span key={index} className="h-full w-px bg-white/40" />)}</div>
+                <div className="relative flex w-full flex-col gap-1.5 py-1">
+                  {tracksFor(day).map((layer) => {
+                    const left = Math.max(0, Math.min(100, (layer.start / timelineHours) * 100));
+                    const width = Math.max(0, Math.min(100 - left, ((layer.end - layer.start) / timelineHours) * 100));
+                    const barKey = staff ? `${layer.id}-${day}` : `${day}-${layer.id}`;
+                    const isActiveBar = drag?.day === day && (staff ? drag?.track : drag?.layerId) === layer.id;
+                    const isHovered = hoveredBar === barKey;
+                    const isDimmed = drag && !isActiveBar;
+                    return (
+                      <div key={layer.id} className="settings-business-schedule-row group/bar relative h-2.5 w-full" onMouseEnter={() => setHoveredBar(barKey)} onMouseLeave={() => setHoveredBar(null)}>
+                        <button type="button" onClick={() => onToggleTrack(day, layer.id)} aria-pressed={layer.enabled} aria-label={`${layer.enabled ? 'Disable' : 'Enable'} ${layer.label} on ${day}`} title={`${layer.enabled ? 'Disable' : 'Enable'} ${layer.label}`} className={`absolute inset-y-0 left-0 right-0 overflow-hidden rounded-full border text-left transition ${layer.enabled ? 'border-white/[0.05] bg-white/[0.05]' : 'border-white/[0.03] bg-white/[0.02] opacity-60 hover:opacity-100'}`} />
+                        <div className={`settings-business-schedule-bar absolute inset-y-0 select-none rounded-full bg-gradient-to-r ${layer.gradient} transition-all duration-75 ${layer.enabled ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer grayscale'} ${isActiveBar ? 'z-20 scale-y-110 ring-2 ring-white/50' : 'z-10'} ${isDimmed ? 'opacity-30' : layer.enabled ? 'opacity-100' : 'opacity-25'} ${isHovered && layer.enabled ? 'brightness-125 shadow-lg' : ''}`} style={{ left: `${left}%`, width: `${width}%`, boxShadow: isActiveBar || (isHovered && layer.enabled) ? layer.glow : 'none' }} onClick={(event) => {
+                          if (staff) event.stopPropagation();
+                          if (!layer.enabled) onToggleTrack(day, layer.id);
+                        }} onPointerDown={(event) => onPointerDown(event, day, layer.id, 'center')}>
+                            <button type="button" aria-label={`Move ${staff ? day + ' ' : ''}${layer.label} start`} onPointerDown={(event) => { event.stopPropagation(); onPointerDown(event, day, layer.id, 'left'); }} className="settings-business-schedule-handle absolute left-0 top-1/2 z-30 flex h-4 w-3 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize items-center justify-center rounded-full bg-white opacity-0 shadow-md transition-all hover:scale-125 group-hover/bar:opacity-100"><span className="h-2 w-0.5 rounded-full bg-zinc-600" /></button>
+                            <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-30"><span className="h-0.5 w-4 rounded-full bg-white/60" /></div>
+                            <button type="button" aria-label={`Move ${staff ? day + ' ' : ''}${layer.label} end`} onPointerDown={(event) => { event.stopPropagation(); onPointerDown(event, day, layer.id, 'right'); }} className="settings-business-schedule-handle absolute right-0 top-1/2 z-30 flex h-4 w-3 translate-x-1/2 -translate-y-1/2 cursor-ew-resize items-center justify-center rounded-full bg-white opacity-0 shadow-md transition-all hover:scale-125 group-hover/bar:opacity-100"><span className="h-2 w-0.5 rounded-full bg-zinc-600" /></button>
+                          </div>
+                        {layer.enabled && (isHovered || isActiveBar) ? (
+                          <div className="pointer-events-none absolute -top-7 z-30 -translate-x-1/2 whitespace-nowrap rounded-md border border-white/[0.08] bg-[#111] px-2 py-0.5 font-mono text-[11px] text-zinc-100 shadow-2xl" style={{ left: `${Math.min(92, Math.max(8, left + (width / 2)))}%` }}>
+                            <span className="mr-1.5 inline-block h-2 w-2 rounded-full align-middle" style={{ backgroundColor: layer.color }} />
+                            <span className="font-semibold text-white">{formatScheduleTime(layer.start)}</span>
+                            <span className="px-1 text-zinc-500">-</span>
+                            <span className="font-semibold text-white">{formatScheduleTime(layer.end)}</span>
+                            {(!staff || !compactLabels || layer.id === 'staff') && <span className="ml-1.5 rounded bg-white/10 px-1 text-[10px] text-zinc-400">{formatScheduleDuration(layer.end - layer.start)}</span>}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="settings-business-schedule-copy flex w-10 shrink-0 justify-end opacity-0 transition-opacity group-hover:opacity-100">
+                <button type="button" onClick={() => onCopy(day)} className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-500 transition hover:bg-white/10 hover:text-white" aria-label={`Copy ${day} schedule to all days`}><Copy className="h-3.5 w-3.5" /></button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div className="flex min-h-[48px] items-center justify-between gap-4 rounded-2xl border border-white/[0.06] bg-white/[0.018] px-4 text-[11px] text-zinc-500">
+        <div className="flex flex-wrap items-center gap-4">
+          {totals.map(({ label, color, hours }) => color ? (
+            <span key={label} className="flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
+              <span>{label}: <strong className="ml-1 text-white">{formatWeeklyHours(hours)}</strong></span>
+            </span>
+          ) : (
+            <span key={label} className="font-semibold text-zinc-400">{label}: <strong className="ml-1 text-white">{formatWeeklyHours(hours)}</strong></span>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};
+
 const SettingsScheduleBuilder = ({ value, onChange, outboundLateHoursAccepted, onOutboundLateHours }) => {
   const { isPhone: showCompactSchedule } = useDashboardViewport();
   const dragPreviewRef = useRef(null);
@@ -1027,28 +1138,19 @@ const SettingsScheduleBuilder = ({ value, onChange, outboundLateHoursAccepted, o
 
   return (
     <div className="settings-business-schedule space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="flex flex-wrap items-center gap-4">
-          <span className="flex items-center gap-1.5 font-medium text-zinc-500"><Layers className="h-3.5 w-3.5" /> Layers:</span>
-          {activeLayerTypes.map((layer) => (
-            <button key={layer.id} type="button" onClick={() => toggleAllLayer(layer.id)} className={`flex items-center gap-1.5 text-[11px] font-medium transition ${DAYS.some((day) => schedule.days[day]?.layers?.[layer.id]?.enabled) ? 'text-zinc-300' : 'text-zinc-700'}`}>
-              <span className={`h-2.5 w-2.5 rounded-full bg-gradient-to-r ${layer.gradient} ${DAYS.some((day) => schedule.days[day]?.layers?.[layer.id]?.enabled) ? '' : 'opacity-30'}`} />{layer.label}
-            </button>
-          ))}
-          <div className="responsive-schedule-snap flex items-center gap-2 text-[11px] text-zinc-500">
-            <span>Snap</span>
-            <SnapDropdown value={snapMinutes} onChange={setSnapMinutes} />
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <button type="button" onClick={() => setColorblindMode((current) => !current)} className={`relative flex h-8 w-8 items-center justify-center rounded-lg border transition ${colorblindMode ? 'border-emerald-300/30 bg-emerald-300/10 text-emerald-200' : 'border-white/[0.07] bg-white/[0.025] text-zinc-500 hover:border-white/[0.14] hover:text-white'}`} aria-label="Colorblind-friendly colors" title="Colorblind-friendly colors">
-            <Eye className="h-4 w-4" />
-            <span className="pointer-events-none absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[conic-gradient(from_90deg,#0072b2,#009e73,#d55e00,#56b4e9,#0072b2)] ring-1 ring-black/30" />
-          </button>
-          <button type="button" onClick={openImportModal} className="flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.025] px-2.5 text-[11px] font-medium text-zinc-500 transition hover:border-white/[0.14] hover:text-white"><FileText className="h-3.5 w-3.5" /> Import</button>
-          <button type="button" onClick={exportSchedule} className="flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.025] px-2.5 text-[11px] font-medium text-zinc-500 transition hover:border-white/[0.14] hover:text-white"><Download className="h-3.5 w-3.5" /> Export</button>
-        </div>
-      </div>
+      <ScheduleToolbar
+        layers={activeLayerTypes.map((layer) => ({
+          ...layer,
+          enabled: DAYS.some((day) => schedule.days[day]?.layers?.[layer.id]?.enabled),
+          onToggle: () => toggleAllLayer(layer.id),
+        }))}
+        snapMinutes={snapMinutes}
+        onSnapChange={setSnapMinutes}
+        colorblindMode={colorblindMode}
+        onColorblindChange={() => setColorblindMode((current) => !current)}
+        onImport={openImportModal}
+        onExport={exportSchedule}
+      />
       <AnimatePresence>
         {importModalOpen ? (
           <ResponsiveDialog
@@ -1097,78 +1199,25 @@ const SettingsScheduleBuilder = ({ value, onChange, outboundLateHoursAccepted, o
         }}
         totals={activeLayerTypes.map((type) => `${type.label}: ${formatWeeklyHours(weeklyTotals[type.id])}`).join(' · ')}
       />}
-      <div className="responsive-schedule-timeline space-y-4 rounded-[22px] border border-white/[0.06] bg-black/20 p-4 sm:p-5">
-        <div className="flex pl-32 pr-12 text-[11px] font-mono text-zinc-600">
-          <div className="relative h-5 flex-1 select-none">{[0, 4, 8, 12, 16, 20, 24].map((hour) => <span key={hour} className="absolute -translate-x-1/2" style={{ left: `${(hour / timelineHours) * 100}%` }}>{formatScheduleTime(hour)}</span>)}</div>
-        </div>
-
-        <div className="space-y-1.5">
-          {DAYS.map((day) => {
-            const dayValue = schedule.days[day];
-            return (
-              <div key={day} className={`group relative flex items-center rounded-xl border px-3 py-2 transition-all duration-200 ${dayValue.enabled ? 'border-white/[0.06] bg-white/[0.018] hover:bg-white/[0.035]' : 'border-transparent bg-black/20 opacity-50 hover:opacity-75'}`}>
-                <div className="flex w-28 shrink-0 items-center gap-2.5">
-                  <button type="button" onClick={() => toggleDay(day)} className={`flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 ${dayValue.enabled ? 'bg-zinc-100/90 shadow-[0_0_10px_rgba(244,244,245,0.16)]' : 'bg-zinc-800'}`} aria-label={`Toggle all schedules for ${day}`}><span className={`block h-3 w-3 rounded-full shadow-md transition-transform duration-200 ${dayValue.enabled ? 'translate-x-3 bg-zinc-900' : 'translate-x-0 bg-white'}`} /></button>
-                  <span className={`text-xs font-semibold uppercase tracking-wider ${dayValue.enabled ? 'text-zinc-200' : 'text-zinc-500'}`}>{day.slice(0, 3)}</span>
-                </div>
-                <div data-settings-schedule-track={day} className="settings-business-schedule-track relative mx-2 flex h-14 min-w-0 flex-1 items-center">
-                  <div className="pointer-events-none absolute inset-0 flex justify-between opacity-10">{Array.from({ length: timelineHours + 1 }).map((_, index) => <span key={index} className="h-full w-px bg-white/40" />)}</div>
-                  <div className="relative flex w-full flex-col gap-1.5 py-1">
-                    {activeLayerTypes.map((layerType) => {
-                      const layer = dayValue.layers[layerType.id];
-                      const left = Math.max(0, Math.min(100, (layer.start / timelineHours) * 100));
-                      const width = Math.max(0, Math.min(100 - left, ((layer.end - layer.start) / timelineHours) * 100));
-                      const barKey = `${day}-${layerType.id}`;
-                      const isActiveBar = drag?.day === day && drag?.layerId === layerType.id;
-                      const isHovered = hoveredBar === barKey;
-                      const isDimmed = drag && !isActiveBar;
-                      return (
-                        <div key={layerType.id} className="settings-business-schedule-row group/bar relative h-2.5 w-full" onMouseEnter={() => setHoveredBar(barKey)} onMouseLeave={() => setHoveredBar(null)}>
-                          <button type="button" onClick={() => toggleLayer(day, layerType.id)} aria-pressed={layer.enabled} aria-label={`${layer.enabled ? 'Disable' : 'Enable'} ${layerType.label} on ${day}`} title={`${layer.enabled ? 'Disable' : 'Enable'} ${layerType.label}`} className={`absolute inset-y-0 left-0 right-0 overflow-hidden rounded-full border text-left transition ${layer.enabled ? 'border-white/[0.05] bg-white/[0.05]' : 'border-white/[0.03] bg-white/[0.02] opacity-60 hover:opacity-100'}`} />
-                          <div className={`settings-business-schedule-bar absolute inset-y-0 select-none rounded-full bg-gradient-to-r ${layerType.gradient} transition-all duration-75 ${layer.enabled ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer grayscale'} ${isActiveBar ? 'z-20 scale-y-110 ring-2 ring-white/50' : 'z-10'} ${isDimmed ? 'opacity-30' : layer.enabled ? 'opacity-100' : 'opacity-25'} ${isHovered && layer.enabled ? 'brightness-125 shadow-lg' : ''}`} style={{ left: `${left}%`, width: `${width}%`, boxShadow: isActiveBar || (isHovered && layer.enabled) ? layerType.glow : 'none' }} onClick={() => { if (!layer.enabled) toggleLayer(day, layerType.id); }} onPointerDown={(event) => handlePointerDown(event, day, layerType.id, 'center')}>
-                              <button type="button" aria-label={`Move ${layerType.label} start`} onPointerDown={(event) => { event.stopPropagation(); handlePointerDown(event, day, layerType.id, 'left'); }} className="settings-business-schedule-handle absolute left-0 top-1/2 z-30 flex h-4 w-3 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize items-center justify-center rounded-full bg-white opacity-0 shadow-md transition-all hover:scale-125 group-hover/bar:opacity-100"><span className="h-2 w-0.5 rounded-full bg-zinc-600" /></button>
-                              <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-30"><span className="h-0.5 w-4 rounded-full bg-white/60" /></div>
-                              <button type="button" aria-label={`Move ${layerType.label} end`} onPointerDown={(event) => { event.stopPropagation(); handlePointerDown(event, day, layerType.id, 'right'); }} className="settings-business-schedule-handle absolute right-0 top-1/2 z-30 flex h-4 w-3 translate-x-1/2 -translate-y-1/2 cursor-ew-resize items-center justify-center rounded-full bg-white opacity-0 shadow-md transition-all hover:scale-125 group-hover/bar:opacity-100"><span className="h-2 w-0.5 rounded-full bg-zinc-600" /></button>
-                            </div>
-                          {layer.enabled && (isHovered || isActiveBar) ? (
-                            <div className="pointer-events-none absolute -top-7 z-30 -translate-x-1/2 whitespace-nowrap rounded-md border border-white/[0.08] bg-[#111] px-2 py-0.5 font-mono text-[11px] text-zinc-100 shadow-2xl" style={{ left: `${Math.min(92, Math.max(8, left + (width / 2)))}%` }}>
-                              <span className="mr-1.5 inline-block h-2 w-2 rounded-full align-middle" style={{ backgroundColor: layerType.color }} />
-                              <span className="font-semibold text-white">{formatScheduleTime(layer.start)}</span>
-                              <span className="px-1 text-zinc-500">-</span>
-                              <span className="font-semibold text-white">{formatScheduleTime(layer.end)}</span>
-                              <span className="ml-1.5 rounded bg-white/10 px-1 text-[10px] text-zinc-400">{formatScheduleDuration(layer.end - layer.start)}</span>
-                            </div>
-                          ) : null}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-                <div className="settings-business-schedule-copy flex w-10 shrink-0 justify-end opacity-0 transition-opacity group-hover:opacity-100">
-                  <button type="button" onClick={() => copyDay(day)} className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-500 transition hover:bg-white/10 hover:text-white" aria-label={`Copy ${day} schedule to all days`}><Copy className="h-3.5 w-3.5" /></button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-        <div className="flex min-h-[48px] items-center justify-between gap-4 rounded-2xl border border-white/[0.06] bg-white/[0.018] px-4 text-[11px] text-zinc-500">
-          <div className="flex flex-wrap items-center gap-4">
-            {activeLayerTypes.map((layer) => (
-              <span key={layer.id} className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: layer.color }} />
-                <span>{layer.label.replace(' Hours', '')}: <strong className="ml-1 text-white">{formatWeeklyHours(weeklyTotals[layer.id])}</strong></span>
-              </span>
-            ))}
-          </div>
-        </div>
-      </div>
+      <ScheduleTimeline
+        dayEnabled={(day) => schedule.days[day].enabled}
+        tracksFor={(day) => activeLayerTypes.map((layer) => ({ ...layer, ...schedule.days[day].layers[layer.id] }))}
+        onToggleDay={toggleDay}
+        onToggleTrack={toggleLayer}
+        onCopy={copyDay}
+        onPointerDown={handlePointerDown}
+        drag={drag}
+        hoveredBar={hoveredBar}
+        setHoveredBar={setHoveredBar}
+        totals={activeLayerTypes.map((layer) => ({ label: layer.label.replace(' Hours', ''), color: layer.color, hours: weeklyTotals[layer.id] }))}
+      />
       {notice ? <div className="px-1 text-right text-[10px] text-emerald-300">{notice}</div> : null}
     </div>
   );
 };
 
 const StaffScheduleBuilder = ({ value, onChange, businessHours, acknowledgements = {}, onAcknowledge, escalationsValue, onEscalationsChange, escalationLocked = false, onEscalationBlocked, colorblindMode = false, onColorblindModeChange }) => {
-  const { isCompact, isPhone } = useDashboardViewport();
+  const { isPhone, isCompact } = useDashboardViewport();
   const dragPreviewRef = useRef(null);
   const dragMovedRef = useRef(false);
   const [snapMinutes, setSnapMinutes] = useState(15);
@@ -1433,27 +1482,37 @@ const StaffScheduleBuilder = ({ value, onChange, businessHours, acknowledgements
     }
   };
 
+  const tracksForDay = (day) => [
+    { ...scheduleLayer, enabled: schedule[day].enabled, start: timeToDecimalHour(schedule[day].open, 9), end: timeToDecimalHour(schedule[day].close, 17) },
+    ...(escalationsValue ? [{
+      ...escalationsLayer,
+      enabled: escalationsSchedule[day].enabled,
+      start: timeToDecimalHour(escalationsSchedule[day].open, 9),
+      end: timeToDecimalHour(escalationsSchedule[day].close, 17),
+      locked: escalationLocked,
+    }] : []),
+  ];
+
   return (
-    <div className="space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="flex flex-wrap items-center gap-4">
-          <span className="flex items-center gap-1.5 font-medium text-zinc-500"><CalendarClock className="h-3.5 w-3.5" /> Schedule:</span>
-          <button type="button" onClick={toggleAllStaff} className={`flex items-center gap-1.5 text-[11px] font-medium transition hover:text-white ${DAYS.some((day) => schedule[day]?.enabled) ? 'text-zinc-300' : 'text-zinc-700'}`}><span className={`h-2.5 w-2.5 rounded-full bg-gradient-to-r ${scheduleLayer.gradient} ${DAYS.some((day) => schedule[day]?.enabled) ? '' : 'opacity-30'}`} />Staff Availability</button>
-          {escalationsValue ? <button type="button" onClick={toggleEscalations} className={`flex items-center gap-1.5 text-[11px] font-medium transition hover:text-white ${DAYS.some((day) => escalationsSchedule[day]?.enabled) ? 'text-zinc-300' : 'text-zinc-700'} ${escalationLocked && !DAYS.some((day) => escalationsSchedule[day]?.enabled) ? 'cursor-not-allowed' : ''}`}><span className={`h-2.5 w-2.5 rounded-full bg-gradient-to-r ${escalationsLayer.gradient} ${DAYS.some((day) => escalationsSchedule[day]?.enabled) ? '' : 'opacity-30'}`} />Escalations</button> : null}
-          <div className="responsive-schedule-snap flex items-center gap-2 text-[11px] text-zinc-500">
-            <span>Snap</span>
-            <SnapDropdown value={snapMinutes} onChange={setSnapMinutes} />
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <button type="button" onClick={() => onColorblindModeChange?.(!colorblindMode)} className={`relative flex h-8 w-8 items-center justify-center rounded-lg border transition ${colorblindMode ? 'border-emerald-300/30 bg-emerald-300/10 text-emerald-200' : 'border-white/[0.07] bg-white/[0.025] text-zinc-500 hover:border-white/[0.14] hover:text-white'}`} aria-label="Colorblind-friendly colors" title="Colorblind-friendly colors">
-            <Eye className="h-4 w-4" />
-            <span className="pointer-events-none absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[conic-gradient(from_90deg,#0072b2,#009e73,#8b8b8b,#56b4e9,#0072b2)] ring-1 ring-black/30" />
-          </button>
-          <button type="button" onClick={openImportModal} className="flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.025] px-2.5 text-[11px] font-medium text-zinc-500 transition hover:border-white/[0.14] hover:text-white"><FileText className="h-3.5 w-3.5" /> Import</button>
-          <button type="button" onClick={exportSchedule} className="flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.025] px-2.5 text-[11px] font-medium text-zinc-500 transition hover:border-white/[0.14] hover:text-white"><Download className="h-3.5 w-3.5" /> Export</button>
-        </div>
-      </div>
+    <div className="settings-staff-schedule space-y-2.5">
+      <ScheduleToolbar
+        staffLayout={!isCompact || isPhone}
+        layers={[
+          { ...scheduleLayer, enabled: DAYS.some((day) => schedule[day]?.enabled), onToggle: toggleAllStaff },
+          ...(escalationsValue ? [{
+            ...escalationsLayer,
+            enabled: DAYS.some((day) => escalationsSchedule[day]?.enabled),
+            blocked: escalationLocked && !DAYS.some((day) => escalationsSchedule[day]?.enabled),
+            onToggle: toggleEscalations,
+          }] : []),
+        ]}
+        snapMinutes={snapMinutes}
+        onSnapChange={setSnapMinutes}
+        colorblindMode={colorblindMode}
+        onColorblindChange={() => onColorblindModeChange?.(!colorblindMode)}
+        onImport={openImportModal}
+        onExport={exportSchedule}
+      />
       <AnimatePresence>
         {importModalOpen ? (
           <ResponsiveDialog
@@ -1492,12 +1551,9 @@ const StaffScheduleBuilder = ({ value, onChange, businessHours, acknowledgements
         ) : null}
       </AnimatePresence>
 
-      {isCompact && <MobileSchedule days={DAYS}
-        dayEnabled={isPhone ? (day) => Boolean(schedule[day]?.enabled || (escalationsValue && escalationsSchedule[day]?.enabled)) : undefined}
-        tracksFor={(day) => [
-          { ...scheduleLayer, enabled: schedule[day].enabled, start: timeToDecimalHour(schedule[day].open, 9), end: timeToDecimalHour(schedule[day].close, 17) },
-          ...(escalationsValue ? [{ ...escalationsLayer, enabled: escalationsSchedule[day].enabled, start: timeToDecimalHour(escalationsSchedule[day].open, 9), end: timeToDecimalHour(escalationsSchedule[day].close, 17), locked: escalationLocked }] : []),
-        ]}
+      {isPhone && <MobileSchedule days={DAYS}
+        dayEnabled={(day) => Boolean(schedule[day]?.enabled || (escalationsValue && escalationsSchedule[day]?.enabled))}
+        tracksFor={tracksForDay}
         onToggleDay={toggleDayTracks} onToggleTrack={(day, track) => toggleTrack(track, day)} onCopy={copyDay}
         onRange={(day, track, start, end) => {
           const source = track === 'escalations' ? escalationsSchedule : schedule;
@@ -1514,82 +1570,28 @@ const StaffScheduleBuilder = ({ value, onChange, businessHours, acknowledgements
         }}
         totals={`Staff: ${formatWeeklyHours(weeklyHours)}${escalationsValue ? ` · Escalations: ${formatWeeklyHours(weeklyEscalationsHours)}` : ''}`}
       />}
-      <div className="responsive-schedule-timeline space-y-4 rounded-[22px] border border-white/[0.06] bg-black/20 p-4 sm:p-5">
-        <div className="flex pl-24 pr-12 text-[11px] font-mono text-zinc-600">
-          <div className="relative h-5 flex-1 select-none">{[0, 4, 8, 12, 16, 20, 24].map((hour) => <span key={hour} className="absolute -translate-x-1/2" style={{ left: `${(hour / timelineHours) * 100}%` }}>{formatScheduleTime(hour)}</span>)}</div>
-        </div>
-
-        <div className="space-y-1.5">
-          {DAYS.map((day) => {
-            const dayValue = schedule[day];
-            const dayRowEnabled = dayValue.enabled || Boolean(escalationsValue && escalationsSchedule[day]?.enabled);
-            return (
-              <div key={day} className={`group relative flex items-center rounded-xl border px-3 py-2 transition-all duration-200 ${dayRowEnabled ? 'border-white/[0.06] bg-white/[0.018] hover:bg-white/[0.035]' : 'border-transparent bg-black/20 opacity-50 hover:opacity-75'}`}>
-                <div className="flex w-20 shrink-0 items-center gap-2.5">
-                  <button type="button" onClick={() => toggleDayTracks(day)} className={`flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 ${dayRowEnabled ? 'bg-zinc-100/90 shadow-[0_0_10px_rgba(244,244,245,0.16)]' : 'bg-zinc-800'}`} aria-label={`Toggle all schedules for ${day}`}><span className={`block h-3 w-3 rounded-full shadow-md transition-transform duration-200 ${dayRowEnabled ? 'translate-x-3 bg-zinc-900' : 'translate-x-0 bg-white'}`} /></button>
-                  <span className={`text-xs font-semibold uppercase tracking-wider ${dayRowEnabled ? 'text-zinc-200' : 'text-zinc-500'}`}>{day.slice(0, 3)}</span>
-                </div>
-                <div data-staff-schedule-track={day} className="relative mx-2 flex h-10 min-w-0 flex-1 items-center">
-                  <div className="pointer-events-none absolute inset-0 flex justify-between opacity-10">{Array.from({ length: timelineHours + 1 }).map((_, index) => <span key={index} className="h-full w-px bg-white/40" />)}</div>
-                  <div className="relative flex w-full flex-col gap-1.5 py-1">
-                    {[
-                      { id: 'staff', track: 'staff', label: 'Staff Availability', dayValue, layer: scheduleLayer, toggle: () => toggleDay(day) },
-                      ...(escalationsValue ? [{ id: 'escalations', track: 'escalations', label: 'Escalations', dayValue: escalationsSchedule[day], layer: escalationsLayer, toggle: () => toggleEscalationsDay(day) }] : []),
-                    ].map((trackConfig) => {
-                      const trackDay = trackConfig.dayValue;
-                      const trackStart = timeToDecimalHour(trackDay.open, 9);
-                      const trackEnd = timeToDecimalHour(trackDay.close, 17);
-                      const trackLeft = Math.max(0, Math.min(100, (trackStart / timelineHours) * 100));
-                      const trackWidth = Math.max(0, Math.min(100 - trackLeft, ((trackEnd - trackStart) / timelineHours) * 100));
-                      const trackKey = `${trackConfig.id}-${day}`;
-                      const trackActive = drag?.day === day && drag?.track === trackConfig.track;
-                      const trackHovered = hoveredBar === trackKey;
-                      const trackDimmed = drag && !trackActive;
-                      return (
-                        <div key={trackConfig.id} className="group/bar relative h-2.5 w-full" onMouseEnter={() => setHoveredBar(trackKey)} onMouseLeave={() => setHoveredBar(null)}>
-                          <button type="button" onClick={trackConfig.toggle} aria-pressed={trackDay.enabled} aria-label={`${trackDay.enabled ? 'Disable' : 'Enable'} ${trackConfig.label} on ${day}`} title={`${trackDay.enabled ? 'Disable' : 'Enable'} ${trackConfig.label}`} className={`absolute inset-y-0 left-0 right-0 overflow-hidden rounded-full border text-left transition ${trackDay.enabled ? 'border-white/[0.05] bg-white/[0.05]' : 'border-white/[0.03] bg-white/[0.02] opacity-60 hover:opacity-100'}`} />
-                          <div
-                            className={`absolute inset-y-0 select-none rounded-full bg-gradient-to-r ${trackConfig.layer.gradient} transition-all duration-75 ${trackDay.enabled ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer grayscale'} ${trackActive ? 'z-20 scale-y-110 ring-2 ring-white/50' : 'z-10'} ${trackDimmed ? 'opacity-30' : trackDay.enabled ? 'opacity-100' : 'opacity-25'} ${trackHovered && trackDay.enabled ? 'brightness-125 shadow-lg' : ''}`}
-                            style={{ left: `${trackLeft}%`, width: `${trackWidth}%`, boxShadow: trackActive || (trackHovered && trackDay.enabled) ? trackConfig.layer.glow : 'none' }}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              if (!trackDay.enabled) toggleTrack(trackConfig.track, day);
-                            }}
-                            onPointerDown={(event) => handlePointerDown(event, day, 'center', trackConfig.track)}
-                          >
-                            <button type="button" aria-label={`Move ${day} ${trackConfig.label} start`} onPointerDown={(event) => { event.stopPropagation(); handlePointerDown(event, day, 'left', trackConfig.track); }} className="absolute left-0 top-1/2 z-30 flex h-4 w-3 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize items-center justify-center rounded-full bg-white opacity-0 shadow-md transition-all hover:scale-125 group-hover/bar:opacity-100"><span className="h-2 w-0.5 rounded-full bg-zinc-600" /></button>
-                            <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-30"><span className="h-0.5 w-4 rounded-full bg-white/60" /></div>
-                            <button type="button" aria-label={`Move ${day} ${trackConfig.label} end`} onPointerDown={(event) => { event.stopPropagation(); handlePointerDown(event, day, 'right', trackConfig.track); }} className="absolute right-0 top-1/2 z-30 flex h-4 w-3 translate-x-1/2 -translate-y-1/2 cursor-ew-resize items-center justify-center rounded-full bg-white opacity-0 shadow-md transition-all hover:scale-125 group-hover/bar:opacity-100"><span className="h-2 w-0.5 rounded-full bg-zinc-600" /></button>
-                          </div>
-                          {trackDay.enabled && (trackHovered || trackActive) ? (
-                            <div className="pointer-events-none absolute -top-7 z-30 -translate-x-1/2 whitespace-nowrap rounded-md border border-white/[0.08] bg-[#111] px-2 py-0.5 font-mono text-[11px] text-zinc-100 shadow-2xl" style={{ left: `${Math.min(92, Math.max(8, trackLeft + (trackWidth / 2)))}%` }}>
-                              <span className="mr-1.5 inline-block h-2 w-2 rounded-full align-middle" style={{ backgroundColor: trackConfig.layer.color }} />
-                              <span className="font-semibold text-white">{formatScheduleTime(trackStart)}</span>
-                              <span className="px-1 text-zinc-500">-</span>
-                              <span className="font-semibold text-white">{formatScheduleTime(trackEnd)}</span>
-                              {trackConfig.track === 'staff' ? <span className="ml-1.5 rounded bg-white/10 px-1 text-[10px] text-zinc-400">{formatScheduleDuration(trackEnd - trackStart)}</span> : null}
-                            </div>
-                          ) : null}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-                <div className="flex w-10 shrink-0 justify-end opacity-0 transition-opacity group-hover:opacity-100">
-                  <button type="button" onClick={() => { copyDay(day); const source = escalationsSchedule[day]; onEscalationsChange?.(Object.fromEntries(DAYS.map((copyDayName) => [copyDayName, { ...escalationsSchedule[copyDayName], ...source }]))); }} className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-500 transition hover:bg-white/10 hover:text-white" aria-label={`Copy ${day} schedule to all days`}><Copy className="h-3.5 w-3.5" /></button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-        <div className="flex min-h-[48px] items-center justify-between gap-4 rounded-2xl border border-white/[0.06] bg-white/[0.018] px-4 text-[11px] text-zinc-500">
-          <div className="flex flex-wrap items-center gap-4">
-            <span className="font-semibold text-zinc-400">Weekly Coverage: <strong className="ml-1 text-white">{formatWeeklyHours(weeklyHours)}</strong></span>
-            <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: scheduleLayer.color }} />Staff Availability: <strong className="ml-1 text-white">{formatWeeklyHours(weeklyHours)}</strong></span>
-            {escalationsValue ? <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: escalationsLayer.color }} />Escalations: <strong className="ml-1 text-white">{formatWeeklyHours(weeklyEscalationsHours)}</strong></span> : null}
-          </div>
-        </div>
-      </div>
+      <ScheduleTimeline
+        staff
+        compactLabels={!isCompact}
+        dayEnabled={(day) => Boolean(schedule[day].enabled || (escalationsValue && escalationsSchedule[day]?.enabled))}
+        tracksFor={tracksForDay}
+        onToggleDay={toggleDayTracks}
+        onToggleTrack={(day, track) => toggleTrack(track, day)}
+        onCopy={(day) => {
+          copyDay(day);
+          const source = escalationsSchedule[day];
+          onEscalationsChange?.(Object.fromEntries(DAYS.map((copyDayName) => [copyDayName, { ...escalationsSchedule[copyDayName], ...source }])));
+        }}
+        onPointerDown={(event, day, track, handle) => handlePointerDown(event, day, handle, track)}
+        drag={drag}
+        hoveredBar={hoveredBar}
+        setHoveredBar={setHoveredBar}
+        totals={[
+          ...(!isCompact ? [{ label: 'Weekly Coverage', hours: weeklyHours }] : []),
+          { label: scheduleLayer.label, color: scheduleLayer.color, hours: weeklyHours },
+          ...(escalationsValue ? [{ label: escalationsLayer.label, color: escalationsLayer.color, hours: weeklyEscalationsHours }] : []),
+        ]}
+      />
       {notice ? <div className="px-1 text-right text-[10px] text-emerald-300">{notice}</div> : null}
       <AnimatePresence>
         {outsideHoursNotice ? (
