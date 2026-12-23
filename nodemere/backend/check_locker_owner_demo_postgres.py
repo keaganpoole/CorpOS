@@ -18,8 +18,11 @@ def exercise(cur, scalar, rejected, act, owner, rep, viewer, connect):
     """)
     migration=Path(__file__).parents[1]/'sql/2026_12_23_locker_owner_demo_access.sql'
     cur.execute(migration.read_text(encoding='utf-8'))
+    cur.execute("create unique index one_active_workforce_business on public.business_memberships(user_id) where status='active'")
+    cur.execute((migration.parent/'2026_12_23_locker_owner_membership_exception.sql').read_text(encoding='utf-8-sig'))
     assert scalar('select business_id from nodemere_workforce_session(%s)',(owner,))==2
-    cur.execute("insert into business_memberships(user_id,business_id,role,status) values(%s,1,'OWNER','active')",(owner,))
+    rejected('postgres',f"insert into business_memberships(user_id,business_id,role,status) values('{owner}',1,'OWNER','active')")
+    cur.execute("insert into business_memberships(user_id,business_id,role,status,locker_demo_owner) values(%s,1,'OWNER','active',true)",(owner,))
     assert scalar('select business_id from nodemere_workforce_session(%s)',(owner,))==1
     assert scalar('select active_membership_count from nodemere_workforce_session(%s)',(owner,))==1
     assert scalar('select owner_id from nodemere_workforce_session(%s)',(owner,))==rep
@@ -43,8 +46,10 @@ def exercise(cur, scalar, rejected, act, owner, rep, viewer, connect):
     assert ready and ready['stage']=='ready',ready
     listing=scalar("select nodemere_demo_snapshot(%s,'list')",(owner,))
     assert listing['role']=='owner'
-    cur.execute("insert into business_memberships(user_id,business_id,role,status) values(%s,1,'MANAGER','active'),(%s,2,'MANAGER','active')",(viewer,viewer))
-    assert scalar('select active_membership_count from nodemere_workforce_session(%s)',(viewer,))==2
+    cur.execute("insert into business_memberships(user_id,business_id,role,status) values(%s,2,'MANAGER','active')",(viewer,))
+    rejected('postgres',f"insert into business_memberships(user_id,business_id,role,status) values('{viewer}',1,'MANAGER','active')")
+    rejected('postgres',f"insert into business_memberships(user_id,business_id,role,status,locker_demo_owner) values('{viewer}',1,'OWNER','active',true)")
+    assert scalar('select active_membership_count from nodemere_workforce_session(%s)',(viewer,))==1
     assert scalar('select nodemere_private.locker_demo_workspace(%s)',(viewer,)) is None
     print('PASS: dual owner session, demo-only RLS, Locker reset and preparation, unchanged rep and ordinary memberships')
 
