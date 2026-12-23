@@ -6,7 +6,7 @@ import pytest
 
 from backend.demo_research import ResearchEngine, ResearchStopped, grounded, research_demo
 from backend.demo_research_facts import Fact, ResearchTarget, SuppliedFact, Evidence, match_listing, listing, price_value, duration_value
-from backend.demo_research_providers import MapsProvider, OpenAIExtractor, ResearchCache
+from backend.demo_research_providers import MapsProvider, OpenRouterExtractor, RESEARCH_PRESET, RESEARCH_WORKSPACE, ResearchCache
 from backend.demo_research_web import (PublicWeb, RobotsPolicy, Page, SourceError, canonical,
                                        domain, public_addresses, pdf_text)
 
@@ -52,7 +52,7 @@ class Extractor:
                 facts.append(observed_fact("policies", "", "cancellation", line, line))
             elif line.startswith("Shampoo"):
                 facts.append(observed_fact("services", "Shampoo", "price", "$30", line))
-        return facts, {"provider": "openai", "status": "completed", "usage": {"input_tokens": 10}}
+        return facts, {"provider": "openrouter", "status": "stop", "usage": {"input_tokens": 10}}
 
 
 def fixture():
@@ -263,17 +263,56 @@ def test_maps_run_receipt_and_cache():
 
 def test_extraction_provider_contract_and_duplicate_cache():
     fact = observed_fact("services", "Haircut", "price", "$50", "Haircut $50")
-    message = {"status": "completed", "id": "response", "usage": {"input_tokens": 20},
-               "output": [{"type": "message", "content": [{"type": "output_text", "text": json.dumps(
-                   {"facts": [fact.model_dump()]})}]}]}
+    message = {"id": "response", "model": "test/routed-model", "usage": {"prompt_tokens": 20, "completion_tokens": 10},
+               "choices": [{"finish_reason": "stop", "message": {"content": json.dumps(
+                   {"facts": [fact.model_dump()]})}}]}
     http = Mock()
+    http.get.return_value = SimpleNamespace(status_code=200, json=lambda: {"data": {"workspace_id": RESEARCH_WORKSPACE}})
     http.post.return_value = SimpleNamespace(status_code=200, json=lambda: message)
-    provider = OpenAIExtractor(token="synthetic", http=http, cache=ResearchCache())
+    provider = OpenRouterExtractor(token="synthetic", http=http, cache=ResearchCache())
     values, receipt = provider.extract(TARGET.model_dump(), "Haircut $50", lambda: None)
     assert values == [fact] and receipt["usage"]["input_tokens"] == 20
-    assert http.post.call_args.kwargs["json"]["text"]["format"]["strict"] is True
+    assert receipt["usage"]["output_tokens"] == 10 and receipt["model"] == "test/routed-model"
+    request = http.post.call_args.kwargs["json"]
+    assert request["model"] == RESEARCH_PRESET
+    assert request["response_format"]["json_schema"]["strict"] is True
+    assert request["messages"][0]["role"] == "system" and "source text only" in request["messages"][0]["content"]
+    assert http.post.call_args.args[0] == "https://openrouter.ai/api/v1/chat/completions"
     assert provider.extract(TARGET.model_dump(), "Haircut $50", lambda: None)[1]["cached"]
     http.post.assert_called_once()
+    http.get.assert_called_once()
+
+
+def test_extraction_requires_dedicated_workspace_key(monkeypatch):
+    monkeypatch.delenv("NODEMERE_DEMO_OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "unrelated-key")
+    http = Mock()
+    provider = OpenRouterExtractor(http=http, cache=ResearchCache())
+    with pytest.raises(SourceError, match="not configured"):
+        provider.extract(TARGET.model_dump(), "Haircut $50", lambda: None)
+    http.get.assert_not_called()
+    http.post.assert_not_called()
+    http.get.return_value = SimpleNamespace(status_code=200, json=lambda: {"data": {"workspace_id": "another"}})
+    provider = OpenRouterExtractor(token="wrong-workspace", http=http, cache=ResearchCache())
+    with pytest.raises(SourceError, match="does not verify"):
+        provider.extract(TARGET.model_dump(), "Haircut $50", lambda: None)
+    http.post.assert_not_called()
+
+
+def test_openrouter_incomplete_or_invalid_result_is_not_cached():
+    http = Mock()
+    http.get.return_value = SimpleNamespace(status_code=200, json=lambda: {"data": {"workspace_id": RESEARCH_WORKSPACE}})
+    http.post.side_effect = [
+        SimpleNamespace(status_code=200, json=lambda: {"choices": [{"finish_reason": "length",
+            "message": {"content": "{}"}}], "usage": {"prompt_tokens": 15}}),
+        SimpleNamespace(status_code=200, json=lambda: {"choices": [{"finish_reason": "stop",
+            "message": {"content": '{"facts":[{"wrong":"field"}]}'}}]}),
+    ]
+    provider = OpenRouterExtractor(token="synthetic", http=http, cache=ResearchCache())
+    for _ in range(2):
+        facts, receipt = provider.extract(TARGET.model_dump(), "Haircut $50", lambda: None)
+        assert facts is None and not receipt["cached"]
+    assert http.post.call_count == 2
 
 
 def test_pdf_menu_and_hours_normalization():

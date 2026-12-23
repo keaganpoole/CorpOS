@@ -12,7 +12,7 @@ from urllib.parse import urljoin, urlsplit
 
 from .demo_research_facts import (Evidence, Fact, ResearchTarget, SuppliedFact, FIELDS,
                                   folded, match_listing, phone_key, street_key)
-from .demo_research_providers import MapsProvider, OpenAIExtractor, ProviderFailure, SOURCE_CACHE, cache_key
+from .demo_research_providers import MapsProvider, OpenRouterExtractor, ProviderFailure, SOURCE_CACHE, cache_key
 from .demo_research_web import (Page, PublicWeb, SourceError, booking_platform, canonical,
                                domain, observed_now, sitemap_links)
 
@@ -139,7 +139,7 @@ class ResearchEngine:
     def __init__(self, *, maps=None, extractor=None, web=None, cache=SOURCE_CACHE,
                  max_pages=150, max_sitemaps=12, max_chunks=160, max_seconds=900, guard=lambda: None):
         self.maps = maps or MapsProvider()
-        self.extractor = extractor or OpenAIExtractor()
+        self.extractor = extractor or OpenRouterExtractor()
         self.web = web or PublicWeb()
         self.cache = cache
         self.max_pages, self.max_sitemaps, self.max_chunks = max_pages, max_sitemaps, max_chunks
@@ -523,7 +523,7 @@ class ResearchEngine:
                     usage["maps_cost_usd"] += receipt["usage_usd"]
                 else:
                     usage["maps_cost_unknown"] += 1
-            elif receipt["provider"] == "openai":
+            elif receipt["provider"] in {"openrouter", "openai"}:
                 usage["extraction_requests"] += 1
                 if not receipt.get("usage"):
                     usage["extraction_usage_unknown"] += 1

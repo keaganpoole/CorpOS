@@ -14,7 +14,8 @@ from .demo_research_facts import Fact, FIELDS, listing
 from .demo_research_web import SourceError, observed_now
 
 MAPS_ACTOR = "compass~crawler-google-places"
-MODEL = "gpt-6.1-terra"
+RESEARCH_PRESET = "@preset/business-scraper"
+RESEARCH_WORKSPACE = "9c67eb1a-9aa8-48ce-8544-6a6b33c8258f"
 
 
 class ProviderFailure(SourceError):
@@ -168,52 +169,74 @@ No reviews, prospect scoring, recruitment, owner prospecting, customer records o
 private contact details. No guesses, transformations, or invented business information."""
 
 
-class OpenAIExtractor:
-    def __init__(self, token=None, model=None, http=None, cache=SOURCE_CACHE):
-        self.token = token or os.getenv("OPENAI_API_KEY")
-        self.model = model or os.getenv("NODEMERE_DEMO_RESEARCH_MODEL", MODEL)
+class OpenRouterExtractor:
+    def __init__(self, token=None, http=None, cache=SOURCE_CACHE):
+        self.token = token or os.getenv("NODEMERE_DEMO_OPENROUTER_API_KEY")
+        self.preset = RESEARCH_PRESET
         self.http = http or requests.Session()
         self.cache = cache
+        self.workspace_verified = False
+
+    def verify_workspace(self, guard):
+        if not self.token:
+            raise SourceError("Nodemere workspace OpenRouter key is not configured")
+        if self.workspace_verified:
+            return
+        guard()
+        try:
+            response = self.http.get("https://openrouter.ai/api/v1/key",
+                headers={"Authorization": "Bearer " + self.token}, timeout=15, allow_redirects=False)
+            if response.status_code != 200 or response.json().get("data", {}).get("workspace_id") != RESEARCH_WORKSPACE:
+                raise SourceError("OpenRouter key does not verify against the Nodemere research workspace")
+        except (requests.RequestException, ValueError, TypeError, AttributeError):
+            raise SourceError("OpenRouter workspace verification failed") from None
+        self.workspace_verified = True
 
     def extract(self, target, text, guard):
-        if not self.token:
-            raise SourceError("OpenAI extraction is not configured")
+        self.verify_workspace(guard)
         target_identity = {k: v for k, v in target.items() if k != "supplied"}
         inventory = {k: sorted(v) for k, v in FIELDS.items()}
         # The input is scoped public text. Supplied rep notes never enter this shared cache.
         data = {"location": target_identity, "inventory": inventory, "source_text": text}
-        key = cache_key("extract-v2", {"model": self.model, "data": data})
+        key = cache_key("extract-openrouter-v1", {"workspace": RESEARCH_WORKSPACE, "preset": self.preset, "data": data})
 
         def run():
             guard()
             try:
-                response = self.http.post("https://api.openai.com/v1/responses",
+                response = self.http.post("https://openrouter.ai/api/v1/chat/completions",
                     headers={"Authorization": "Bearer " + self.token},
-                    json={"model": self.model, "store": False,
-                          "instructions": INSTRUCTIONS, "input": json.dumps(data, ensure_ascii=False),
-                          "max_output_tokens": 12000,
-                          "text": {"format": {"type": "json_schema", "name": "demo_facts", "strict": True,
-                                              "schema": Extracted.model_json_schema()}}},
+                    json={"model": self.preset, "stream": False,
+                          "messages": [{"role": "system", "content": INSTRUCTIONS},
+                                       {"role": "user", "content": json.dumps(data, ensure_ascii=False)}],
+                          "max_tokens": 12000,
+                          "response_format": {"type": "json_schema", "json_schema": {
+                              "name": "demo_facts", "strict": True, "schema": Extracted.model_json_schema()}}},
                     timeout=110, allow_redirects=False)
                 if not 200 <= response.status_code < 300:
-                    raise SourceError(f"OpenAI extraction HTTP {response.status_code}")
+                    raise SourceError(f"OpenRouter extraction HTTP {response.status_code}")
                 result = response.json()
-                receipt = {"provider": "openai", "model": self.model, "response_id": result.get("id"),
-                           "status": result.get("status"), "usage": result.get("usage")}
-                if result.get("status") != "completed":
+                choices = result.get("choices") or []
+                choice = choices[0] if len(choices) == 1 else {}
+                usage = result.get("usage")
+                if isinstance(usage, dict):
+                    usage = {**usage, "input_tokens": usage.get("prompt_tokens"),
+                             "output_tokens": usage.get("completion_tokens")}
+                receipt = {"provider": "openrouter", "preset": self.preset, "model": result.get("model"),
+                           "response_id": result.get("id"), "status": choice.get("finish_reason"),
+                           "usage": usage}
+                if result.get("error") or choice.get("finish_reason") != "stop":
                     return None, receipt
-                content = [item["text"] for message in result.get("output", []) if message.get("type") == "message"
-                           for item in message.get("content", []) if item.get("type") == "output_text"]
-                if len(content) != 1:
+                content = (choice.get("message") or {}).get("content")
+                if not isinstance(content, str) or not content.strip():
                     return None, receipt
                 try:
-                    facts = Extracted.model_validate_json(content[0]).facts
+                    facts = Extracted.model_validate_json(content).facts
                 except ValueError:
                     return None, receipt
                 return facts, receipt
-            except (SourceError, requests.RequestException, ValueError, TypeError, KeyError) as error:
-                message = str(error) if isinstance(error, SourceError) else "OpenAI extraction request failed"
-                raise ProviderFailure(message, {"provider": "openai", "model": self.model, "status": "unconfirmed",
+            except (SourceError, requests.RequestException, ValueError, TypeError, KeyError, AttributeError) as error:
+                message = str(error) if isinstance(error, SourceError) else "OpenRouter extraction request failed"
+                raise ProviderFailure(message, {"provider": "openrouter", "preset": self.preset, "status": "unconfirmed",
                     "usage": None, "cached": False}) from None
 
         class Incomplete(Exception):
