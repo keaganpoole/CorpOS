@@ -1,0 +1,555 @@
+"""Phase 2: evidence-based research for a single prospect.
+
+The production entry point accepts only a claimed demo generation. The research
+result is data for subsequent phases, and never writes business records.
+"""
+from collections import deque
+import hashlib
+import json
+import re
+import time
+from urllib.parse import urljoin, urlsplit
+
+from .demo_research_facts import (Evidence, Fact, ResearchTarget, SuppliedFact, FIELDS,
+                                  folded, match_listing, phone_key, street_key)
+from .demo_research_providers import MapsProvider, OpenAIExtractor, ProviderFailure, SOURCE_CACHE, cache_key
+from .demo_research_web import (Page, PublicWeb, SourceError, booking_platform, canonical,
+                               domain, observed_now, sitemap_links)
+
+RELEVANT = re.compile(r"servic|pric|menu|treat|team|staff|stylist|artist|provider|about|contact|location|hours|"
+                      r"polic|faq|book|appoint|salon|specialt|hair|color|colour|nail|spa|facial|lash|brow|"
+                      r"massage|cut|wax|consult|extension|bridal|our.story|meet|portfolio|barber", re.I)
+BOOKING_LABEL = re.compile(r"\b(book(?:ing)?|schedule|appointments?)\b", re.I)
+EXCLUDED = re.compile(r"(?:^|[/_.-])(?:cart|checkout|login|logout|sign[-_]?in|register|account|payment|"
+                      r"subscribe|unsubscribe|reserve|confirm|cancel|reschedule|careers?|jobs?|reviews?|"
+                      r"testimonials?|blog|news|shop|products?|gift[-_]?card|privacy|cookies?|admin|api)"
+                      r"(?:$|[/_.-])", re.I)
+ARCHIVE = re.compile(r"/(?:20\d{2}/\d{1,2}/|(?:post|category|tag|author|news|blog|archive)(?:-sitemap|/))"
+                     r"|(?:^|[-/])(?:covid|pandemic|catwalk|press-release|event-recap)(?:[-/]|$)", re.I)
+FILE = re.compile(r"\.(?:jpg|jpeg|png|gif|webp|svg|ico|css|js|zip|mp[34]|woff2?)$", re.I)
+DOCUMENT = re.compile(r"\.docx?$", re.I)
+SENSITIVE_QUERY = re.compile(r"(?:^|[?&])(?:token|session|key|password|auth|signature|email|customer|patient|"
+                             r"appointmentId|order|action|redirect|confirm|cancel|reserve|checkout)[\w-]*=", re.I)
+
+
+class ResearchStopped(Exception):
+    """The shared workspace is no longer reserved for this generation."""
+
+
+class BudgetExceeded(Exception):
+    pass
+
+
+def eligible(url):
+    parsed = urlsplit(url)
+    return not (EXCLUDED.search(parsed.path) or ARCHIVE.search(parsed.path)
+                or FILE.search(parsed.path) or SENSITIVE_QUERY.search("?" + parsed.query))
+
+
+def source(origin, url, observed_at, quote, **extra):
+    return {"origin": origin, "url": url, "observed_at": observed_at, "quote": quote, **extra}
+
+
+def target_matches_page(target, text):
+    """Independent booking-page match requires a name and actual branch anchor."""
+    normalized = folded(text)
+    name = folded(target["name"])
+    street = street_key(target.get("street"))
+    address_match = bool(street and street in street_key(text))
+    phone = phone_key(target.get("phone"))
+    phones = [phone_key(match) for match in re.findall(r"(?:\+?1[ .-]?)?\(?\d{3}\)?[ .-]?\d{3}[ .-]?\d{4}", text)]
+    return bool(name and name in normalized and (address_match or (phone and phone in phones)))
+
+
+def selected_json(value):
+    """Discard reviews, booking availability and unrelated schema metadata."""
+    excluded = {"review", "reviews", "reviewbody", "aggregaterating", "rating", "potentialaction", "image",
+                "photo", "availability", "sameas", "@context"}
+    if isinstance(value, dict):
+        if "review" in str(value.get("@type", "")).lower():
+            return {}
+        return {k: selected_json(v) for k, v in value.items() if k.lower() not in excluded}
+    if isinstance(value, list):
+        return [selected_json(item) for item in value]
+    return value
+
+
+def page_text(page):
+    structured = [json.dumps(selected_json(item), ensure_ascii=False) for item in page.structured]
+    # Preserve independently published short lines and structured catalog text.
+    return "\n".join([page.text, *structured])
+
+
+def slices(text, size=10000):
+    """Overlapping chunks keep price/name pairs near boundaries without dropping text."""
+    start = 0
+    while start < len(text):
+        end = min(start + size, len(text))
+        if end < len(text):
+            boundary = text.rfind("\n", start + size // 2, end)
+            if boundary > start:
+                end = boundary
+        yield text[start:end]
+        if end == len(text):
+            break
+        start = max(start + 1, end - 900)
+
+
+def grounded(fact, text, allow_uncertain, target_anchored=False):
+    def normalize(value):
+        return " ".join(value.split()).casefold()
+    def verbatim(value, excerpt):
+        token = normalize(value)
+        if not token:
+            return None
+        pattern = (r"(?<!\w)" if token[0].isalnum() else "") + re.escape(token)
+        if token[-1].isalnum():
+            pattern += r"(?!\w)"
+        if token[-1].isdigit():
+            pattern += r"(?![.,]\d)"
+        return re.search(pattern, excerpt)
+    quote = normalize(fact.quote)
+    value_match = verbatim(fact.value, quote)
+    if not quote or quote not in normalize(text) or not value_match:
+        return False
+    if fact.field not in FIELDS[fact.area] or fact.scope == "other":
+        return False
+    if not (allow_uncertain or (target_anchored and fact.scope == "target")
+            or (fact.scope == "shared" and re.search(
+                r"\b(?:all|every|both|each) (?:of our )?(?:locations|salons|branches)\b", quote))):
+        return False
+    # Values may be repeated on unrelated menu rows. Require entity/variant
+    # attribution in the supporting excerpt rather than validating price alone.
+    if fact.area in {"services", "staff", "faqs"}:
+        if not verbatim(fact.entity, quote):
+            return False
+    if fact.variant and not verbatim(fact.variant, quote):
+        return False
+    if fact.area == "services" and fact.field == "price":
+        before, after = quote[:value_match.start()], quote[value_match.end():]
+        # A bare number inside a published range or starting price is not a
+        # fixed price. Retain the whole qualifying phrase or leave for review.
+        if (re.search(r"(?:\bfrom|\bstarting(?: at)?|\bto|\d\s*[-–—]|[$€£])\s*$", before)
+                or re.match(r"\s*(?:\+|and up\b|[-–—]\s*[$€£]?\d|to\s*[$€£]?\d)", after)):
+            return False
+    return True
+
+
+class ResearchEngine:
+    def __init__(self, *, maps=None, extractor=None, web=None, cache=SOURCE_CACHE,
+                 max_pages=150, max_sitemaps=12, max_chunks=160, max_seconds=900, guard=lambda: None):
+        self.maps = maps or MapsProvider()
+        self.extractor = extractor or OpenAIExtractor()
+        self.web = web or PublicWeb()
+        self.cache = cache
+        self.max_pages, self.max_sitemaps, self.max_chunks = max_pages, max_sitemaps, max_chunks
+        self.max_seconds = max_seconds
+        self.authority_check = guard
+
+    def research(self, target: ResearchTarget):
+        # Per-run state. The cache retains only public observations, never the
+        # assembled report or supplied information.
+        self.start = time.monotonic()
+        self.attempts, self.receipts, self.questions, self.booking_links = [], [], [], []
+        self.unvisited = []
+        self.facts = Evidence()
+        self.chunk_count = 0
+        self.web.requests = 0
+        self.cutoff = []
+        self.web.guard = self.check
+        self.check()
+        target_data = target.model_dump(exclude={"supplied"})
+        self._add_supplied(target)
+        candidates = []
+        try:
+            rows, receipt = self.maps.lookup(target, self.check)
+            self.receipts.append(receipt)
+            if receipt.get("status") != "SUCCEEDED":
+                self.cutoff.append("Maps run did not succeed")
+            for row in rows:
+                status, matches, conflicts = match_listing(target, row)
+                candidates.append({**row, "match": status, "matches": matches, "conflicts": conflicts})
+        except (SourceError, BudgetExceeded) as error:
+            if isinstance(error, ProviderFailure):
+                self.receipts.append(error.receipt)
+            self.cutoff.append(str(error))
+        verified = [row for row in candidates if row["match"] == "verified"]
+        # Multiple matches on city/state or a possible second branch require an
+        # exact address, phone, or selected listing identifier before crawling.
+        possible = [r for r in candidates if r["match"] == "possible" and "name" in r["matches"]]
+        strong = bool(verified and any(x in verified[0]["matches"] for x in ("place_id", "street", "phone")))
+        ambiguous = len(verified) > 1 or bool(verified and possible and not strong)
+        if ambiguous:
+            self.questions.append({"kind": "identity", "message": "Which exact business location should be researched?",
+                                   "choices": verified + possible})
+            return self.finish(target_data, candidates, "needs_identity")
+        if verified:
+            chosen = verified[0]
+            for key, value in chosen.items():
+                if key in target_data and value and not target_data[key]:
+                    target_data[key] = value
+            self._add_listing(chosen, receipt["observed_at"])
+            website = chosen["website"] or (target.website if target.website_confirmed else "")
+            target_data["other_locations"] = [
+                {k: row[k] for k in ("name", "street", "city", "state", "phone")}
+                for row in candidates if row["place_id"] != chosen["place_id"] and row["street"]
+            ]
+        elif target.website_confirmed and target.website and not any(r["match"] != "unrelated" and
+                "name" in r["matches"] for r in candidates) and (
+                target.single_location_confirmed or (target.city and target.state and (target.street or target.phone))):
+            website = target.website
+        elif target.website_confirmed and target.website and target.place_id and not candidates:
+            website = target.website
+        else:
+            self.questions.append({"kind": "identity", "message": "Confirm the exact location and official website or select its listing ID.",
+                                   "choices": [r for r in candidates if r["match"] != "unrelated"]})
+            return self.finish(target_data, candidates, "needs_identity")
+        if not website:
+            self.questions.append({"kind": "identity", "message": "What is this location's official website?"})
+            return self.finish(target_data, candidates, "partial")
+        try:
+            website = canonical(website if "://" in website else "https://" + website)
+            if not eligible(website):
+                raise SourceError("An official business website or public venue profile is required")
+            target_data["website"] = website
+            if booking_platform(website):
+                self.booking_links.append({"url": website, "linked_from": None,
+                                           "platform": booking_platform(website), "status": "pending"})
+                self._booking_sources(target_data)
+            else:
+                self._crawl(website, target_data)
+        except (SourceError, BudgetExceeded) as error:
+            self.cutoff.append(str(error))
+        self.check_authority()
+        return self.finish(target_data, candidates, "researched")
+
+    def check_authority(self):
+        self.authority_check()
+
+    def check(self):
+        self.check_authority()
+        if time.monotonic() - self.start > self.max_seconds:
+            raise BudgetExceeded("Research time budget reached; coverage is incomplete")
+
+    def _add_supplied(self, target):
+        timestamp = observed_now()
+        for field in ("name", "website", "phone", "street", "city", "state", "zip"):
+            if value := getattr(target, field):
+                fact = SuppliedFact(area="identity", field=field, value=value,
+                                    confirmed=field == "website" and target.website_confirmed)
+                self.facts.add(fact, source("user-confirmed" if fact.confirmed else "user-provided", None, timestamp, value))
+        for fact in target.supplied:
+            self.facts.add(fact, source("user-confirmed" if fact.confirmed else "user-provided", None, timestamp, fact.value))
+
+    def _add_listing(self, row, timestamp):
+        for field in ("name", "website", "phone", "street", "city", "state", "zip", "industry", "timezone"):
+            if value := row.get(field):
+                fact = SuppliedFact(area="identity", field=field, value=value)
+                self.facts.add(fact, source("researched", row["url"], timestamp, value, provider="maps"))
+        for day in row.get("weekly_hours") or []:
+            if isinstance(day, dict) and day.get("day") and day.get("hours"):
+                fact = SuppliedFact(area="operations", entity=str(day["day"]), field="weekly_hours", value=str(day["hours"]))
+                self.facts.add(fact, source("researched", row["url"], timestamp, json.dumps(day), provider="maps"))
+
+    def _fetch(self, url, allowed):
+        self.check()
+        # Recheck source access policy even on a cache hit. The stored response
+        # carries its original observation timestamp and its redirect target.
+        self.web.policy(url)
+        page, cached = self.cache.get_or_load(cache_key("website", url), lambda: self.web.fetch(url, allowed))
+        if not allowed(page.url):
+            raise SourceError("Cached redirect outside verified source")
+        self.web.policy(page.url)
+        return page, cached
+
+    def _sitemaps(self, website, allowed):
+        _, declared = self.web.policy(website)
+        origin = f"{urlsplit(website).scheme}://{urlsplit(website).netloc}"
+        queue = deque(declared or [origin + "/sitemap.xml"])
+        seen, pages = set(), []
+        while queue and len(seen) < self.max_sitemaps:
+            self.check()
+            url = queue.popleft()
+            try:
+                url = canonical(url)
+                if url in seen or not allowed(url):
+                    continue
+                seen.add(url)
+                page, cached = self._fetch(url, allowed)
+                kind, links = sitemap_links(page.body)
+                self.attempts.append({"url": url, "kind": "sitemap", "status": "retrieved", "cached": cached,
+                                      "observed_at": page.observed_at})
+                for link in links:
+                    try:
+                        link = canonical(link)
+                    except SourceError:
+                        continue
+                    if not allowed(link):
+                        continue
+                    if kind == "sitemapindex":
+                        if "page-sitemap" in urlsplit(link).path or RELEVANT.search(urlsplit(link).path):
+                            queue.appendleft(link)
+                        else:
+                            queue.append(link)
+                    elif eligible(link) and RELEVANT.search(urlsplit(link).path):
+                        pages.append(link)
+            except SourceError as error:
+                self.attempts.append({"url": url, "kind": "sitemap", "status": "unavailable", "reason": str(error)})
+        if queue:
+            self.cutoff.append("Sitemap traversal budget reached")
+        return pages
+
+    def _crawl(self, website, target):
+        official_host = domain(website)
+        allowed = lambda url: domain(url) == official_host and eligible(url)
+        queue = deque([(website, True)])
+        sitemap_queue = deque()
+        try:
+            sitemap_queue.extend((url, True) for url in self._sitemaps(website, allowed))
+        except SourceError as error:
+            self.cutoff.append(str(error))
+        seen, bodies, booking = set(), {}, {}
+        while (queue or sitemap_queue) and len(seen) < self.max_pages:
+            self.check()
+            url, hub = (queue if queue else sitemap_queue).popleft()
+            if url in seen or not allowed(url):
+                continue
+            seen.add(url)
+            if DOCUMENT.search(urlsplit(url).path):
+                self.attempts.append({"url": url, "kind": "document", "status": "unavailable",
+                                      "reason": "Document requires manual review"})
+                self.cutoff.append("A linked document requires manual review")
+                continue
+            try:
+                response, cached = self._fetch(url, allowed)
+                seen.add(response.url)
+                page = Page(response.body) if response.content_type != "text/plain" else None
+                text = page_text(page) if page else response.body
+                digest = hashlib.sha256(text.encode()).hexdigest()
+                self.attempts.append({"url": url, "final_url": response.url, "kind": "website",
+                                      "status": "duplicate" if digest in bodies else "retrieved",
+                                      "cached": cached, "observed_at": response.observed_at,
+                                      **({"duplicate_of": bodies[digest]} if digest in bodies else {})})
+                for href, label in (page.links if page else []):
+                    try:
+                        link = canonical(urljoin(response.url, href))
+                    except SourceError:
+                        continue
+                    if not eligible(link):
+                        continue
+                    if (booking_platform(link) or BOOKING_LABEL.search(label)) and domain(link) != official_host:
+                        booking.setdefault(link, response.url)
+                    elif allowed(link) and link not in seen:
+                        relevant = bool(RELEVANT.search(urlsplit(link).path + " " + label))
+                        # Crawl child detail pages even when slugs are only a
+                        # stylist's name or an opaque service ID.
+                        if relevant or (hub and urlsplit(response.url).path != "/" and label.strip()):
+                            queue.append((link, relevant))
+                if digest not in bodies:
+                    bodies[digest] = response.url
+                    other_branch = any(r.get("street") and street_key(r["street"]) in street_key(text)
+                                       for r in target.get("other_locations", []))
+                    single = bool(target["single_location_confirmed"]) and not other_branch
+                    location_anchored = target_matches_page(target, text) and not other_branch
+                    self._extract(text, response, target, "website", single, target_anchored=location_anchored)
+            except SourceError as error:
+                self.attempts.append({"url": url, "kind": "website", "status": "unavailable", "reason": str(error)})
+                self.cutoff.append("Official website coverage is incomplete")
+        remaining = [*queue, *sitemap_queue]
+        if any(url not in seen for url, _ in remaining):
+            self.cutoff.append("Website page budget reached; relevant URLs remain")
+            self.unvisited.extend(dict.fromkeys(url for url, _ in remaining if url not in seen))
+        for link, linked_from in booking.items():
+            self.booking_links.append({"url": link, "linked_from": linked_from, "platform": booking_platform(link) or "external",
+                                       "status": "pending"})
+        self._booking_sources(target)
+
+    def _booking_sources(self, target):
+        for item in self.booking_links[:15]:
+            self.check()
+            link = item["url"]
+            # No marketplace searches or booking actions. Only the official
+            # site's exact linked venue and same-domain redirects.
+            try:
+                response, cached = self._fetch(link, lambda url: domain(url) == domain(link) and eligible(url))
+                page = Page(response.body) if response.content_type != "text/plain" else None
+                text = page_text(page) if page else response.body
+                verified_text = text
+                # GlossGenius hosts each venue on its own subdomain. Public
+                # services pages often omit the street address shown on Contact.
+                host = urlsplit(response.url).hostname
+                separate_venue = bool(host and host.endswith(".glossgenius.com") and host != "www.glossgenius.com")
+                if separate_venue and not target_matches_page(target, verified_text) and page:
+                    for href, label in page.links:
+                        try:
+                            contact = canonical(urljoin(response.url, href))
+                            if domain(contact) != domain(response.url) or urlsplit(contact).path.rstrip("/") not in {"/contact", "/about"}:
+                                continue
+                            profile, reused = self._fetch(contact, lambda url: domain(url) == domain(response.url) and eligible(url))
+                            detail = page_text(Page(profile.body))
+                            self.attempts.append({"url": contact, "kind": "booking_identity", "status": "retrieved",
+                                                  "observed_at": profile.observed_at, "cached": reused})
+                            if target_matches_page(target, detail):
+                                verified_text = detail
+                                item["identity_url"] = profile.url
+                                break
+                        except SourceError:
+                            continue
+                if not target_matches_page(target, verified_text) or any(
+                        r.get("street") and street_key(r["street"]) in street_key(text + " " + verified_text)
+                        for r in target.get("other_locations", [])):
+                    item["status"] = "location_unverified"
+                    self.questions.append({"kind": "booking_location", "message": "Confirm the linked booking location before using its catalog.", "url": link})
+                    continue
+                item.update(status="verified", observed_at=response.observed_at, final_url=response.url, cached=cached)
+                self._extract(text, response, target, "booking", True)
+                # Only follow related catalog links within the verified venue's
+                # URL namespace. A marketplace root never establishes a venue.
+                parsed = urlsplit(response.url)
+                root = "" if separate_venue else parsed.path.rstrip("/")
+                allowed = lambda url: (domain(url) == domain(link) and eligible(url)
+                                       and (urlsplit(url).path == root or urlsplit(url).path.startswith(root + "/")))
+                catalog_count = 0
+                seen = {response.url}
+                queue = deque([(response.url, page)])
+                while queue and catalog_count < 20:
+                    base, current = queue.popleft()
+                    for href, label in (current.links if current else []):
+                        try:
+                            child = canonical(urljoin(base, href))
+                        except SourceError:
+                            continue
+                        if (child in seen or not allowed(child) or not RELEVANT.search(urlsplit(child).path + " " + label)
+                                or (not root and not separate_venue)):
+                            continue
+                        seen.add(child)
+                        catalog_count += 1
+                        try:
+                            sub, reused = self._fetch(child, allowed)
+                            detail = Page(sub.body) if sub.content_type != "text/plain" else None
+                            detail_text = page_text(detail) if detail else sub.body
+                            self.attempts.append({"url": child, "kind": "booking", "status": "retrieved",
+                                                  "observed_at": sub.observed_at, "cached": reused})
+                            self._extract(detail_text, sub, target, "booking", True)
+                            queue.append((sub.url, detail))
+                        except SourceError as error:
+                            self.attempts.append({"url": child, "kind": "booking", "status": "unavailable", "reason": str(error)})
+                            self.cutoff.append("Booking catalog coverage is incomplete")
+                        if catalog_count >= 20:
+                            self.cutoff.append("Booking catalog page budget reached")
+                            break
+                if not catalog_count and not re.search(r"\$|\bprice\b|\bservice\b", text, re.I):
+                    item["status"] = "catalog_unavailable"
+            except SourceError as error:
+                item.update(status="unavailable", reason=str(error))
+        if len(self.booking_links) > 15:
+            self.cutoff.append("Booking URL budget reached")
+        if any(r["status"] != "verified" for r in self.booking_links):
+            self.cutoff.append("Booking sources require review; no specialized actor is approved")
+
+    def _extract(self, text, response, target, provider, allow_uncertain, target_anchored=False):
+        if not text.strip():
+            self.cutoff.append(f"No visible content at {response.url}")
+            return
+        pending = deque(slices(text))
+        while pending:
+            chunk = pending.popleft()
+            self.check()
+            if self.chunk_count >= self.max_chunks:
+                raise BudgetExceeded("Extraction budget reached; some retrieved content was not analyzed")
+            self.chunk_count += 1
+            try:
+                facts, receipt = self.extractor.extract(target, chunk, self.check)
+                self.receipts.append(receipt)
+            except SourceError as error:
+                if isinstance(error, ProviderFailure):
+                    self.receipts.append(error.receipt)
+                self.cutoff.append(str(error))
+                continue
+            if facts is None:
+                if len(chunk) > 2500:
+                    midpoint = len(chunk) // 2
+                    pending.extendleft([chunk[midpoint - 300:], chunk[:midpoint + 300]])
+                else:
+                    self.cutoff.append("Extraction provider returned incomplete structured output")
+                continue
+            rejected = 0
+            for fact in facts:
+                if grounded(fact, chunk, allow_uncertain, target_anchored):
+                    self.facts.add(fact, source("researched", response.url, response.observed_at, fact.quote, provider=provider))
+                elif fact.scope != "other":
+                    rejected += 1
+            if rejected:
+                self.attempts.append({"url": response.url, "kind": "extraction", "status": "unverified",
+                                      "rejected_facts": rejected})
+                self.cutoff.append("Some extracted facts lacked adequate source or location evidence")
+
+    def finish(self, target, candidates, status):
+        facts = self.facts.result()
+        for record in facts:
+            if record["status"] == "conflict":
+                self.questions.append({"kind": "conflict", "area": record["area"], "entity": record["entity"],
+                                       "variant": record["variant"], "field": record["field"], "options": record["options"],
+                                       "message": "Which published or supplied value is correct?"})
+        missing = []
+        for area, field in [("identity", "phone"), ("identity", "email"), ("identity", "timezone"),
+                            ("operations", "weekly_hours"), ("services", "name"), ("services", "price"),
+                            ("staff", "name"), ("policies", "cancellation")]:
+            if not any(r["area"] == area and r["field"] == field and r["status"] != "conflict" for r in facts):
+                missing.append(f"{area}.{field}")
+        service_keys = {(folded(r["entity"]), folded(r["variant"])): (r["entity"], r["variant"])
+                        for r in facts if r["area"] == "services" and r["field"] in {"name", "price", "duration"}}
+        priced = {(folded(r["entity"]), folded(r["variant"])) for r in facts
+                  if r["area"] == "services" and r["field"] == "price"}
+        # The unqualified service name is covered by explicit price variants.
+        prices_missing = sorted([{"service": display[0], "variant": display[1]} for (name, variant), display in service_keys.items()
+                                 if (name, variant) not in priced and (variant or not any(p[0] == name for p in priced))],
+                                key=lambda item: (item["service"], item["variant"]))
+        if missing and status != "needs_identity":
+            self.questions.append({"kind": "missing", "fields": missing,
+                                   "message": "Can you provide the important details missing from public sources?"})
+        if prices_missing and status != "needs_identity":
+            self.questions.append({"kind": "missing_prices", "services": prices_missing,
+                                   "message": "Do you have published or confirmed prices for these services?"})
+        usage = {"maps_runs": 0, "maps_cost_usd": 0.0, "maps_cost_unknown": 0, "extraction_requests": 0,
+                 "extraction_usage_unknown": 0, "input_tokens": 0, "output_tokens": 0, "cache_hits": 0}
+        for receipt in self.receipts:
+            if receipt.get("cached"):
+                usage["cache_hits"] += 1
+                continue
+            if receipt["provider"] == "apify":
+                usage["maps_runs"] += 1
+                if isinstance(receipt.get("usage_usd"), (int, float)):
+                    usage["maps_cost_usd"] += receipt["usage_usd"]
+                else:
+                    usage["maps_cost_unknown"] += 1
+            elif receipt["provider"] == "openai":
+                usage["extraction_requests"] += 1
+                if not receipt.get("usage"):
+                    usage["extraction_usage_unknown"] += 1
+                tokens = receipt.get("usage") or {}
+                usage["input_tokens"] += tokens.get("input_tokens") or 0
+                usage["output_tokens"] += tokens.get("output_tokens") or 0
+        return {"schema_version": 1, "status": "partial" if status == "researched" and (self.cutoff or missing or self.questions) else status,
+                "target": target, "candidates": candidates, "facts": facts, "questions": self.questions,
+                "missing": missing, "coverage": {"attempts": self.attempts, "limitations": list(dict.fromkeys(self.cutoff)),
+                "booking_links": self.booking_links, "unvisited_urls": self.unvisited, "website_requests": self.web.requests,
+                "extraction_chunks": self.chunk_count, "elapsed_seconds": round(time.monotonic() - self.start, 2)},
+                "provider_receipts": self.receipts, "provider_usage": usage}
+
+
+def research_demo(store, generation, target, *, build_engine=ResearchEngine):
+    """Service-side entry point for the future preparation worker, after atomic claim."""
+    def guard():
+        rows = (store.table("businesses").select("id,demo_generation,demo_state").eq("is_demo", True)
+                .limit(1).execute().data or [])
+        if len(rows) != 1 or rows[0]["demo_generation"] != generation or rows[0]["demo_state"] != "preparing":
+            raise ResearchStopped("A successfully reset and claimed demo is required")
+        pending = (store.table("demo_resets").select("id").eq("business_id", rows[0]["id"])
+                   .eq("outcome", "pending").limit(1).execute().data or [])
+        if pending:
+            raise ResearchStopped("A reset is awaiting owner approval")
+    guard()
+    result = build_engine(guard=guard).research(target)
+    guard()
+    return result

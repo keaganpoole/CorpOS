@@ -1,8 +1,8 @@
 # Nodemere personalized sales demos
 
-**Master blueprint · Phase 1 implemented locally · First industry — Salons**
+**Master blueprint · Phases 1–2 implemented locally · First industry — Salons**
 
-Keagan authorized Phase 1 only. Production migration, provisioning, provider changes and rollout remain pending. Keep Phase 2 on hold until explicit approval. The workflow below describes the eventual product.
+Keagan authorized Phases 1 and 2. Production migration, provisioning and rollout remain pending. Keep Phase 3 on hold until explicit approval. The workflow below describes the eventual product.
 
 ## What a rep should be able to do
 
@@ -39,7 +39,7 @@ Phase requirements reflect the agreed product direction. **Engineering checks** 
 | Phase | Deliverable | Depends on | Status |
 |---|---|---|---|
 | 1 | Shared demo infrastructure and owner control | Approval to start | Implemented and tested locally, activation pending |
-| 2 | Single-business research engine | 1 | Pending |
+| 2 | Single-business research engine | 1 | Implemented and tested locally, Apify configuration and live actor validation pending |
 | 3 | Salon industry template and linked history | 1–2 | Pending |
 | 4 | AI preparation skill and private ChatGPT plugin | 1–3 | Pending |
 | 5 | Catalog and custom Audition receptionists | 1–4 | Pending |
@@ -291,7 +291,7 @@ Resolve items when their phase needs them. Do not treat suggested answers as app
 |---|---|
 | 1 | Keagan identified his personal owner login and chose notifications in Locker and on the owner dashboard. The separate login has not been created. Requests record the signed-in identity. The initial policy blocks reset during known active calls. |
 | 1 | Purchase and configure the **Demo Line**, determine how the presenting rep answers it, and create the **Demo Email** inbox. Confirm how inbound demonstration calls reach the shared receptionist. |
-| 2 | Validate booking-platform actors on representative salon sites. Decide whether to expose research and generation cost tracking. |
+| 2 | Configure Nodemere's own Apify token and validate the Compass adapter live. Validate any specialized booking actor before enabling it. Research receipts retain provider usage. Decide later whether to expose usage in the interface. |
 | 3 | Set salon dataset sizes, CRM fields, staff examples and exact Calendar Drop-ins. |
 | 4 | Decide whether the skill submits reset requests and resumes automatically after approval. Define recovery for interrupted jobs and verify plugin distribution to reps. |
 | 5–6 | Verify voice capacity, default receptionist selection, report and portrait storage, and what counts as a save-worthy edit during a presentation. |
@@ -331,3 +331,26 @@ After each authorized phase, update its status above and append an entry below. 
 **Rollback** — Stop access and workers for the dedicated workspace before reverting the application. Keep its login disabled and retain its demo marker and audit records. Never run an older backend against an accessible demo account. If reverting the session RPC, use the preceding workforce session migration after draining the new code. Review retained assets separately. No automatic down migration deletes customer or demo records.
 
 **Next authorized work** — None beyond Phase 1. The demo account, destinations and live verification remain outstanding. Await Keagan's explicit green light for Phase 2.
+
+### Phase 2 handoff · v208.11
+
+**Scope** — Keagan authorized Phase 2. The result is a backend research engine and versioned structured evidence report. Phase 4 will provide its authorized ChatGPT workflow and write operations.
+
+**Implementation**
+
+- `backend/demo_research.py` provides `research_demo(store, generation, target)`. The service-side caller must have claimed the ready generation via Phase 1's `nodemere_claim_demo` RPC. The function verifies the generation, preparing state and absence of a pending reset before provider work, throughout research and before returning. If approval or generation changes, the result is discarded. There is no public research endpoint yet.
+- `ResearchTarget` accepts the business name, website, location, phone, listing ID and supplied facts. Set the website and single-location confirmation flags only after the human confirms those details. The engine asks for an exact location when competing candidates or uncertain identities remain. A user-confirmed website can be researched when Maps is unavailable, and that limitation is recorded.
+- `backend/demo_research_web.py` retrieves public HTTP(S) pages using pinned public IP addresses, redirect restrictions, robots policies and crawl delays. It follows relevant site links, detail pages and sitemaps, preserves short price lines and supports text PDFs. It excludes account, transaction and review routes. External booking pages must be verified independently by public address or phone and matching business name. Public catalog links within the same verified venue can be followed.
+- The default run budgets are 150 website pages, 12 sitemaps, 15 linked booking sources, up to 20 catalog detail pages per verified venue, 160 extraction chunks and 15 minutes. These are resource limits, not a claim of complete coverage. Unavailable URLs, duplicate content, incomplete extraction, unverified locations and outstanding URLs are reported. Image-only PDFs and unsupported documents require human review.
+- `backend/demo_research_facts.py` and `backend/demo_research_providers.py` retain evidence for exact values, each service and variant, prices, durations, operational hours, staff, policies and FAQs. Price representation preserves fixed, starting, range, free, quote, and explicitly unavailable forms. Published schedules and appointment-slot availability remain distinct. Conflicting options and their sources are retained. The rep may confirm the correct option, and missing important details are grouped for review. Fictional filling remains a later preparation step.
+- A bounded 24-hour in-process cache deduplicates successful public results and provider extraction work, retaining original observation timestamps. It does not persist across process restarts. Per-run receipts expose Maps run IDs, reported charges, extraction model, token usage, failures with unconfirmed usage and cache hits. The report is JSON-serializable and returned to the trusted caller for later snapshot/report handling.
+
+**Provider setup** — Set `NODEMERE_APIFY_TOKEN` on the Nodemere backend using a separately authorized Apify token. The adapter also recognizes `APIFY_API_TOKEN` and `APIFY_TOKEN`. It uses [Compass Google Maps Scraper](https://apify.com/compass/crawler-google-places/input-schema), with one precise query or listing ID, no reviews or contact enrichment, and a $0.50 actor-run charge parameter. Paid actor requests are pending credential provisioning. OpenAI uses the existing backend key and defaults to `gpt-6.1-terra`, overridable with `NODEMERE_DEMO_RESEARCH_MODEL`. Direct website retrieval remains the default. [Apify run options](https://docs.apify.com/api/client/js/reference/interface/ActorStartOptions).
+
+**Booking actor review** — [Fresha venue scraper](https://apify.com/spacetime_actor/fresha-venues-scraper/input-schema) documents direct venue URLs and service details. [Booksy Business Scraper](https://apify.com/piotrv1001/booksy-business-scraper) documents profile input and service pricing. A suitable direct-location Vagaro actor remains unverified. These candidates need actual exact-venue results, complete menus, acceptable pricing and source permission checks before adoption. The engine records unavailable catalogs and review questions, so an untested paid actor cannot silently supply facts.
+
+**Verification** — 238 offline automated checks passed, including 24 new Phase 2 checks and the 214 Phase 1/regression checks. The synthetic full-engine test followed 35 individual service links beyond X Lead's standard page budgets and handled alternate branches, distinct stylist price tiers, duplicate content, robots blocking, incorrect booking locations, prices available exclusively from a linked booking provider, PDF text, and human confirmation of conflicting values. Public-source testing on Avant Hair independently retrieved policy, haircut/style, color and staff pages and used Nodemere's configured OpenAI model to extract grounded facts. The matching published examples included the $50 starting haircut, 13 color-menu prices, staff names and the cancellation notice. The first bounded four-page live engine run returned 90 fact groups and correctly reported its partial result. It also revealed that historical sitemap posts were taking priority over navigation. The correction prioritizes navigation and skips archival sitemap posts. A fresh read-only traversal retrieved the haircut/style, appointment-information, color and wedding/event service pages without visiting those old posts. A GlossGenius service page exposed price and duration lines. [Avant haircut/style](https://avanthair.com/haircutstyle/), [color menu](https://avanthair.com/colortexture/), [team](https://avanthair.com/meet-our-team/), [policies](https://avanthair.com/policies/), [GlossGenius catalog](https://4d.glossgenius.com/services). All public tests used read-only retrieval. No appointment was created or contact made.
+
+**Gaps** — An Apify token is not configured in Nodemere, so the Compass actor input, polling, deduplication, failure handling and receipts were exercised with synthetic responses. A live paid Maps result, specialized actor results, and full production workflow remain unverified. Phase 1 activation is still pending. The engine does not provision or populate a business during this phase.
+
+**Next authorized work** — Phase 3 remains pending Keagan's explicit approval.
