@@ -1,8 +1,8 @@
 # Nodemere personalized sales demos
 
-**Master blueprint · Phases 1–2 implemented locally · First industry — Salons**
+**Master blueprint · Phases 1–3 implemented locally · First industry — Salons**
 
-Keagan authorized Phases 1 and 2. Production migration, provisioning and rollout remain pending. Keep Phase 3 on hold until explicit approval. The workflow below describes the eventual product.
+Keagan authorized Phases 1–3. Production migration, provisioning and rollout remain pending. Keep Phase 4 on hold until explicit approval. The workflow below describes the eventual product.
 
 ## What a rep should be able to do
 
@@ -40,7 +40,7 @@ Phase requirements reflect the agreed product direction. **Engineering checks** 
 |---|---|---|---|
 | 1 | Shared demo infrastructure and owner control | Approval to start | Implemented and tested locally, activation pending |
 | 2 | Single-business research engine | 1 | Implemented and tested locally, Apify configuration and live actor validation pending |
-| 3 | Salon industry template and linked history | 1–2 | Pending |
+| 3 | Salon industry template and linked history | 1–2 | Implemented and tested locally with synthetic records. Account writes belong to Phase 4. |
 | 4 | AI preparation skill and private ChatGPT plugin | 1–3 | Pending |
 | 5 | Catalog and custom Audition receptionists | 1–4 | Pending |
 | 6 | Locker, snapshot management and permanent cleanup | 1–5 | Pending |
@@ -292,7 +292,7 @@ Resolve items when their phase needs them. Do not treat suggested answers as app
 | 1 | Keagan identified his personal owner login and chose notifications in Locker and on the owner dashboard. The separate login has not been created. Requests record the signed-in identity. The initial policy blocks reset during known active calls. |
 | 1 | Purchase and configure the **Demo Line**, determine how the presenting rep answers it, and create the **Demo Email** inbox. Confirm how inbound demonstration calls reach the shared receptionist. |
 | 2 | Configure Nodemere's own Apify token and validate the Compass adapter live. Validate any specialized booking actor before enabling it. Research receipts retain provider usage. Decide later whether to expose usage in the interface. |
-| 3 | Set salon dataset sizes, CRM fields, staff examples and exact Calendar Drop-ins. |
+| 3 | Initial salon defaults are in the Phase 3 handoff. Check them against the first approved demo business when provisioned. |
 | 4 | Decide whether the skill submits reset requests and resumes automatically after approval. Define recovery for interrupted jobs and verify plugin distribution to reps. |
 | 5–6 | Verify voice capacity, default receptionist selection, report and portrait storage, and what counts as a save-worthy edit during a presentation. |
 | 6 | Finalize Locker roles, access-code display, recovery after failed saves and cleanup, and whether any explicit presentation status is useful. |
@@ -360,3 +360,30 @@ After each authorized phase, update its status above and append an entry below. 
 Keagan selected the Business Scraper OpenRouter preset and supplied a dedicated inference credential for the Nodemere workspace. The local backend environment now contains the verified credential. Production configuration remains pending. The preset receives Nodemere's full research system prompt and strict structured-output schema on each extraction call. The backend validates the workspace before sending a request and records the routed model and token usage.
 
 The updated extraction contract and 240 total automated regression checks passed. A live request through the configured preset returned 32 source-grounded facts from Avant Hair's public haircut and styling menu, including the published $50 starting haircut. [Avant Hair menu](https://avanthair.com/haircutstyle/). Phase 3 remains pending approval.
+
+### Phase 3 handoff · v208.13
+
+**Scope** — Keagan authorized the salon template and connected history. [demo_salon.py](../backend/demo_salon.py) generates a read-only, JSON-serializable plan for one successfully reset and claimed demo. It shares the preparation check in [demo.py](../backend/demo.py) with Phase 2 and rechecks before returning. A pending reset, expired generation or unclaimed account stops generation.
+
+**Initial defaults** — The following sizes and fields are implementation choices. A fully available test salon produced 12 fictional clients, 35 appointments, 8 calls and 13 Calendar Drop-ins. Limited availability can reduce those counts.
+
+- People intake asks for first name, last name, phone and preferred stylist. The four salon fields are hair texture, styling goal, preferred stylist and last service. Completed visits supply the last service and stylist. Fictional contacts use reserved 555 numbers and `.invalid` addresses. The plan labels industry presets and fictional activity separately. It contains no prospect profile, service or staff writes, Scenarios, live destinations, consent evidence or recordings.
+- The calendar uses the actual business timezone, business hours, staff shifts, supplied closures and existing appointments. It leaves a slot open for a live booking when possible. Missing opportunities appear in warnings. A reschedule pairs a cancelled original with a confirmed replacement and a transcript referencing both. The prior weekend means the most recent completed Saturday and Sunday. Calls use structured turns, summaries and outcomes. An early-morning run skips a call that could not yet have finished.
+- Drop-ins share the dashboard's starter identifiers and prompts. Pending gets Confirm, Reschedule and Cancel. Confirmed gets Reschedule and Cancel. Cancelled gets Reschedule. Completed gets Rebook, Google Review, Check In, Thank You and Request Feedback. Missed gets the existing Reschedule and Rebook templates. Opening the dashboard twice did not duplicate them in the isolated API test.
+
+**Integration contract** — Call `salon_demo(store, generation, offerings, closed_dates=..., now=...)` with the trusted server store, resolved `Offering(service_id, staff_id, minutes)` values, ISO closure dates and an optional timezone-aware presentation time. Service rows lack duration and staff relationships. Resolve those from research or human input before calling, retaining their origins. Unknown shifts are unavailable. The test salon pairs a 45-minute haircut, 90-minute highlights and 60-minute blowout with three different team members. No staff names or service durations are assumed for prospects.
+
+Phase 4 must check authority at write time, save the plan through scoped operations and map the returned People rows by local reference. `link_history(plan, saved_people)` checks identities and resolves the numeric customer IDs for appointments and calls. Save appointments before their linked calls. Phase 6 must keep the template version and resolved inputs, remap IDs and rebuild the dated activity when restoring. The generator itself does not save, reset or restore an account.
+
+**Proof** — 301 focused offline checks passed, including 52 in [test_demo_salon.py](../backend/test_demo_salon.py). The tests exercised scoped inserts in memory, actual intake and Intercom handlers with a simulated database, weekend inbound filtering, transcript retrieval, customer and booking lookups, audio denial, schedule conflicts, DST, local midnight, time refresh and reset interruptions. A separate seeded sweep passed 365 presentation dates across seven timezones with varied closures, shifts and one to three stylists. No external calls, browser sessions, live account changes or production deployments were part of this phase.
+
+Run the focused suite from the project root in PowerShell. This environment needs plugin autoload disabled and plain assertions for its older pytest version. Avoid unfiltered discovery because some older scripts contact providers.
+
+```powershell
+$env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'
+python -m pytest --assert=plain -q -p no:cacheprovider backend/test_phase1_security.py backend/test_phase2_security.py backend/test_demo_control.py backend/test_demo_research.py backend/test_drop_ins.py backend/test_intercom_knowledge.py backend/test_outbound_payments.py backend/test_overage_billing.py backend/test_scheduled_calls.py backend/test_workforce_session_fast_path.py backend/test_schedule_rules.py backend/test_appointment_tool_read.py backend/test_people_import.py backend/test_demo_salon.py
+```
+
+**Separate regression finding** — The older `backend/test_phase4_security.py` suite had 43 passes and 25 failures involving logging, authentication and authorization checks. The same 25 test names failed on an isolated copy of commit `2daf033` and the working tree. These need separate investigation before deployment. That suite predates the sales-demo roadmap.
+
+**Release and rollback** — Local only. No new migration, credentials or provider setup. Reverting the Phase 3 commit removes the generator and restores the prior inline preparation and Drop-in helpers. The dedicated demo login, production provisioning and live Intercom verification remain outstanding. Await Keagan's explicit approval for Phase 4.

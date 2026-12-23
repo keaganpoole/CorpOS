@@ -1,4 +1,11 @@
 """Versioned, industry-aware drop-in defaults. Saved customer edits are independent."""
+from uuid import NAMESPACE_URL, uuid5
+
+
+def starter_id_for(business_id, status, name):
+    return str(uuid5(NAMESPACE_URL, f'nodemere:{status}-drop-in-starter:v1:{business_id}:{name.casefold()}'))
+
+
 STATUSES = ('pending', 'confirmed', 'completed', 'missed', 'cancelled')
 
 

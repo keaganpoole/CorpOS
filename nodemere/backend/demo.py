@@ -14,6 +14,24 @@ def in_demo():
     return bool(getattr(current_tenant.get(), "is_demo", False))
 
 
+class PreparationStopped(Exception):
+    """The shared workspace is no longer reserved for this generation."""
+
+
+def claimed_demo(store, generation, *, fields="id,demo_generation,demo_state"):
+    """Read the server-designated workspace and reject stale or interrupted work."""
+    rows = (store.table("businesses").select(fields).eq("is_demo", True)
+            .limit(1).execute().data or [])
+    if (type(generation) is not int or generation <= 0 or len(rows) != 1
+            or rows[0]["demo_generation"] != generation or rows[0]["demo_state"] != "preparing"):
+        raise PreparationStopped("A successfully reset and claimed demo is required")
+    pending = (store.table("demo_resets").select("id").eq("business_id", rows[0]["id"])
+               .eq("outcome", "pending").limit(1).execute().data or [])
+    if pending:
+        raise PreparationStopped("A reset is awaiting owner approval")
+    return rows[0]
+
+
 def require_generation(business, claims):
     if business.get("is_demo"):
         generation = business.get("demo_generation")

@@ -10,6 +10,7 @@ import re
 import time
 from urllib.parse import urljoin, urlsplit
 
+from .demo import PreparationStopped as ResearchStopped, claimed_demo
 from .demo_research_facts import (Evidence, Fact, ResearchTarget, SuppliedFact, FIELDS,
                                   folded, match_listing, phone_key, street_key)
 from .demo_research_providers import MapsProvider, OpenRouterExtractor, ProviderFailure, SOURCE_CACHE, cache_key
@@ -30,10 +31,6 @@ FILE = re.compile(r"\.(?:jpg|jpeg|png|gif|webp|svg|ico|css|js|zip|mp[34]|woff2?)
 DOCUMENT = re.compile(r"\.docx?$", re.I)
 SENSITIVE_QUERY = re.compile(r"(?:^|[?&])(?:token|session|key|password|auth|signature|email|customer|patient|"
                              r"appointmentId|order|action|redirect|confirm|cancel|reserve|checkout)[\w-]*=", re.I)
-
-
-class ResearchStopped(Exception):
-    """The shared workspace is no longer reserved for this generation."""
 
 
 class BudgetExceeded(Exception):
@@ -541,14 +538,7 @@ class ResearchEngine:
 def research_demo(store, generation, target, *, build_engine=ResearchEngine):
     """Service-side entry point for the future preparation worker, after atomic claim."""
     def guard():
-        rows = (store.table("businesses").select("id,demo_generation,demo_state").eq("is_demo", True)
-                .limit(1).execute().data or [])
-        if len(rows) != 1 or rows[0]["demo_generation"] != generation or rows[0]["demo_state"] != "preparing":
-            raise ResearchStopped("A successfully reset and claimed demo is required")
-        pending = (store.table("demo_resets").select("id").eq("business_id", rows[0]["id"])
-                   .eq("outcome", "pending").limit(1).execute().data or [])
-        if pending:
-            raise ResearchStopped("A reset is awaiting owner approval")
+        claimed_demo(store, generation)
     guard()
     result = build_engine(guard=guard).research(target)
     guard()

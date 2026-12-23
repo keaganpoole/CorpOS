@@ -7,7 +7,7 @@ from postgrest.exceptions import APIError
 from .authorization import current_tenant
 from .audit import StampedQuery
 from .permissions import require_permission
-from .drop_in_templates import LEGACY_STARTER_PURPOSES, STATUS_STARTERS, STATUSES, for_industry
+from .drop_in_templates import LEGACY_STARTER_PURPOSES, STATUS_STARTERS, STATUSES, for_industry, starter_id_for
 
 
 class DropInDraft(BaseModel):
@@ -153,7 +153,7 @@ def build_router(db, get_user, load_business, executor, find_outbound_receptioni
                              .eq('id', item['id']).eq('business_id', business_id)
                              .eq('purpose', item['purpose'])
                              .is_('deleted_at', 'null'))
-                starter_id = str(uuid5(NAMESPACE_URL, f'nodemere:{status}-drop-in-starter:v1:{business_id}:{name.casefold()}'))
+                starter_id = starter_id_for(business_id, status, name)
                 if starter_id in ids or name.casefold() in names:
                     continue
                 try:
