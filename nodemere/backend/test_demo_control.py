@@ -45,6 +45,14 @@ def test_roles_and_both_inboxes():
         db.rpc.assert_not_called()
         assert post("request").status_code == 200
         assert db.rpc.call_args.args[1]["actor"] == OWNER
+    # The same verified Locker owner may enter the demo as its owner.
+    with tenant_scope(Tenant(OTHER,1,OWNER,role="OWNER",is_demo=True,demo_generation=7)):
+        assert client.get(locker).json()["role"] == "owner"
+        assert client.get(status).json()["in_demo"] is True
+        assert post("request").status_code == 403
+        db.rpc.return_value.execute.return_value.data = "denied"
+        assert post("deny").status_code == 200
+    db.rpc.return_value.execute.return_value.data = "pending"
     with tenant_scope(ADMIN):
         for route in (status, locker):
             response = client.get(route)

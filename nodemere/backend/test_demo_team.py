@@ -47,6 +47,8 @@ def test_owner_only_and_demo_administrator_not_a_rep():
     store,client=fixture()
     with tenant_scope(Tenant(OWNER,2,OWNER)):
         assert client.get('/api/demo/team').status_code==200
+    with tenant_scope(Tenant(OWNER,7,REP,is_demo=True)):
+        assert client.get('/api/demo/team').status_code==200
     with tenant_scope(Tenant(REP,7,REP,is_demo=True)):
         assert client.get('/api/demo/team').status_code==403
         assert client.post(f'/api/demo/team/reps/{REP}/password',json={'password':'Fixture-Password-123'}).status_code==403

@@ -4193,7 +4193,7 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
     { id: 'services', title: 'Services & Pricing', icon: Tag, iconClass: 'settings-icon', hint: 'Offer catalog and rates' },
     { id: 'knowledge', title: 'Knowledge Base', icon: BookOpen, iconClass: 'settings-icon', hint: 'Policies, FAQs, and context' },
     { id: 'account', title: 'Account', icon: LogOut, iconClass: 'settings-icon', hint: 'Access and data controls' },
-  ].filter(section => workforce?.tenant?.role === 'OWNER' || (workforce?.tenant?.role === 'MANAGER' && section.id !== 'billing') || section.id === 'security' || section.id === 'account');
+  ].filter(section => !(workforce?.tenant?.is_demo && section.id === 'billing') && (workforce?.tenant?.role === 'OWNER' || (workforce?.tenant?.role === 'MANAGER' && section.id !== 'billing') || section.id === 'security' || section.id === 'account'));
 
   const activeSectionConfig = settingsSections.find(section => section.id === activeSection) || settingsSections[0];
   const ActiveSettingsIcon = activeSectionConfig.icon;
@@ -4213,7 +4213,7 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
           <AccountLifecycleSection
             businessName={settings.business_name}
             profile={profile}
-            allowBusinessDeletion={workforce?.tenant?.role === 'OWNER'}
+            allowBusinessDeletion={workforce?.tenant?.role === 'OWNER' && !workforce?.tenant?.is_demo}
             onManageBilling={() => setActiveSection('billing')}
           />
         );

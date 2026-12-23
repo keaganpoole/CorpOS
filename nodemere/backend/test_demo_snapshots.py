@@ -24,7 +24,10 @@ def test_locker_blocks_non_locker_sessions_before_db(tenant):
         client=TestClient(app)
         assert client.get(BASE).status_code==403
         assert client.post(BASE,json={"action":"delete","generation":1,"snapshot_id":str(uuid4()),"confirm":True}).status_code==403
-    assert not store.mock_calls
+    if tenant and tenant.is_demo:
+        store.rpc.assert_not_called()
+    else:
+        assert not store.mock_calls
 
 
 def test_delete_requires_confirmation_and_rejects_arbitrary_asset_parameters():

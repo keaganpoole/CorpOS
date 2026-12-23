@@ -66,6 +66,14 @@ def resolve_tenant(db, actor_id, *, aal="aal1", allow_missing=False):
     if not memberships and allow_missing:
         return None
     if len(memberships) != 1:
+        # The server RPC recognizes only a Locker owner who has explicitly
+        # been given a demo OWNER membership. Ordinary ambiguity stays denied.
+        try:
+            preferred = resolve_session_tenant(db, actor_id, aal=aal, allow_missing=allow_missing)
+        except Exception:
+            forbidden("An unambiguous business membership is required")
+        if preferred and preferred.is_demo and preferred.role == 'OWNER':
+            return preferred
         forbidden("An unambiguous business membership is required")
     member = memberships[0]
     # Session authorization needs only immutable ownership and the MFA policy.
@@ -155,6 +163,12 @@ def authorize_account_closure(db, actor_id, aal):
     if any(row.get("is_demo") for row in owned):
         forbidden("Use Request Demo Reset in Settings")
     memberships = db.table('business_memberships').select('business_id,role,status').eq('user_id',str(actor_id)).eq('status','active').execute().data or []
+    if len(memberships) > 1:
+        locker = db.table('demo_locker').select('owner_id').eq('owner_id',str(actor_id)).limit(1).execute().data or []
+        if locker:
+            selected = resolve_session_tenant(db, actor_id, aal=aal)
+            if selected and selected.is_demo and selected.role == 'OWNER':
+                forbidden('Use Locker to manage the demo workspace.')
     for business in owned:
         others = db.table('business_memberships').select('user_id').eq('business_id',business['id']).eq('status','active').execute().data or []
         if any(str(m['user_id']) != str(actor_id) for m in others):

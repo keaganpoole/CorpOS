@@ -108,12 +108,13 @@ def build_router(store):
         tenant = current_tenant.get()
         if not tenant or tenant.service:
             raise HTTPException(403, "Sign in to continue.")
-        if tenant.is_demo:
-            return tenant, "rep", {}
         config = (store.table("demo_locker").select("owner_id,viewers")
                   .limit(1).execute().data or [{}])[0]
-        role = ("owner" if tenant.actor_id == config.get("owner_id") else
-                "viewer" if tenant.actor_id in (config.get("viewers") or []) else None)
+        if tenant.actor_id == config.get("owner_id"):
+            return tenant, "owner", config
+        if tenant.is_demo:
+            return tenant, "rep", {}
+        role = "viewer" if tenant.actor_id in (config.get("viewers") or []) else None
         return tenant, role, config
 
     @router.get("/status")
@@ -134,6 +135,8 @@ def build_router(store):
         rows = (store.table("demo_resets").select(fields).eq("business_id", business["id"])
                 .order("requested_at", desc=True).limit(20 if locker else 1).execute().data or [])
         result = {"role": role, "business": business, "history": rows}
+        if role == "owner" and tenant.is_demo:
+            result["in_demo"] = True
         if business.get("demo_state") == "ready":
             try:
                 result["cleanup_pending"] = store.rpc("nodemere_demo_cleanup_pending", {"workspace": business["id"]}).execute().data is True

@@ -32,10 +32,14 @@ class Command(BaseModel):
     confirm: bool = False
 
 
-def actor():
+def actor(store):
     tenant = current_tenant.get()
-    if not tenant or tenant.service or tenant.is_demo:
+    if not tenant or tenant.service:
         raise HTTPException(403, "Locker access required.")
+    if tenant.is_demo:
+        rows = store.table("demo_locker").select("owner_id").limit(1).execute().data or []
+        if not rows or str(rows[0]["owner_id"]) != tenant.actor_id:
+            raise HTTPException(403, "Locker access required.")
     return tenant.actor_id
 
 
@@ -235,11 +239,11 @@ def build_router(store):
 
     @router.get("")
     def list_snapshots():
-        return call(store,actor(),"list")
+        return call(store,actor(store),"list")
 
     @router.post("")
     def command(command: Command,tasks: BackgroundTasks):
-        owner = actor()
+        owner = actor(store)
         action = command.action
         if action in ("restore","delete","save_reset","presented") and not command.confirm:
             raise HTTPException(422,"Confirm this Locker action.")
