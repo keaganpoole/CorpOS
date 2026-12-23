@@ -207,6 +207,8 @@ from .workforce import router as workforce_router
 app.include_router(workforce_router)
 from . import demo
 app.include_router(demo.build_router(getattr(supabase_admin, "raw", supabase_admin)))
+from . import demo_preparation
+app.include_router(demo_preparation.build_router(getattr(supabase_admin, "raw", supabase_admin)))
 from .record_reads import router as record_read_router
 app.include_router(record_read_router)
 app.include_router(build_visitor_router(supabase_admin, get_current_user))

@@ -1,8 +1,8 @@
 # Nodemere personalized sales demos
 
-**Master blueprint · Phases 1–3 implemented locally · First industry — Salons**
+**Master blueprint · Phases 1–4 implemented locally · First industry — Salons**
 
-Keagan authorized Phases 1–3. Production migration, provisioning and rollout remain pending. Keep Phase 4 on hold until explicit approval. The workflow below describes the eventual product.
+Keagan authorized Phases 1–4. Production migration, provisioning, private plugin activation and remote verification remain pending. Keep Phase 5 on hold until explicit approval. The workflow below describes the eventual product.
 
 ## What a rep should be able to do
 
@@ -41,7 +41,7 @@ Phase requirements reflect the agreed product direction. **Engineering checks** 
 | 1 | Shared demo infrastructure and owner control | Approval to start | Implemented and tested locally, activation pending |
 | 2 | Single-business research engine | 1 | Implemented and tested locally, Apify configuration and live actor validation pending |
 | 3 | Salon industry template and linked history | 1–2 | Expanded salon-v2 tested locally with 200 fictional clients and 18 months of history. Account writes belong to Phase 4. |
-| 4 | AI preparation skill and private ChatGPT plugin | 1–3 | Pending |
+| 4 | AI preparation skill and private ChatGPT plugin | 1–3 | Implemented and packaged locally. Hosted connection and device verification pending. |
 | 5 | Catalog and custom Audition receptionists | 1–4 | Pending |
 | 6 | Locker, snapshot management and permanent cleanup | 1–5 | Pending |
 | 7 | Preparation report, human review and approval | 1–6 | Pending |
@@ -294,7 +294,7 @@ Resolve items when their phase needs them. Do not treat suggested answers as app
 | 1 | Purchase and configure the **Demo Line**, determine how the presenting rep answers it, and create the **Demo Email** inbox. Confirm how inbound demonstration calls reach the shared receptionist. |
 | 2 | Configure Nodemere's own Apify token and validate the Compass adapter live. Validate any specialized booking actor before enabling it. Research receipts retain provider usage. Decide later whether to expose usage in the interface. |
 | 3 | Initial salon defaults are in the Phase 3 handoff. Check them against the first approved demo business when provisioned. |
-| 4 | Decide whether the skill submits reset requests and resumes automatically after approval. Define recovery for interrupted jobs and verify plugin distribution to reps. |
+| 4 | Manual reset request and resume are the initial behavior. Verify the hosted connection, roles, actual account availability and each ChatGPT surface before distributing to reps. |
 | 5–6 | Verify voice capacity, default receptionist selection, report and portrait storage, and what counts as a save-worthy edit during a presentation. |
 | 6 | Finalize Locker roles, access-code display, recovery after failed saves and cleanup, and whether any explicit presentation status is useful. |
 | 8 | Set duplicate matching rules for staff and services, destination account linking, import-code reuse after conversion, treatment of production plan limits and whether the premade receptionist also transfers. |
@@ -400,3 +400,40 @@ python -m pytest --assert=plain -q -p no:cacheprovider backend/test_phase1_secur
 **Local performance** — One warm-up and ten timed runs produced identical compact JSON (1,370,078 UTF-8 bytes). Median generation took 338 ms, serialization 12 ms, customer linking 1.5 ms and the existing business report 44 ms. These measurements use the in-memory test store. Live Supabase paging, network overhead, dashboard rendering and provider latency remain unmeasured. The shared-service test counts completed haircuts directly from the fixture. It does not establish that a live voice agent can answer that question.
 
 **Release** — Local commit only. No migrations, provider activity, production writes or changes to Intercom. Reverting this expansion returns to the small salon-v1 plan. The earlier security suite findings and live provisioning gaps remain open. Phase 4 has no authorization.
+
+### Phase 4 handoff · v208.15
+
+**Scope** — Keagan authorized the manual salon preparation workflow. This supersedes the Phase 3 hold. Phase 5 remains on hold. No receptionist selection, Audition generation, snapshot service, presentation approval system or customer import was added.
+
+**Rep workflow** — The [private skill](../plugin/nodemere-demo/skills/prepare-nodemere-demo/SKILL.md) starts with `demo_readiness`. If blocked, use Settings → Account → Request Demo Reset and wait for Locker approval. There is no automatic reset, background prospect work before reset or automatic restart. Use the shared demo sign-in. The initial permission is a signed-in OWNER or MANAGER of the dedicated demo, subject to the existing workforce and MFA checks. A shared sign-in identifies the account, not the individual human.
+
+- The [MCP function](../supabase/functions/nodemere-demo/handler.ts) forwards the user bearer only to five fixed [preparation routes](../backend/demo_preparation.py). It contains no general CRM, Locker, reset or delete tool. The ordinary Nodemere plugin and the local private workspace connection are unchanged.
+- `demo_research` claims one successful reset and starts Phase 2 in a backend background task. Poll readiness for the latest revision. Inspect the current target before resuming. A new request cannot replace it. Resolve ambiguous locations first. A verified listing can be used without another lookup when the preparer confirms there is no official website.
+- `demo_inspect` pages through questions, facts and evidence, supplied details, answers, choices, services, staff, assignments and fictional fields. `demo_preview` records a complete review. Use zero-based conflict choices and confirmed corrections. The [catalog adapter](../backend/demo_catalog.py) keeps evidence, decisions, preset fields and fictional defaults separate. A fictional gap requires authorization. Review any ambiguous shift, unsupported currency, calendar exception or uncertain assignment. No consent, real billing or direct outreach is generated.
+- `demo_apply` requires confirmation of the latest preview. The [service-only migration](../sql/2026_12_23_demo_preparation.sql) shares the Phase 1 lock order. It rechecks the actor, workspace, generation, pending requests, draft revision and empty workspace. The native salon renderer and encryption adapter prepare one transaction. Database-issued People IDs resolve local references before appointments and linked calls are inserted. A successful load requests the existing generation-specific knowledge refresh. Verify its result separately. Prepared data still requires human testing and approval.
+- A stale revision must be checked again. On an uncertain apply response, inspect the prepared summary before retrying. A failed research job is retryable with the same inputs. If a worker disappears, the revision can be reclaimed after 20 minutes. Ask before incurring new provider costs. A reset removes the encrypted working draft and invalidates previous revisions. This draft cannot restore a prior prospect.
+
+**Local verification**
+
+```powershell
+$env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'
+python -m pytest --assert=plain -q --disable-warnings --tb=short -p no:cacheprovider backend/test_phase1_security.py backend/test_phase2_security.py backend/test_demo_control.py backend/test_demo_research.py backend/test_drop_ins.py backend/test_intercom_knowledge.py backend/test_outbound_payments.py backend/test_overage_billing.py backend/test_scheduled_calls.py backend/test_workforce_session_fast_path.py backend/test_schedule_rules.py backend/test_appointment_tool_read.py backend/test_people_import.py backend/test_demo_salon.py backend/test_business_intelligence.py backend/test_demo_preparation.py backend/test_manager_permissions.py backend/test_workforce_mfa_policy.py backend/test_sensitive_field_encryption.py backend/test_phase57_security.py
+python -m backend.check_preparation_postgres
+Push-Location supabase/functions/nodemere-demo
+deno fmt --check
+deno lint
+deno check --frozen index.ts
+deno test --frozen --allow-net=127.0.0.1 index_test.ts
+Pop-Location
+python scripts/package-demo-plugin.py "$env:TEMP/nodemere-demo-0.1.0.zip"
+```
+
+The selected backend suite passed 368 checks. Seven MCP checks passed, along with Deno lint and type checking. The final concurrent database test produced one load with 200 People, 1,798 appointments, 400 call transcripts, 13 Drop-ins, four custom fields, three services and three staff. It took 1.85 seconds locally. The deliberately corrupted call failed and rolled back the entire load.
+
+The packager uses PyYAML and a new output filename. The skill validator and archive inspection passed. The ZIP contains only the plugin manifest, OAuth configuration, Nodemere icon and skill. MCP tests use a local HTTP listener and a simulated upstream. PostgreSQL tests use a throwaway cluster, representative columns, real envelope guards, synthetic research and test keys. They exercise permissions, competing claims, lost workers, rejected stale writes, a broken call link, concurrent apply and owner reset. They do not contact providers.
+
+**Release gates** — Local implementation only. Supabase function inventory access was denied and the public demo resource metadata URL returned HTTP 404. The private plugin is packaged locally. It has not been saved to ChatGPT, shared or installed. No hosted migration, provider action or deployment was run.
+
+1. Complete the Phase 1 setup and Phase 2 provider configuration. Verify the actual schema and encryption bindings against the migration, then apply it after Phase 1 in an authorized environment. Deploy the matching backend and dedicated `nodemere-demo` Edge Function with [its config](../supabase/config.toml). Keep signing and provider credentials server-side.
+2. Verify remote OAuth discovery, the five-tool list, bearer handling, ordinary-account rejection, owner-approved reset and a synthetic load with the correct account. Verify network payload limits, live knowledge isolation and delivery safeguards. Save the private plugin only after verifying the hosted connection. Check real phone, desktop and web sessions before rep distribution. All three remain unverified.
+3. For rollback, disconnect the demo plugin, stop new requests and let workers drain. Revert the dedicated function and backend changes together. Disable the new RPC grant, preserving encrypted working data for review. Keep the Phase 1 owner controls and existing plugins in place. Never reset unsaved work as a deployment shortcut.

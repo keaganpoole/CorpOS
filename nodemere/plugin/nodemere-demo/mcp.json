@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "nodemere-demo": {
+      "type": "streamable-http",
+      "url": "https://grpgmhhtmfiwukncucaq.supabase.co/functions/v1/nodemere-demo",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "client": { "mode": "dcr" },
+            "authorizationUrl": "https://grpgmhhtmfiwukncucaq.supabase.co/auth/v1/oauth/authorize",
+            "tokenUrl": "https://grpgmhhtmfiwukncucaq.supabase.co/auth/v1/oauth/token",
+            "registrationUrl": "https://grpgmhhtmfiwukncucaq.supabase.co/auth/v1/oauth/clients/register",
+            "baseScopes": ["email"]
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,2 +1,6 @@
 [functions.nodemere-mcp]
 verify_jwt = false
+
+# MCP discovery is public. Tool calls forward the user bearer to workforce auth.
+[functions.nodemere-demo]
+verify_jwt = false

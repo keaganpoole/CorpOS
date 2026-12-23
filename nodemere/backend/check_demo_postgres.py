@@ -15,7 +15,7 @@ from uuid import uuid4
 import psycopg2
 
 
-def exercise(connect, configure):
+def exercise(connect, configure, after_reset=None):
     migration = Path(__file__).parents[1] / "sql/2026_12_22_demo_control.sql"
     db = connect()
     db.autocommit = True
@@ -151,11 +151,13 @@ def exercise(connect, configure):
     with ThreadPoolExecutor(8) as pool:
         assert sum(pool.map(claim, range(8))) == 1
     assert act(owner, "reset", 1) == "completed"
+    if after_reset:
+        after_reset(cur, scalar, rejected, act, owner, rep, viewer, connect)
     db.close()
     print("PASS: migration, access, decisions, rollback, preservation, stale requests, eight concurrent claims")
 
 
-def run():
+def run(after_reset=None):
     root = Path(os.environ.get("PG_BIN") or (Path(shutil.which("initdb")).parent if shutil.which("initdb")
                                              else "C:/Program Files/PostgreSQL/17/bin"))
     def pg(tool, *args, **options):
@@ -182,7 +184,7 @@ def run():
                 pg("psql", "-X", "-h", "127.0.0.1", "-p", str(port), "-U", "postgres", "-d", "postgres",
                    *args, "-f", script, env={**os.environ, "PGPASSWORD": password})
             exercise(lambda: psycopg2.connect(user="postgres", host="127.0.0.1", port=port,
-                                              dbname="postgres", password=password), configure)
+                                              dbname="postgres", password=password), configure, after_reset)
         finally:
             pg("pg_ctl", "-D", cluster, "-m", "fast", "-w", "stop")
 

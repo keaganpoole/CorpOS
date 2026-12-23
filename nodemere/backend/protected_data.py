@@ -121,9 +121,9 @@ class ProtectedClient:
         if table in RECORD_ID_FIELDS: row.pop(RECORD_ID_FIELDS[table], None)
         return row
 
-    def encode(self, table, values, existing=None):
+    def encode(self, table, values, existing=None, *, engine=None):
         row = dict(values)
-        engine = Envelope(self.database)
+        engine = engine or Envelope(self.database)
         context = {**(existing or {}), **row}
         record_field = RECORD_ID_FIELDS.get(table, 'id')
         if existing is None and table in RECORD_ID_FIELDS:

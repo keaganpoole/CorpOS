@@ -391,6 +391,13 @@ def salon_demo(store, generation, offerings, *, closed_dates=(), now=None):
     """
     business = claimed_demo(store, generation, fields=(
         "id,user_id,demo_generation,demo_state,business_timezone,business_hours"))
+    return render_salon(business, offerings, closed_dates=closed_dates, now=now, store=store)
+
+
+def render_salon(business, offerings, *, closed_dates=(), now=None, store=None,
+                 services=None, staff=None):
+    """Render against a claimed catalog or a staged catalog for an atomic empty-workspace load."""
+    generation = business["demo_generation"]
     try:
         zone = ZoneInfo(business["business_timezone"])
     except (KeyError, TypeError, ZoneInfoNotFoundError, ValueError):
@@ -402,9 +409,10 @@ def salon_demo(store, generation, offerings, *, closed_dates=(), now=None):
     offerings = list(dict.fromkeys(offerings))
     if not offerings:
         raise ValueError("Provide at least one resolved salon service and stylist")
-    services = _catalog(store, business, "services", "name", {o.service_id for o in offerings})
-    staff = _catalog(store, business, "staff", "full_name,working_hours,staff_type",
-                     {o.staff_id for o in offerings})
+    if store is not None:
+        services = _catalog(store, business, "services", "name", {o.service_id for o in offerings})
+        staff = _catalog(store, business, "staff", "full_name,working_hours,staff_type",
+                         {o.staff_id for o in offerings})
     if any(not str(r.get("name") or "").strip() for r in services.values()):
         raise ValueError("Every service needs a name")
     if any(not str(r.get("full_name") or "").strip() or r.get("staff_type") not in ("team_member", "both")
@@ -412,11 +420,11 @@ def salon_demo(store, generation, offerings, *, closed_dates=(), now=None):
         raise ValueError("Every stylist must be a named, bookable team member")
     schema, config, people = _people(business)
     calendar = _Calendar(business, now, services, staff, offerings,
-                         _busy(store, business["id"], now.date()),
+                         _busy(store, business["id"], now.date()) if store is not None else {},
                          {date.fromisoformat(d).isoformat() for d in closed_dates})
     visits = calendar.populate(people)
     calls = _calls(calendar, people, *visits)
-    if claimed_demo(store, generation)["id"] != business["id"]:
+    if store is not None and claimed_demo(store, generation)["id"] != business["id"]:
         raise PreparationStopped("Demo workspace changed")
     return dict(template=VERSION, business_id=business["id"], generation=generation,
                 as_of=now.isoformat(), timezone=zone.key, warnings=calendar.warnings,

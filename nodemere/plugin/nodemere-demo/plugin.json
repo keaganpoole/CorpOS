@@ -1,0 +1,22 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "nodemere-demo",
+  "version": "0.1.0",
+  "description": "Prepare a salon demonstration in Nodemere’s dedicated, owner-reset workspace.",
+  "author": { "name": "Keagan Poole" },
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Nodemere Demo Preparation",
+        "logo": "./assets/nodemere.svg",
+        "composerIcon": "./assets/nodemere.svg",
+        "shortDescription": "Prepare a salon demo",
+        "longDescription": "Check demo readiness, research one salon, resolve conflicting details and load a reviewed setup with fictional customers, appointments and call transcripts.",
+        "developerName": "Keagan Poole",
+        "category": "Productivity",
+        "capabilities": ["Interactive"],
+        "defaultPrompt": "Check whether I can prepare a salon demo in Nodemere."
+      }
+    }
+  }
+}
