@@ -68,7 +68,7 @@ def guard_route(tenant, path, method):
                          "/api/sonar/billing/portal", "/users/me/onboarding",
                          "/api/sonar/payments/outbound-test"))
         or (method not in ("GET", "HEAD") and path.startswith((
-            "/businesses/me/forwarding", "/api/sonar/scenarios", "/api/workforce/",
+            "/api/sonar/scenarios", "/api/workforce/",
             "/api/scenarios", "/api/trigger-scenario", "/api/sonar/payments/test-mode",
             "/api/sonar/send-email", "/api/sonar/cancel-subscription")))):
         raise HTTPException(403, "Unavailable in the shared demo.")

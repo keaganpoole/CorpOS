@@ -67,7 +67,7 @@ def test_roles_and_both_inboxes():
     "/create-checkout-session", "/api/sonar/billing/portal", "/api/sonar/payments/test-mode",
     "/api/sonar/payments/outbound-test", "/api/sonar/cancel-subscription", "/api/sonar/scenarios",
     "/users/me/onboarding", "/api/workforce/invitations", "/api/scenarios/run-builder",
-    "/api/sonar/send-email", "/businesses/me/forwarding/caller-id/start",
+    "/api/sonar/send-email",
     "/users/me/integrations/gmail/authorize",
 ])
 def test_demo_restrictions_do_not_change_ordinary_routes(path):
