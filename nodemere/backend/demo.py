@@ -1,0 +1,133 @@
+"""One server-designated workspace. No client-provided business or owner IDs."""
+import os
+import re
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Response
+from pydantic import BaseModel, Field
+
+from .authorization import current_tenant
+
+
+def in_demo():
+    return bool(getattr(current_tenant.get(), "is_demo", False))
+
+
+def require_generation(business, claims):
+    if business.get("is_demo"):
+        generation = business.get("demo_generation")
+        if generation is None or (claims or {}).get("demo_generation") != generation:
+            raise HTTPException(409, "This demo session has ended.")
+    elif (claims or {}).get("demo_generation") is not None:
+        raise HTTPException(403, "Demo session unavailable.")
+
+
+def knowledge_key(business):
+    return (f"{business['id']} demo {business['demo_generation']}"
+            if business.get("is_demo") else business["id"])
+
+
+def destination(channel):
+    if channel == "call":
+        value = os.getenv("NODEMERE_DEMO_LINE", "").strip()
+        valid = re.fullmatch(r"\+[1-9][0-9]{7,14}", value)
+    elif channel == "email":
+        value = os.getenv("NODEMERE_DEMO_EMAIL", "").strip()
+        valid = re.fullmatch(r"[a-zA-Z0-9._+%-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", value)
+    else:
+        valid = False
+    if not valid:
+        raise HTTPException(503, "Dedicated demo destination is unavailable.")
+    return value
+
+
+def guard_route(tenant, path, method):
+    if not getattr(tenant, "is_demo", False):
+        return
+    path = path.rstrip("/")
+    if (path.startswith(("/users/me/integrations/", "/create-checkout-session",
+                         "/api/sonar/billing/portal", "/users/me/onboarding",
+                         "/api/sonar/payments/outbound-test"))
+        or (method not in ("GET", "HEAD") and path.startswith((
+            "/businesses/me/forwarding", "/api/sonar/scenarios", "/api/workforce/",
+            "/api/scenarios", "/api/trigger-scenario", "/api/sonar/payments/test-mode",
+            "/api/sonar/send-email", "/api/sonar/cancel-subscription")))):
+        raise HTTPException(403, "Unavailable in the shared demo.")
+
+
+class Command(BaseModel):
+    action: Literal["request", "approve", "deny", "reset", "grant", "revoke"]
+    generation: int = Field(ge=0)
+    ticket: UUID | None = None
+    viewer: UUID | None = None
+
+
+def build_router(store):
+    router = APIRouter(prefix="/api/demo")
+
+    def access():
+        tenant = current_tenant.get()
+        if not tenant or tenant.service:
+            raise HTTPException(403, "Sign in to continue.")
+        if tenant.is_demo:
+            return tenant, "rep", {}
+        config = (store.table("demo_locker").select("owner_id,viewers")
+                  .limit(1).execute().data or [{}])[0]
+        role = ("owner" if tenant.actor_id == config.get("owner_id") else
+                "viewer" if tenant.actor_id in (config.get("viewers") or []) else None)
+        return tenant, role, config
+
+    @router.get("/status")
+    def status(response: Response, locker: bool = False):
+        response.headers["Cache-Control"] = "private, no-store"
+        tenant, role, config = access()
+        if locker and role not in ("owner", "viewer"):
+            raise HTTPException(403, "Locker access required.")
+        if not role:
+            return {"role": None}
+        query = store.table("businesses").select("id,name,demo_generation,demo_state").eq("is_demo", True)
+        if role == "rep":
+            query = query.eq("id", tenant.business_id)
+        business = (query.limit(1).execute().data or [None])[0]
+        if not business:
+            return {"role": role, "business": None}
+        fields = "id,outcome,requested_at,decided_at" + (",requested_by,decided_by,error_code" if locker else "")
+        rows = (store.table("demo_resets").select(fields).eq("business_id", business["id"])
+                .order("requested_at", desc=True).limit(20 if locker else 1).execute().data or [])
+        result = {"role": role, "business": business, "history": rows}
+        if locker and role == "owner":
+            result.update(viewers=config["viewers"], line_configured=configured("call"),
+                          email_configured=configured("email"))
+        return result
+
+    @router.post("/control")
+    def control(command: Command):
+        tenant, role, _ = access()
+        if role != ("rep" if command.action == "request" else "owner"):
+            raise HTTPException(403, "This action is restricted.")
+        result = store.rpc("nodemere_demo_control", {
+            "actor": tenant.actor_id, "action": command.action, "expected_generation": command.generation,
+            "ticket": str(command.ticket) if command.ticket else None,
+            "viewer": str(command.viewer) if command.viewer else None,
+        }).execute().data
+        if result not in {"denied", "completed", "pending", "updated"}:
+            messages = {
+                "busy": "Finish active calls before resetting. Preparation stays blocked.",
+                "failed": "Cleanup failed. Changes were rolled back and preparation is blocked.",
+                "invalid": "Check the viewer’s account ID.",
+                "forbidden": "This action is restricted.",
+            }
+            raise HTTPException(403 if result == "forbidden" else 409,
+                                messages.get(result, "Demo changed. Refresh and try again."))
+        return {"outcome": result}
+
+    return router
+
+
+def configured(channel):
+    try:
+        destination(channel)
+        return True
+    except HTTPException:
+        return False

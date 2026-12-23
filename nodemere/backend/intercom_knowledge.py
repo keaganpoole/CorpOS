@@ -412,6 +412,8 @@ def sync_business_documents(store, business: dict, api_key: str, http=requests) 
     services = (store.table("services").select(SERVICE_FIELDS).eq("business_id", business_id).limit(1000).execute().data or [])
     staff = (store.table("staff").select(STAFF_FIELDS).eq("business_id", business_id).limit(200).execute().data or [])
     content_by_type = render_documents(business, services, staff)
+    from .demo import knowledge_key
+    business_id = knowledge_key(business)
     provider_documents = _existing_text_documents(business_id, api_key, http=http)
     cached_documents = _business_document_cache.setdefault(str(business_id), {})
     references = []
@@ -538,7 +540,8 @@ def build_intercom_knowledge(store, business: dict, api_key: str, agent_id: str,
     if not business_documents:
         raise ValueError("No business knowledge documents are available for this call")
     attach_documents_to_branch(api_key, agent_id, branch_id, business_documents, http=http)
-    _remember_business_knowledge(business["id"], agent_id, branch_id, business_documents)
+    from .demo import knowledge_key
+    _remember_business_knowledge(knowledge_key(business), agent_id, branch_id, business_documents)
     return branch_id, business_documents
 
 

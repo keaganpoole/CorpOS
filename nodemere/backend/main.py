@@ -205,6 +205,8 @@ app = FastAPI(title="Nodemere API")
 app.add_middleware(UploadLimitMiddleware)
 from .workforce import router as workforce_router
 app.include_router(workforce_router)
+from . import demo
+app.include_router(demo.build_router(getattr(supabase_admin, "raw", supabase_admin)))
 from .record_reads import router as record_read_router
 app.include_router(record_read_router)
 app.include_router(build_visitor_router(supabase_admin, get_current_user))
@@ -452,6 +454,8 @@ def _coerce_boolean(value, default: bool = False) -> bool:
 def is_payment_test_mode() -> bool:
     """Read the database-controlled payment safety switch for each request."""
     global PAYMENT_TEST_MODE
+    if demo.in_demo():
+        return True
     if TEST_MODE or STRIPE_REAL_TEST_MODE:
         PAYMENT_TEST_MODE = True
         stripe.api_key = STRIPE_TEST_SECRET_KEY
@@ -468,7 +472,7 @@ def is_payment_test_mode() -> bool:
 
 
 def is_real_stripe_test_mode() -> bool:
-    return bool(STRIPE_REAL_TEST_MODE)
+    return not demo.in_demo() and bool(STRIPE_REAL_TEST_MODE)
 
 
 def _stripe_connect_client_id() -> Optional[str]:
@@ -2863,6 +2867,8 @@ def _exchange_stripe_code(code: str) -> dict:
 
 
 def _get_connected_stripe_request_options(user_id: str) -> dict:
+    if demo.in_demo():
+        raise HTTPException(403, "Live payments unavailable for demos")
     integration = _fetch_integration_row(user_id, "stripe")
     credentials = (integration or {}).get("credentials") or {}
     stripe_user_id = credentials.get("stripe_user_id")
@@ -3002,6 +3008,8 @@ def _gmail_api_request(user_id: str, method: str, url: str, **kwargs) -> request
 
 
 def _send_gmail_email_for_user(user_id: str, to: str, subject: str, body: str) -> dict:
+    if demo.in_demo():
+        raise HTTPException(403, "Connected mailbox delivery is disabled for demos.")
     integration = _get_valid_gmail_integration(user_id)
     connected_email = integration.get("connected_email")
     raw_message = (
@@ -3164,6 +3172,8 @@ def _parse_outlook_message(message: dict) -> dict:
 
 
 def _send_outlook_email_for_user(user_id: str, to: str, subject: str, body: str) -> dict:
+    if demo.in_demo():
+        raise HTTPException(403, "Connected mailbox delivery is disabled for demos.")
     integration = _get_valid_outlook_integration(user_id)
     connected_email = integration.get("connected_email")
     payload = {
@@ -3193,6 +3203,8 @@ def _send_outlook_email_for_user(user_id: str, to: str, subject: str, body: str)
 
 
 def _send_email_for_user(user_id: str, to: str, subject: str, body: str, provider: Optional[str] = None) -> dict:
+    if demo.in_demo():
+        raise HTTPException(403, "Connected mailbox delivery is disabled for demos.")
     """Route email sending through the connected integration provider."""
     if not provider:
         integration = _fetch_integration_row(user_id, "outlook")
@@ -3613,7 +3625,7 @@ def is_public_api_route(request: Request) -> bool:
     if path == "/api/public/project-intelligence" and request.method == "GET":
         return True
     if path == "/api/sonar/payments/test-mode" and request.method == "GET":
-        return True
+        return not request.headers.get("authorization")
     if path.startswith("/api/contracts/"):
         return True
     if path.startswith("/api/upload/") or path.startswith("/api/verification/"):
@@ -3658,7 +3670,10 @@ async def require_internal_tool_authorization(request: Request):
         from .authorization import account_active
         if not account_active(getattr(supabase_admin,'raw',supabase_admin),claims['sub']):
             raise HTTPException(403,'Tool business account is unavailable')
-        current_tenant.set(Tenant(claims["sub"], business["id"], claims["sub"], service=True))
+        demo.require_generation(business, claims)
+        current_tenant.set(Tenant(claims["sub"], business["id"], claims["sub"], service=True,
+                                  is_demo=business.get("is_demo") is True,
+                                  demo_generation=business.get("demo_generation")))
 
 
 @app.middleware("http")
@@ -3695,6 +3710,7 @@ async def require_authenticated_api_request(request: Request, call_next):
             resolve_session_tenant, raw_db, str(user.id),
             aal=getattr(user,"nodemere_aal","aal1"), allow_missing=onboarding,
         )
+        demo.guard_route(tenant, path, request.method)
         if onboarding:
             logging.info(
                 "onboarding.authorization.resolved user_id=%s aal=%s tenant_business_id=%s tenant_role=%s tenant_mfa_required=%s token_mfa_enrolled=%s",
@@ -3706,7 +3722,9 @@ async def require_authenticated_api_request(request: Request, call_next):
             # A failed first save can leave the owner business row committed
             # before membership repair runs. Let the owner re-enter onboarding
             # so the endpoint can restore the missing membership safely.
-            owned_business = raw_db.table('businesses').select('id').eq('user_id',str(user.id)).limit(1).execute().data
+            owned_business = raw_db.table('businesses').select('id,is_demo').eq('user_id',str(user.id)).limit(1).execute().data
+            if owned_business and owned_business[0].get("is_demo"):
+                raise HTTPException(403, "Use Request Demo Reset in Settings")
             if owned_business:
                 logging.info("onboarding.authorization.recovery user_id=%s business_id=%s", str(user.id), owned_business[0].get('id'))
         elif onboarding:
@@ -3923,7 +3941,7 @@ def set_payment_test_mode(enabled: bool):
     logging.info('main.set_payment_test_mode.event_3271')
 
 def get_payment_mode_label() -> str:
-    return "test" if PAYMENT_TEST_MODE or is_real_stripe_test_mode() else "live"
+    return "test" if demo.in_demo() or PAYMENT_TEST_MODE or is_real_stripe_test_mode() else "live"
 
 def get_payment_frontend_base_url() -> str:
     if is_payment_test_mode() or is_real_stripe_test_mode():
@@ -4363,6 +4381,8 @@ async def emit_verified_payment_received(payload: dict, payment_intent_id: str):
 
 
 def emit_scenario_trigger(trigger_key: str, payload: Optional[dict] = None, created_at: Optional[datetime] = None):
+    if demo.in_demo():
+        return
     normalized_trigger_key = (trigger_key or "").strip()
     if not normalized_trigger_key:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="trigger_key is required")
@@ -5198,7 +5218,7 @@ def get_inbound_call_boot_context(called_number: Optional[str], forwarded_from: 
         context.get("user_id") or business.get("user_id"),
     )
     escalation_staff = get_escalation_staff_for_business(business.get("id"))
-    snapshot = cached_business_knowledge(business.get("id"), elevenlabs_agent_id_inbound)
+    snapshot = cached_business_knowledge(demo.knowledge_key(business), elevenlabs_agent_id_inbound)
     cached = {
         "cached_at": now,
         "business": business,
@@ -5210,7 +5230,8 @@ def get_inbound_call_boot_context(called_number: Optional[str], forwarded_from: 
         "knowledge_snapshot": snapshot,
         "cache_hit": False,
     }
-    INBOUND_CALL_BOOT_CACHE[key] = cached
+    if not business.get("is_demo"):
+        INBOUND_CALL_BOOT_CACHE[key] = cached
     return cached
 
 
@@ -5589,7 +5610,7 @@ def parse_usage_seconds(value) -> int:
 def increment_business_usage_summary(business_id, duration_delta_seconds) -> None:
     business_id = int_or_none(business_id)
     duration_delta_seconds = parse_usage_seconds(duration_delta_seconds)
-    if not business_id or duration_delta_seconds <= 0:
+    if demo.in_demo() or not business_id or duration_delta_seconds <= 0:
         return
 
     try:
@@ -5693,6 +5714,9 @@ def get_user_plan_context(user_id: str) -> dict:
     if not profile:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User profile not found")
 
+    if demo.in_demo():
+        return {"user": profile, "plan": "pro", "status": "active",
+                "entitlements": {**DEFAULT_PLAN_ENTITLEMENTS["pro"], "overage_enabled": False}}
     plan_slug = str(profile.get("plan") or "free").strip().lower()
     if plan_slug not in DEFAULT_PLAN_ENTITLEMENTS:
         plan_slug = "free"
@@ -5894,6 +5918,7 @@ def get_usage_snapshot(user_id: str) -> dict:
         alert_level = "normal"
     return {
         "business_id": business.get("id"),
+        **({"is_demo": True} if business.get("is_demo") else {}),
         "plan": context["plan"],
         "subscription_status": context["status"] or "unknown",
         "included_seconds": included_seconds,
@@ -5944,6 +5969,8 @@ def attach_overage_to_upcoming_invoice(invoice: dict) -> None:
         return
 
     usage = get_usage_snapshot(str(user["id"]))
+    if not usage.get("business_id") or usage.get("is_demo"):
+        return
 
     existing_response = (
         supabase_admin.table("billing_overage_events")
@@ -7439,6 +7466,12 @@ def deliver_existing_secure_link_by_email(
         )
 
     recipient_email = _customer_email_for_secure_link(context)
+    if demo.in_demo():
+        try:
+            recipient_email = demo.destination("email")
+        except HTTPException:
+            return _secure_link_delivery_failure(request_result=request_result,
+                code="demo_email_unavailable", message="The demo inbox is not configured.")
     if not recipient_email:
         return _secure_link_delivery_failure(
             request_result=request_result,
@@ -8031,6 +8064,8 @@ def scenario_uses_payment_features(payload: dict) -> bool:
 
 
 def require_scenario_feature_access(user_id: str, scenario: dict, *, direction: str = "scenario") -> dict:
+    if demo.in_demo():
+        raise HTTPException(403, "Scenarios are disabled for demos")
     context = require_plan_access(user_id, direction)
     if scenario_uses_payment_features(scenario):
         require_payment_access(user_id)
@@ -8427,6 +8462,8 @@ async def twilio_inbound_webhook(request: Request):
         raise HTTPException(403,'Called number is not assigned to an active business')
     from .authorization import scenario_tenant, tenant_scope
     call_tenant=scenario_tenant(getattr(supabase_admin,'raw',supabase_admin), {'business_id':business['id'],'user_id':resolved_user_id})
+    if call_tenant.is_demo:
+        demo.require_generation(business, {"demo_generation": call_tenant.demo_generation})
     mark("tenant_resolved")
     activation_test_call = is_pending_forwarding_test_call(business, to_number)
     if activation_test_call and not elevenlabs_agent_id_activation:
@@ -8447,7 +8484,8 @@ async def twilio_inbound_webhook(request: Request):
         mark("activation_test_call_bypassed_business_hours")
     if not activation_test_call:
         try:
-            enforce_call_minutes(str(resolved_user_id or ""), business, direction="inbound")
+            with tenant_scope(call_tenant):
+                enforce_call_minutes(str(resolved_user_id or ""), business, direction="inbound")
             mark("call_minutes_checked")
         except HTTPException as exc:
             detail = exc.detail if isinstance(exc.detail, dict) else {}
@@ -8524,7 +8562,7 @@ async def twilio_inbound_webhook(request: Request):
     # Twilio-to-ElevenLabs transfer.
     knowledge_snapshot = None if activation_test_call else context.get("knowledge_snapshot")
     if not activation_test_call and knowledge_snapshot is None:
-        knowledge_snapshot = cached_business_knowledge(business.get("id"), elevenlabs_agent_id_inbound)
+        knowledge_snapshot = cached_business_knowledge(demo.knowledge_key(business), elevenlabs_agent_id_inbound)
     mark("knowledge_snapshot_loaded")
     if knowledge_snapshot:
         _knowledge_branch_id, knowledge_override = knowledge_snapshot
@@ -8632,6 +8670,16 @@ async def twilio_escalation_dial(transfer_id: str, request: Request):
 
     transfer = transfer_state["transfer"]
     target_number = normalize_phone_number(transfer.get("target_number"))
+    bound_id = transfer_state["call_log"].get("business_id")
+    if bound_id and transfer.get("business_id") and str(bound_id) != str(transfer["business_id"]):
+        raise HTTPException(403, "Transfer business mismatch")
+    if bound_id or transfer.get("business_id"):
+        target_business = load_business_by_id(bound_id or transfer["business_id"])
+        if not target_business:
+            raise HTTPException(403, "Transfer business unavailable")
+        demo.require_generation(target_business, transfer)
+        if target_business.get("is_demo"):
+            target_number = demo.destination("call")
     whisper_url = escalation_transfer_webhook_url(transfer_id, "staff-whisper")
     complete_url = escalation_transfer_webhook_url(transfer_id, "dial-complete")
     status_url = escalation_transfer_webhook_url(transfer_id, "dial-status")
@@ -8839,6 +8887,13 @@ async def route_call_compat(request: Request, _internal: None = Depends(require_
         is_pending_forwarding_test_call(business, call_payload.get("to_number"))
         or is_activation_agent_call(payload)
     )
+    if business and business.get("is_demo"):
+        from .authorization import scenario_tenant, tenant_scope
+        authority = scenario_tenant(getattr(supabase_admin, "raw", supabase_admin), {
+            "business_id": business["id"], "user_id": business["user_id"]})
+        demo.require_generation(business, {"demo_generation": authority.demo_generation})
+    else:
+        authority = None
     if not activation_test_call:
         inbound_open, inbound_reason = is_business_call_window_open(business, layer="inbound")
         if not inbound_open:
@@ -8847,7 +8902,11 @@ async def route_call_compat(request: Request, _internal: None = Depends(require_
                 "skipped": True,
                 "reason": inbound_reason or "Inbound receptionist is unavailable",
             }
-        enforce_call_minutes(str(resolved_user_id or ""), business, direction="inbound")
+        if authority:
+            with tenant_scope(authority):
+                enforce_call_minutes(str(resolved_user_id), business, direction="inbound")
+        else:
+            enforce_call_minutes(str(resolved_user_id or ""), business, direction="inbound")
     receptionist = (
         (context.get("receptionist") if receptionist_direction_allows("inbound", (context.get("receptionist") or {}).get("direction")) else None)
         or find_inbound_receptionist_for_business(
@@ -8865,14 +8924,18 @@ async def route_call_compat(request: Request, _internal: None = Depends(require_
         "forwarding_target_number": get_business_forwarding_target_number(business),
     }
 
-    upsert_active_call_log(
-        call_payload,
-        user_id=context.get("user_id") or (business or {}).get("user_id"),
-        business_id=business.get("id") if business else None,
-        receptionist=receptionist,
-    )
+    if authority:
+        persist_inbound_call_log(call_payload, authority, business_id=business["id"],
+                                 user_id=authority.owner_id, receptionist=receptionist)
+    else:
+        upsert_active_call_log(
+            call_payload,
+            user_id=context.get("user_id") or (business or {}).get("user_id"),
+            business_id=business.get("id") if business else None,
+            receptionist=receptionist,
+        )
 
-    event = None if activation_test_call else emit_scenario_trigger(call_payload["trigger_key"], event_payload)
+    event = None if activation_test_call or (business or {}).get("is_demo") else emit_scenario_trigger(call_payload["trigger_key"], event_payload)
     push_live_event(
         f"Call route trigger received ({call_payload['trigger_key']}).",
         actor="system",
@@ -8937,6 +9000,10 @@ async def route_call_compat(request: Request, _internal: None = Depends(require_
                 "voice_id": receptionist.get("elevenlabs_voice_id"),
             },
         }
+    if business and business.get("is_demo"):
+        snapshot = cached_business_knowledge(demo.knowledge_key(business), elevenlabs_agent_id_inbound)
+        response_payload.setdefault("conversation_config_override", {})["agent"] = {
+            "prompt": {"knowledge_base": snapshot[1] if snapshot else []}}
     return response_payload
 
 @app.post("/api/tools/report-intent-checkpoint", tags=["Server Tools"])
@@ -9222,6 +9289,11 @@ from .outbound_payments import PaymentLookup, PaymentSend, handle_payment, outbo
 
 
 def outbound_customer_payment(request, payload):
+    if demo.in_demo():
+        if isinstance(payload, PaymentLookup) and not isinstance(payload, PaymentSend):
+            return {"quote": None, "payments": [], "history_scope": "No verified production payments in this demo."}
+        return {"ok": True, "status": "simulated", "simulated": True, "sent": False,
+                "message": "Demo only. No payment was taken or payment link sent."}
     from . import main as payment_backend
     try:
         return handle_payment(payment_backend, request.state.internal_claims or {}, payload)
@@ -9675,7 +9747,7 @@ async def legacy_server_tool(
                 "main_content": mission,
             },
         }
-        knowledge_snapshot = cached_business_knowledge(business.get("id"), elevenlabs_agent_id_outbound) if elevenlabs_agent_id_outbound else None
+        knowledge_snapshot = cached_business_knowledge(demo.knowledge_key(business), elevenlabs_agent_id_outbound) if elevenlabs_agent_id_outbound else None
         call_context = {
             "user_id": user_id,
             "business": business,
@@ -10729,6 +10801,8 @@ async def legacy_server_tool(
         )
         escalation_staff = get_escalation_staff_for_business(business.get("id") if business else None)
         target_number = normalize_phone_number((escalation_staff or {}).get("phone"))
+        if demo.in_demo():
+            target_number = demo.destination("call")
         logging.info("main.escalation_transfer_staff_resolved.event_1")
         if not target_number:
             logging.warning("main.escalation_transfer_missing_target.event_1")
@@ -10767,6 +10841,7 @@ async def legacy_server_tool(
         transfer_id = str(uuid4())
         transfer_payload = {
             "id": transfer_id,
+            **({"demo_generation": business["demo_generation"]} if demo.in_demo() else {}),
             "business_id": business.get("id") if business else None,
             "user_id": user_id,
             "receptionist_id": (transfer_receptionist or {}).get("id"),
@@ -10966,6 +11041,10 @@ async def elevenlabs_post_call_webhook(
             conversation_id=conversation_id,provider_call_sid=provider_sid)
     tenant=trusted_call_tenant(getattr(supabase_admin,"raw",supabase_admin),claims=claims,
         conversation_id=conversation_id,provider_call_sid=provider_sid)
+    # Without a capability trusted_call_tenant requires an existing provider
+    # binding. Demo rows are stamped on insert and removed during reset.
+    if claims:
+        demo.require_generation({"is_demo": tenant.is_demo, "demo_generation": tenant.demo_generation}, claims)
     validate_references(getattr(supabase_admin,"raw",supabase_admin),tenant,dynamic)
     with tenant_scope(tenant):
         return await persist_elevenlabs_event(payload)
@@ -11829,7 +11908,7 @@ async def create_intercom_session(payload: dict, current_user: dict = Depends(ge
     if not voice_response.ok:
         logging.warning("main.intercom_voice_validation.invalid status=%s", voice_response.status_code)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This receptionist's voice is unavailable. Choose another receptionist or update the voice ID.")
-    knowledge_snapshot = cached_business_knowledge(business["id"], elevenlabs_agent_id_intercom)
+    knowledge_snapshot = cached_business_knowledge(demo.knowledge_key(business), elevenlabs_agent_id_intercom)
     if knowledge_snapshot:
         knowledge_branch_id, knowledge_override = knowledge_snapshot
     else:
@@ -11839,12 +11918,15 @@ async def create_intercom_session(payload: dict, current_user: dict = Depends(ge
             knowledge_branch_id, knowledge_override = load_branch_business_knowledge(
                 elevenlabs_api_key,
                 elevenlabs_agent_id_intercom,
-                business["id"],
+                demo.knowledge_key(business),
             )
         except Exception:
             logging.exception("main.intercom_knowledge.branch_unavailable")
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Voice conversation branch is unavailable. Please try again.")
+    if business.get("is_demo") and not knowledge_override:
+        raise HTTPException(503, "The current demo's knowledge is not ready.")
     intercom_row = (intercom_store().table("intercom").insert({
+        **({"demo_generation": business["demo_generation"]} if business.get("is_demo") else {}),
         "business_id": business["id"],
         "user_id": user_id,
         "hired_receptionist_id": int_or_none(receptionist_id),
@@ -11993,6 +12075,8 @@ async def save_intercom_conversation(payload: dict, current_user: dict = Depends
     first_user_line = next((item.get("text") for item in transcript if item.get("role") == "user" and item.get("text")), None)
     intercom_id = uuid_or_none(payload.get("intercom_id") or payload.get("id"))
     existing = (first_query_row(intercom_store().table("intercom").select("*").eq("id", intercom_id).eq("business_id", business["id"]).eq("user_id", user_id)) if intercom_id else None)
+    if business.get("is_demo") and not existing:
+        raise HTTPException(409, "Intercom session has ended.")
     elevenlabs_conversation_id = payload.get("elevenlabs_conversation_id")
     title = str(payload.get("title") or first_user_line or "Conversation").strip()[:120]
     existing_metadata = existing.get("metadata") if isinstance((existing or {}).get("metadata"), dict) else {}
@@ -14890,7 +14974,7 @@ async def call_customer(payload: dict, current_user: dict = Depends(get_current_
         "person": person or {},
         "customer": person or {},
         "_scenario": {},
-        "knowledge_snapshot": cached_business_knowledge((business or {}).get("id"), elevenlabs_agent_id_outbound) if elevenlabs_agent_id_outbound else None,
+        "knowledge_snapshot": cached_business_knowledge(demo.knowledge_key(business), elevenlabs_agent_id_outbound) if business and elevenlabs_agent_id_outbound else None,
     }
 
     result = await scenario_engine.action_executor._call_customer(node, context)
@@ -15105,6 +15189,8 @@ async def create_payment_profile(
 
 def create_customer_checkout(amount, currency, payment_metadata, application_fee_amount,
                              payment_mode_base_url, stripe_request_options, *, return_url=None, **customer_options):
+    if demo.in_demo():
+        raise HTTPException(403, "Live checkout is disabled for demos.")
     payment_intent_data = {
         "metadata": payment_metadata,
     }
@@ -15769,6 +15855,11 @@ async def dispatch_scheduled_call(task, attempt_id):
 
     business_id = task["business_id"]
     business = load_business_by_id(business_id) or {}
+    if business.get("is_demo"):
+        active = (supabase.table("scheduled_call_tasks").select("id").eq("id", task["id"])
+                  .eq("business_id", business_id).eq("attempt_id", attempt_id).execute().data)
+        if not active:
+            raise DispatchRejected("This demo task has ended.")
     owner = task["user_id"]
     person = load_scheduled_call_person(task["person_id"], business_id)
     number = normalize_phone_number((person or {}).get("phone") or (person or {}).get("phone_number"))
@@ -15813,7 +15904,7 @@ async def dispatch_scheduled_call(task, attempt_id):
         "person": person, "customer": person, "receptionist": receptionist,
         "appointment": appointment, "service": service or {}, "_scheduled_call_log_id": attempt_id,
         "_scheduled_call_records": records,
-        "knowledge_snapshot": cached_business_knowledge(business_id, elevenlabs_agent_id_outbound)
+        "knowledge_snapshot": cached_business_knowledge(demo.knowledge_key(business), elevenlabs_agent_id_outbound)
                               if elevenlabs_agent_id_outbound else None,
     }
     if task["source"] == "intercom":
@@ -16712,7 +16803,9 @@ def _reset_token_hash(token: str) -> str:
 
 
 def _owned_business_for_reset(user_id: str) -> dict:
-    rows = supabase_admin.table("businesses").select("id,name").eq("user_id", user_id).order("id").limit(1).execute().data or []
+    rows = supabase_admin.table("businesses").select("id,name,is_demo").eq("user_id", user_id).order("id").limit(1).execute().data or []
+    if rows and rows[0].get("is_demo"):
+        raise HTTPException(403, "Use Request Demo Reset in Settings")
     return rows[0] if rows else {}
 
 

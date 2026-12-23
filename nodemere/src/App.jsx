@@ -28,6 +28,7 @@ const SHOW_CUSTOMER_EXPERIENCE_FEEDBACK = true;
 
 // Sonar Dashboard
 import SonarDashboard from './sonar/SonarDashboard';
+import { Locker } from './sonar/components/DemoControl';
 import ProjectIntelligenceReport from './sonar/pages/ProjectIntelligenceReport';
 import { visitorIntelligenceApi } from './lib/visitorIntelligenceApi';
 
@@ -38,7 +39,7 @@ const LoaderPreview = lazy(() => import('./pages/logo/LoaderPreview'));
 const SplashComparison = lazy(() => import('./pages/logo/SplashComparison'));
 const LogoPage = lazy(() => import('./pages/logo/LogoPage'));
 
-function DashboardGate() {
+function DashboardGate({ locker = false }) {
   const { session, profile, isLoading, workforce } = useAuth();
 
   if (isLoading) {
@@ -53,7 +54,7 @@ function DashboardGate() {
     return <AccountRecoveryPage />;
   }
 
-  return <LegalAcceptanceGate><WorkforceGate>{!profile?.onboarded && !workforce?.tenant ? <Navigate to="/onboarding" replace /> : <SonarDashboard />}</WorkforceGate></LegalAcceptanceGate>;
+  return <LegalAcceptanceGate><WorkforceGate>{!profile?.onboarded && !workforce?.tenant ? <Navigate to="/onboarding" replace /> : locker ? <Locker /> : <SonarDashboard />}</WorkforceGate></LegalAcceptanceGate>;
 }
 
 function OnboardingGate() {
@@ -187,6 +188,7 @@ function AppContent() {
         <Route path="/voice-catalog" element={<VoiceCatalogGate />} />
 
         {/* --- Dashboard (Sonar) --- */}
+        <Route path="/locker" element={<DashboardGate locker />} />
         <Route path="/dashboard" element={<DashboardGate />} />
         <Route path="/dashboard/*" element={<DashboardGate />} />
         <Route path="/stats" element={<ProjectIntelligenceReport publicView />} />

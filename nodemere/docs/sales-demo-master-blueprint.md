@@ -1,0 +1,333 @@
+# Nodemere personalized sales demos
+
+**Master blueprint · Phase 1 implemented locally · First industry — Salons**
+
+Keagan authorized Phase 1 only. Production migration, provisioning, provider changes and rollout remain pending. Keep Phase 2 on hold until explicit approval. The workflow below describes the eventual product.
+
+## What a rep should be able to do
+
+A rep opens ChatGPT and asks, “Prepare a demo for Judy's Salon in Portland, Maine. Here's their website.” The rep gets a working Nodemere account tailored to that location, with two receptionists and enough connected history to demonstrate the product across People, Calendar, Intercom and Call Logs. A human tests and approves the result. If the salon becomes a customer, it can bring its verified setup into its own account without importing fictional activity.
+
+### A handoff from Pat's Pizza to Judy's Salon
+
+1. Pat's Pizza is still loaded. The skill can receive the new request and check readiness. It must stop there. No prospect lookup, crawling, generation, paid calls to providers or account edits yet.
+2. The rep uses **Settings → Account → Request Demo Reset** in the shared demo account. Keagan receives a notification and opens **/locker**. The AI offering to send the same request on the rep's behalf is a proposed convenience.
+3. Locker identifies the active business and its save state. Keagan can deny the request, save changes, choose **Save & Reset**, or approve the reset. A denial leaves the account untouched. The rep never needs a reset code.
+4. Approval starts the reset. Only a successful reset makes the account **Ready for Preparation**. If cleanup fails, preparation stays blocked. A saved Pat's Pizza demo and its custom voice survive the reset.
+5. The skill can now prepare Judy's Salon. It verifies the location, combines public research with the rep's information, asks about important gaps or conflicts, and applies the salon template. It hires both receptionists and prepares the report.
+6. The rep reviews, corrects and tests the result. Save the approved starting point before presenting. The rep can demonstrate a real booking in the demo calendar or ask Intercom who called last weekend. Presentation activity must not silently replace the saved starting point.
+7. For a repeat meeting, restore the saved salon after the same reset gate, refresh relative dates and reuse the original receptionist. For a sale, the customer uses **Settings → Import from Demo** in their own account.
+
+### Terms that must stay distinct
+
+| Term | Purpose |
+|---|---|
+| Industry template | Reusable fictional records, fields and Calendar Drop-ins for an industry. Salons come first. |
+| Active demo | The one business currently loaded in the shared, working Nodemere account. One presentation at a time. |
+| Prospect snapshot | Saved configuration for one prospect, including its tailored data and references to preserved assets. Many can be saved. |
+| Locker | Internal owner control panel at `nodemere.ai/locker`. It manages saved demos, permissions and reset requests. |
+| Reset | Clears the active workspace for reuse. Only the owner authorizes it. |
+| Delete Demo | Permanently removes one prospect's saved data and exclusively owned assets after confirmation. |
+| Import | Copies eligible, approved setup into a customer's separate production account. Uses a Demo ID and fixed eight-digit code. |
+
+## Delivery and approval
+
+Work one phase at a time. Get Keagan's explicit go-ahead to begin implementation and again before advancing to each subsequent phase. Keep unrelated edits intact. Do not enlist other agents without Keagan's explicit permission. Ask one material question at a time and use the settled decisions here without reopening them.
+
+Phase requirements reflect the agreed product direction. **Engineering checks** describe recommended proof for each phase. **Open decisions** and **suggested implementation details** remain proposals. Earlier ideas superseded by later decisions are recorded at the end.
+
+| Phase | Deliverable | Depends on | Status |
+|---|---|---|---|
+| 1 | Shared demo infrastructure and owner control | Approval to start | Implemented and tested locally, activation pending |
+| 2 | Single-business research engine | 1 | Pending |
+| 3 | Salon industry template and linked history | 1–2 | Pending |
+| 4 | AI preparation skill and private ChatGPT plugin | 1–3 | Pending |
+| 5 | Catalog and custom Audition receptionists | 1–4 | Pending |
+| 6 | Locker, snapshot management and permanent cleanup | 1–5 | Pending |
+| 7 | Preparation report, human review and approval | 1–6 | Pending |
+| 8 | Customer import and persistent conflict review | 1–7 | Pending |
+
+Phase 1 establishes the owner gate and safe reset boundary. Phase 6 adds full snapshot-aware reset and restore. Keep real prospects out of partial workflows until those protections work together. Demonstration order differs from development order. A human approves the prepared demo before it becomes the presentation baseline.
+
+## Design rules for every phase
+
+- Use existing Nodemere components and visual references throughout Locker, reports, Settings, modals, the persistent panel and all controls. Preserve the existing font family, weights, sizes, line heights, letter spacing and hierarchy.
+- Match colors, backgrounds, borders, radii, shadows, spacing, icons, dropdowns, menus, tooltips, fields, buttons, tables, status indicators, notifications, loading states, hover, focus and motion. Preserve the existing mobile and desktop conventions. No core redesign or unrelated restyling.
+- Check the actual checkout serving `http://localhost:5173` before editing frontend code. Compare rendered work against the relevant existing UI on desktop and phone layouts. The floating audio player is the reference for persistence and placement in Phase 8.
+
+## Phase 1 — Shared demo infrastructure and owner control
+
+**Outcome** — One reusable account behaves like Nodemere while protecting customer accounts, money, recipients and the active presentation.
+
+### Account and reset authority
+
+- Use a server-controlled `businesses.is_demo` boolean in Supabase, default `false`. Resolve the business from authenticated or trusted call context. Keep production behavior unchanged. The shared demo login cannot grant itself owner access or change this flag.
+- Keagan retains owner access through his own authenticated identity, separate from the shared demo login. He controls any delegated Locker permissions and can revoke them. Regular customers cannot access Locker. Reps can request a reset without entering Locker.
+- In the demo account only, add **Request Demo Reset** under **Settings → Account**. Notify Keagan. In Locker show the affected demo, request details, **Approve** and **Deny**. Keagan can also initiate a reset directly. Record requests, decisions and results.
+- Enforce the gate on the backend for every way to clear or replace an active demo, including the skill, direct tools and restore. A request or approval alone does not grant readiness. Prevent two preparation requests from taking the same ready account.
+- Starting a presentation requires no code. The approved reset flow supersedes the proposed static and rotating reset PINs. Customer import credentials are entirely separate.
+
+### Safe actions
+
+| Action | Demo behavior |
+|---|---|
+| People, scheduling and notes | Perform real writes scoped to the demo. Changes appear in the normal dashboard and can be retrieved by the receptionist. |
+| Inbound calls and Intercom | Use the existing Nodemere experience with the active business's facts, voice, permissions and records. |
+| Outbound calls | Route exclusively to one dedicated Twilio **Demo Line**. Cover direct calls, Intercom, scheduled calls, Drop-ins and transfers. No prospect or fictional contact can become the actual destination. |
+| Email | Deliver applicable messages, including document-upload links, only to the dedicated **Demo Email** inbox. No new reminder, confirmation or SMS features. |
+| Payments and subscriptions | Disable real subscription billing and customer charges. Use supported sandbox actions or safe simulations. Never issue a live charge or chargeable link. |
+| Tool results | Preserve normal response formats and natural dialogue when a safe demo action succeeds. A successful HTTP status alone proves nothing. Never claim a failed action worked or an unintended recipient was contacted. |
+
+Provisioning the Demo Line and Demo Email is still outstanding. Until configured, block external delivery rather than falling back to a customer destination. Provider usage for calls, research and generations may still incur costs.
+
+### Existing call architecture
+
+Reuse the existing ElevenLabs agents. Initially leave prompts unchanged. Personalize with the business context, scoped knowledge, voice, identity and existing tools. No separate demo agent. Revisit a prompt only if testing identifies a specific need.
+
+- **Inbound** routes callers to the business receptionist. Activation verification is a separate flow.
+- **Outbound Agent** handles ordinary outbound missions. **Intercom** serves the authenticated internal user. Preserve normal lookup and confirmation behavior.
+- **Scenarios Agent** remains existing infrastructure. Do not create demo Scenarios. Ensure account changes cannot accidentally trigger uncontrolled external activity.
+- Use only the active demo's knowledge and records. Never use another prospect's cached facts or the shared provider attachment list as a fallback. Account for queued jobs, delayed transcripts, audio and webhooks arriving after reset.
+
+**Engineering checks** — Demonstrate that a rep cannot reset or replace a demo, owner denial preserves it, a failed reset blocks preparation and a completed reset permits only one preparation. Check actual delivery targets in a controlled environment, disabled live billing, tenant isolation and unchanged behavior for ordinary accounts. Keep simulated results distinct from observed provider delivery.
+
+## Phase 2 — Single-business research engine
+
+**Outcome** — A complete, sourced account of one location that can populate Nodemere and later support safe customer import.
+
+1. Accept the rep's business name, URL, location and any supplied information. Match the exact branch using name, address, phone, domain, city, state, ZIP and listing identifiers. Ask if ambiguous before combining sources.
+2. Reuse X Lead's approach to Google Maps identity checks, direct website retrieval, deduplication, caching, evidence and provider usage tracking. Keep X Lead independent. No X Lead campaign, CRM delivery, private runtime database, credential copying or dependency on a running X Lead desktop service.
+3. Follow every relevant accessible page on the business site, including individual services and stylist profiles. Respect source policies, rate limits and bounded requests. Avoid unrelated pages and loops. X Lead's normal 2, 6 or 10 page crawl budgets and optional four-page contact pass are reference behavior, not Nodemere's coverage target.
+4. Detect official external booking links. Use a specialized actor only when ordinary retrieval misses useful public information. Verify the linked location independently. Do not book appointments or contact the business as part of research.
+5. Retain source links, observation dates, values and unresolved disagreements. Distinguish missing information from evidence that something is unavailable. Show incomplete retrieval honestly.
+
+### Research inventory
+
+| Area | Gather and map |
+|---|---|
+| Identity | Business name, industry and subindustry, site, public phone and email, street, city, state, ZIP and timezone. |
+| Operations | Weekly hours, closures, published exceptions, location-specific requirements and scheduling rules. Keep business, inbound, outbound, staff working and escalation schedules distinct. |
+| Services | Full menu with categories, names, descriptions, options, units, minimum and maximum prices, fixed, starting, range, free and quote pricing. Capture published duration, requirements and booking guidance where available. |
+| Staff | Public names, roles, specialties, bios, service relationships, individual guidance and published schedules. Availability displayed on a booking page alone does not establish a regular shift. |
+| About | Business history, specialties, operations, distinguishing characteristics and customer experience. |
+| Policies | Cancellations, rescheduling, deposits, refunds, lateness, no-shows, payments, consultations, service restrictions and other relevant rules. |
+| FAQs | Useful answers grounded in the gathered facts, including the questions a caller is likely to ask. |
+
+**Source strategy** — X Lead uses Compass for targeted Maps matching and Alfalfa for broader discovery. Prefer a precise location lookup. Skip reviews, Indeed, hiring and owner prospecting, qualification and sales scoring. No additional general-purpose Apify crawler by default. Fresha, Booksy and Vagaro actors are candidates only. Verify direct location support, actual fields, completeness, permissions and cost before adoption.
+
+**Engineering checks** — Compare a salon's extracted catalog, price variants, staff and policies with actual permitted sources. Cover same-name businesses, multiple locations, duplicate pages, unavailable pages and booking-only prices. Record live evidence separately from fixtures. No paid actor was tested during planning.
+
+## Phase 3 — Salon industry template and connected history
+
+**Outcome** — An established-looking salon with coherent records that support a broad presentation.
+
+- Prepare a reusable salon template for People fields, intake configuration, fictional customers, notes, preferences, service history and meaningful custom fields. Keep template data separate from facts about the prospect.
+- Link appointments to valid customers, actual loaded services and appropriate staff. Include past, current-day and future bookings, completed, cancelled and rescheduled examples, and useful notes. Respect business hours, staff schedules and conflicts. Leave usable openings for live demonstrations.
+- Generate fictional call history with names, customer links, direction, timestamps, duration, written transcripts, summaries, outcomes and related bookings where appropriate. No generated playable audio for fictional calls. Normal live demonstration calls may have their own history.
+- Refresh dates on creation and restoration in the business timezone. Keep relative references consistent across history, notes, transcripts and calendar entries. Include meaningful activity last weekend, last week, yesterday, today, tomorrow and upcoming weeks.
+- Supply reusable **Calendar Drop-ins** by industry and appointment status. Preserve Nodemere's existing names, eligibility and behavior where applicable. No prospect-by-prospect invention of Drop-ins. No Scenarios.
+
+**Engineering checks** — A human can ask Intercom who called last weekend, retrieve the matching transcript and find the linked customer and appointment. Check for orphaned records, stale relative dates, impossible schedules and accidental real contact destinations.
+
+## Phase 4 — AI preparation skill and private ChatGPT plugin
+
+**Outcome** — An authorized rep can request a tailored demo in ordinary language without repeating the preparation instructions.
+
+- Build the **Nodemere Demo Preparation** skill. Package it with authenticated tools as a private ChatGPT plugin. Target phone, desktop and web. Verify actual account availability, permissions and remote tool operation before rep rollout. A local-only skill cannot meet the mobile goal by itself.
+- The skill describes the workflow. Its tools perform research and narrowly scoped operations. The backend enforces the demo boundary. The first allowed operation is a readiness check. Keep prospect work blocked until Phase 1's successful reset.
+- Accept manual requests. No calendar trigger or automatic presentation detection. Coordinate the research engine, industry template, profile, knowledge, People, schedules, services, calls, Drop-ins, receptionist setup, report and snapshot steps as those phases become available.
+- Use existing Nodemere handlers and supported field formats. Preserve business ownership and relationships when translating research into records. Do not redirect the existing private test-workspace connection to a sales demo.
+- Track **researched**, **user-provided**, **user-confirmed**, **fictional** and **industry preset** origins at field or record level as needed. Keep source evidence and approval distinct. A rep approving a demo does not turn fictional content into a verified customer fact.
+
+### How the AI handles uncertainty
+
+Research first. Ask the person preparing the demo about important missing details, without interrupting for every small omission. When two sources disagree, present the alternatives and let that person resolve the conflict. Neither the rep nor the website wins automatically. If the person lacks the information, use realistic fictional details where needed. Mark them in the report and keep them out of production imports, including fictional text mixed into otherwise genuine content.
+
+**Engineering checks** — Show the skill stops before research when the workspace is occupied, prevents duplicate writes on retries, asks useful questions, records answers and never silently reclassifies fiction. Verify the intended ChatGPT surfaces with an authorized account. Keep any unsupported surface listed as unverified.
+
+## Phase 5 — Two hired receptionists
+
+**Outcome** — Every demo has an existing catalog receptionist and a custom Audition receptionist. Both are hired and usable. **The custom receptionist is the default.**
+
+| Receptionist | Preparation |
+|---|---|
+| Existing catalog | Evaluate the available Nodemere catalog against the prospect's actual business, industry, tone and customer experience. Select and hire the best fit. |
+| Custom Audition | Use the full research to design a suitable name, age, appearance, portrait, personality, traits, accent, tone, speaking style and vocal characteristics. Create a carefully tailored voice-generation prompt. Generate, save and hire through Nodemere Audition. |
+
+- Keep the Audition voice-generation prompt separate from the shared ElevenLabs conversation prompts. Use the existing call agent with the selected voice.
+- Account for the difference between saving a private creation and hiring it. Verify capacity, direction, voice availability and actual default selection. A catalog entry by itself is insufficient.
+- Preserve the created receptionist record, original voice ID, voice-generation details, personality, portrait and associated assets. Keep the original provider voice available across resets. Retained custom voices consume provider capacity.
+- Restore the same assets without paying to regenerate them. Protect assets in use by another snapshot or a converted customer's account. The rule excluding fictional call audio does not remove the custom voice or its Audition preview.
+
+**Engineering checks** — Check both hires, the default actually selected for calls, voice and portrait references, and retries after partial generation. In Phase 6, verify the same identifiers survive reset and restoration. Test customer ownership and deletion protection in Phase 8.
+
+## Phase 6 — Locker, saving, restoring and deleting demos
+
+**Outcome** — Keagan can see exactly what is saved, protect a presentation and manage a prospect's entire demo from one place.
+
+### Locker at /locker
+
+Keep the owner controls from Phase 1. Show the active prospect and pending reset requests separately from the list of saved businesses. For each applicable entry, show business name and logo, Demo ID, concealed eight-digit import code with authorized reveal, creation date, last presentation date, last save time, preparation report and management controls. Indicate whether assets are still available. Keep permission management owner-controlled.
+
+| Save state | Meaning and action |
+|---|---|
+| **Not Saved** | No saved snapshot exists. Show **Save**. |
+| **Saved** | The prepared state was stored and verified. Show the last successful save time. |
+| **Unsaved Changes** | The current prepared configuration differs from the saved version. Show **Save Changes**. |
+| **Save Failed** | The latest save failed. Show the problem, allow retry and preserve any last good version. |
+
+Before reset or replacement, surface unsaved work and offer **Save & Reset**. Save and verify first. If saving fails, keep the current demo and surface the failure. Do not label a manual draft as human-approved. Distinguish intentional preparation edits from incidental calls, bookings and notes created during the presentation.
+
+### Save
+
+The proposed storage is a Supabase `demo_snapshots` table with a `JSONB` payload per saved prospect version and searchable metadata. The exact schema is an implementation detail.
+
+- Capture the approved pre-presentation configuration, industry template reference, profile, pricing, services, staff, schedules, knowledge source fields, CRM schema, fictional People, appointments, transcripts, call metadata, Drop-ins, receptionist references, relevant settings, provenance and relationships.
+- Retain the report association, asset references, approval state and enough date information to refresh fictional records. Preserve the personalized version if the industry template later changes.
+- Exclude credentials, access tokens, payment information, real call recordings and unapproved presentation activity. Avoid copying voice or portrait binaries into JSON. Keep import credentials outside the ordinary snapshot payload and exported reports.
+
+### Reset
+
+Clear the active prospect's profile, services, staff, schedules, knowledge, active assignments, People, appointments, notes, history, transcripts, generated activity and temporary state. Remove old prospect data from active views, searches and call context. Prevent pending tasks, callbacks or stale caches from crossing into the next presentation.
+
+Preserve the shared account, its sign-in, demo flag, routing restrictions, Demo Line, Demo Email, shared agents, industry templates, saved snapshots and their referenced voices, portraits and private creations. Keep the workspace unavailable for new preparation until reset completes.
+
+### Restore
+
+Select an approved saved prospect. Apply the owner gate if a demo is active. Recreate the records and remap their links, rebase date-dependent fiction, reconnect both receptionists and restore the custom default. Rebuild the correct business knowledge and invalidate stale context. No repeat research or asset generation should be necessary for an intact snapshot. Surface missing assets or failed steps instead of silently substituting a different voice or business.
+
+### Delete Demo
+
+Provide one confirmed action to permanently remove a prospect. Show what will be removed and what must be retained. Remove exclusively owned snapshots, reports, data, private receptionist records, portraits, preview assets, provider voices and prospect-specific knowledge documents. Include any other exclusively owned files or references. Apply the owner reset rules if the prospect is currently loaded.
+
+Never delete shared templates, catalog receptionists, shared ElevenLabs agents, another demo's resources or anything needed by a real customer. Verify each storage and provider operation. Report partial failures and allow safe retry without requiring manual hunting. Automatic expiration is deferred.
+
+**Engineering checks** — Save prospect A, interrupt a save, recover the last good version, reset, load B and verify no A data appears. Restore A and verify links, dates, exact assets and knowledge. Check deletion with shared and transferred assets, plus a provider cleanup failure. Distinguish verified removal from an accepted deletion request.
+
+## Phase 7 — Preparation report and human approval
+
+**Outcome** — The rep can understand what is ready, what was invented and what still needs attention before presenting.
+
+- Deliver a polished, easily scanned **interactive webpage with PDF download**. Follow Nodemere's design throughout. Link it from the relevant Locker entry.
+- Include business overview, contact details, hours and timezone, complete services and prices, staff profiles and schedules, policies, FAQs, both receptionists and the selected default.
+- Summarize prepared CRM data, appointment activity, fictional call history and Calendar Drop-ins. Clearly mark fictional information, source-backed facts, corrections, gaps, unresolved disagreements and items requiring review. Provide access to supporting sources.
+- Let the human inspect the account, correct details, provide missing information, evaluate both receptionists and test the experience. Refresh the report after corrections. Require human approval before presentation and preserve the approved starting state.
+- Do not add an autonomous AI rehearsal or automatic demo-testing step. Engineering verification of the product and its safeguards is still required.
+
+**Engineering checks** — Compare the webpage and downloaded PDF with the same saved version. Check long catalogs, missing fields, fictional labels, page breaks, readability and mobile layout. Verify that pending review, failed save and human approval remain distinct states.
+
+## Phase 8 — Customer conversion and persistent import review
+
+**Outcome** — A new customer can import the verified business setup in one operation while protecting existing account data.
+
+### Entry and access
+
+1. The customer signs into their own ordinary Nodemere account and chooses **Settings → Import from Demo**.
+2. A standard Nodemere modal asks for **Demo ID** and a **fixed eight-digit numeric code unique to that demo**. Preserve leading zeroes. No rotating code or routine expiry. Keep reset approval separate.
+3. Verify the authenticated user's permissions, code and authorized destination before showing prospect information. Do not expose a browsable list of other businesses. Recommended safeguards include limiting failed attempts and protecting stored codes while allowing authorized owner retrieval.
+4. Keep the user informed while checking access, gathering eligible records and comparing them against the destination. Use real stage names and progress indicators. Show a percentage only when measurable.
+
+### Persistent review panel
+
+Use the existing detached audio player as the behavioral reference. Keep the comparison available across dashboard pages. Allow minimize and reopen without losing progress. A user should be able to inspect Settings, change an existing bio and return to the same import.
+
+- Show a compact list of categories, counts and readiness. Distinguish ready items, conflicts, skipped items and anything requiring attention.
+- Include **Recheck** to read current customer data again, identify new or resolved conflicts, refresh counts and preserve decisions only where the underlying values are unchanged.
+- Import all eligible categories together. Do not require a checklist of individual categories. Only genuine conflicts need a choice.
+- Preview the existing and proposed values. Offer **Keep existing**, **Overwrite**, and **Append** where compatible. A partial bio counts as existing content. Never silently splice, duplicate or replace it. Append applies to suitable text, not prices, identifiers or scheduling values.
+- Require final confirmation before any writes. Revalidate changed data before applying decisions. Show progress and a final summary of added, updated, retained, skipped and failed items. Make retries safe.
+
+### Transfer boundary
+
+| Eligible after verification | Always exclude |
+|---|---|
+| Real business identity, contact details, About, hours, timezone, policies and FAQs | Invented facts, unverified placeholders and generic example text |
+| Actual services, pricing, staff, verified schedules and business-specific settings | Fictional People, preferences, notes, appointments, call logs, transcripts and presentation activity |
+| Custom receptionist, associated voice and portrait | Demo Line, Demo Email, demo routing, demo flag, import secrets, billing details and demo-only restrictions |
+
+Use explicit eligibility and provenance, including for mixed text. Do not copy the full snapshot into production. Customer approval of a genuine correction can establish a verified value. Approval to present the demo alone cannot. Preserve customer ownership, plans and existing relationships. Transfer or safely reference the custom assets so later demo deletion cannot break the customer's receptionist. Rebuild knowledge for the destination business.
+
+**Engineering checks** — Exercise wrong credentials and unauthorized access, an empty account, a partially completed account, duplicate records, navigation and recheck, edits after scanning, all conflict choices, cancellation before confirmation, retry and summary accuracy. Verify the resulting customer records and receptionist. Delete the source demo in a controlled test and verify the customer assets remain usable.
+
+## Technical evidence and implementation risks
+
+Planning review used the Nodemere production-branch checkout at `43dcf37`, X Lead's separate v4 checkout at `70dc6cb`, and read-only ElevenLabs configuration inspection. Recheck the active provider branches and deployed backend revision before implementation. The Render revision was not confirmed. No live end-to-end call, demo preparation or customer import was proven by that inspection.
+
+| Area | Reference and implication |
+|---|---|
+| Settings and onboarding | [SettingsPage.jsx](../src/sonar/pages/SettingsPage.jsx) and [Onboarding2Page.jsx](../src/pages/Onboarding2Page.jsx). Settings supports service JSON and schedule imports. Staff profiles have separate management. Do not assume a complete staff roster importer exists. The onboarding service save can replace existing rows. Avoid reusing it blindly for customer import. |
+| Persistent UI | [SonarDashboard.jsx](../src/sonar/SonarDashboard.jsx) mounts [PersistentAudioPlayer](../src/sonar/contexts/AudioPlayerContext.jsx) outside individual pages. Inspect the live behavior before building the floating review. |
+| Calls and tools | [main.py](../backend/main.py) contains `twilio_inbound_webhook`, `route_call_compat`, `legacy_server_tool`, `gate_intercom_write` and `persist_elevenlabs_event`. Trace registration, the separate startup webhook, tool authorization, asynchronous outcomes and actual database changes. |
+| Outbound paths | [scenario_engine.py](../backend/scenario_engine.py), [scheduled_calls.py](../backend/scheduled_calls.py), [drop_ins.py](../backend/drop_ins.py), [outbound_payments.py](../backend/outbound_payments.py) and [email_delivery_service.py](../backend/email_delivery_service.py). Verify restrictions at final delivery points, including delayed actions. |
+| Agent routing | At inspection, Inbound and Intercom routed 100% to branches named `testing`. Outbound Agent, Activations and Scenarios Agent used Main. Inspect live tool schemas rather than assuming Main represents production. |
+| Appointment tools | The active inbound availability schema lacked a time field. The update tool lacked the status field expected for cancellation. The backend can return a skipped result even with an OK status. Verify exact-time bookings and cancellation before promising them. Treat unrelated production fixes as separate decisions. |
+| Knowledge | [intercom_knowledge.py](../backend/intercom_knowledge.py) renders About, policies, FAQ, services, staff, hours and receptionist stories. Refresh is asynchronous. Inbound may use an empty override and outbound may omit its override on a cache miss. Confirm effective business isolation and freshness across calls and Intercom. These are risks, not evidence of a leak. |
+| Receptionist lifecycle | [Private catalog](private-receptionist-catalog.md), [receptionist_catalog.py](../backend/receptionist_catalog.py) and [voice_design.py](../backend/voice_design.py). Saved creations and hired records have distinct ownership and lifecycle rules. Verify restore, default routing, quota and production transfer. |
+| Templates | [Drop-ins](drop-ins.md) and [drop_in_templates.py](../backend/drop_in_templates.py) describe the existing industry and status grouping. Reuse compatible presets. |
+| X Lead reference | In the separate X Lead repo inspect `backend/xlead/research.py`, `collection.py`, `identity.py`, `maps_discovery.py` and `apify_metering.py`. Existing evidence extraction can omit short menu lines. Preserve individual names, prices and variants in the demo extractor. |
+| Workspace boundaries | Follow [repository instructions](../AGENTS.md) for private test records. The existing loopback test connection is scoped to workspace 21. It is not authorization to use that workspace as the shared sales account. |
+
+## Decision record
+
+| Earlier discussion | Current direction |
+|---|---|
+| One account per rep or simultaneous demos | One shared account, one active presentation. |
+| A reset PIN, rotating reset key or code to start presenting | Owner approves or denies a reset in Locker. No rep reset code or presentation-start code. |
+| Preparing the next prospect while the current one is active | The skill can check status only. No prospect preparation before successful reset. |
+| Six-digit or expiring customer import code | Demo ID plus a fixed eight-digit code for each saved demo. |
+| Leaving the call history empty or generating recordings | Fictional transcripts and metadata with current relative dates. No fictional audio. |
+| Researching customer reviews, hiring or sales pain points | Excluded. Focus on operating facts relevant to Nodemere. |
+| Industry Scenarios and Drop-ins | Keep Calendar Drop-ins. Exclude Scenarios. |
+| Automatically testing each prepared account | Human testing and approval. No automated demo rehearsal. |
+| Separate ElevenLabs agents and custom conversation prompts | Reuse existing agents and prompts initially. Tailor the Audition voice prompt. |
+| Automatically filling blanks only or overwriting everything | Import all eligible information together after a conflict review and confirmation. |
+| Automatic deletion after a fixed period | Deferred. Provide owner-controlled permanent cleanup. |
+
+## Open decisions and setup checklist
+
+Resolve items when their phase needs them. Do not treat suggested answers as approved requirements.
+
+| Phase | Outstanding work or question |
+|---|---|
+| 1 | Keagan identified his personal owner login and chose notifications in Locker and on the owner dashboard. The separate login has not been created. Requests record the signed-in identity. The initial policy blocks reset during known active calls. |
+| 1 | Purchase and configure the **Demo Line**, determine how the presenting rep answers it, and create the **Demo Email** inbox. Confirm how inbound demonstration calls reach the shared receptionist. |
+| 2 | Validate booking-platform actors on representative salon sites. Decide whether to expose research and generation cost tracking. |
+| 3 | Set salon dataset sizes, CRM fields, staff examples and exact Calendar Drop-ins. |
+| 4 | Decide whether the skill submits reset requests and resumes automatically after approval. Define recovery for interrupted jobs and verify plugin distribution to reps. |
+| 5–6 | Verify voice capacity, default receptionist selection, report and portrait storage, and what counts as a save-worthy edit during a presentation. |
+| 6 | Finalize Locker roles, access-code display, recovery after failed saves and cleanup, and whether any explicit presentation status is useful. |
+| 8 | Set duplicate matching rules for staff and services, destination account linking, import-code reuse after conversion, treatment of production plan limits and whether the premade receptionist also transfers. |
+
+## Phase handoff record
+
+After each authorized phase, update its status above and append an entry below. Keep the next phase pending until Keagan approves it.
+
+| Record | What to capture |
+|---|---|
+| Scope | Phase, owner approval, settled changes, remaining questions and next authorized action |
+| Changes | Files, migrations, configuration, external resources and rollback steps without secrets |
+| Proof | Exact checks and outcomes, distinguishing code inspection, automated tests, browser verification, saved records, provider delivery and deployed behavior |
+| Gaps | Failed or unverified paths, dependencies, blockers and follow-up decisions |
+| Release | Commit and environment if applicable, deployed revision, and what was actually verified there |
+
+**Initial entry** — Planning and research consolidated. No implementation phase started. Next decision is authorization for Phase 1.
+
+### Phase 1 handoff · v208.10
+
+**Scope** — Local implementation only. The owner signs in separately. The rep requests a reset in Settings → Account. Locker and the owner's dashboard show pending requests on load, on focus and every 20 seconds while visible. The owner can deny, confirm a reset, reset directly, or grant and revoke read-only Locker access. A shared login identifies the account that requested a reset. It cannot establish which human used it.
+
+**Activation order**
+
+1. Apply `sql/2026_12_22_demo_control.sql` to the intended Nodemere database before releasing the API. It extends the existing workforce session RPC and defaults every business to ordinary operation. Verify session authorization and service-only access to the controls. Deploy the matching backend and dashboard together. Restart workers to discard pre-activation caches.
+2. Run `scripts/configure-demo.sql` via an administrative psql connection with the `owner_email` variable set to the confirmed personal login Keagan provided. This resolves a verified Auth UUID. With that variable alone Locker shows an unassigned workspace. No email address or password belongs in the repository.
+3. After Keagan creates the dedicated login and empty business, verify their IDs. Run the same script with `owner_email`, `demo_login` and `demo_business_id`. Do not repurpose an existing customer or private test workspace. The script checks the login, membership, absence of billing identifiers and operational records. Only one business can be designated.
+4. Set server variables `NODEMERE_DEMO_LINE` (one E.164 destination) and `NODEMERE_DEMO_EMAIL` (one inbox) when provisioned. Unset or invalid destinations block delivery. Arrange the inbound and outbound originating line separately from the destination. Verify routing, active branches, tool behavior, prompt overrides, actual receipts and billing isolation with controlled contacts before use. No live provider configuration was changed.
+5. In Locker confirm the workspace, end calls, then reset. An unsaved-work warning precedes approval. This phase clears active records without a prospect snapshot. Reserve real presentations until Phase 6 adds snapshot protection. A busy or failed cleanup leaves preparation blocked. Check call status or the recorded database error code before retrying.
+
+**Implementation** — The backend uses authenticated membership and signed call context. It simulates payments with existing local handlers, uses Pro feature access for the demo without subscribing, and blocks live billing, connected mailboxes, Scenarios and ordinary account reset. Outbound calls and transfers use the configured destination. Document and verification mail uses the dedicated inbox. Knowledge, call bindings and Intercom rows are scoped to a reset generation. A successful transaction increments it and preserves the login, memberships, routing, audit trail and generated receptionist assets. The service-only `nodemere_claim_demo` RPC consumes readiness once. No preparation worker, research or restore path has been added.
+
+**Local proof** — The offline Python suite passed 214 checks including middleware, role boundaries, synthetic People and appointment writes, payment simulation, provider request interception, TwiML, stale tool tokens and delayed webhook bindings. Existing test fixtures now support the current paginated synchronous appointment reader and raw Twilio form body. `python -m backend.check_demo_postgres` ran the migration and both operator setup steps on an isolated PostgreSQL 17 fixture, including forced rollback, cross-business preservation and one winner among eight claim attempts. `npm run build` passed with existing CSS import order, bundle size and browser data warnings. `python scripts/verify-demo-ui.py` exercised the actual Vite components at localhost:5173 in Chrome at 1366 and 390 pixels with simulated authentication and API responses. This is component testing. No live login, actual delivery, production migration or end-to-end provider call was tested.
+
+**Rollback** — Stop access and workers for the dedicated workspace before reverting the application. Keep its login disabled and retain its demo marker and audit records. Never run an older backend against an accessible demo account. If reverting the session RPC, use the preceding workforce session migration after draining the new code. Review retained assets separately. No automatic down migration deletes customer or demo records.
+
+**Next authorized work** — None beyond Phase 1. The demo account, destinations and live verification remain outstanding. Await Keagan's explicit green light for Phase 2.

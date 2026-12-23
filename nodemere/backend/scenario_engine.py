@@ -1294,6 +1294,10 @@ class ScenarioActionExecutor:
         raw = getattr(self.supabase, "raw", self.supabase)
         authority = scenario_tenant(raw, context.get("_scenario") or {
             "user_id": context.get("user_id"), "business_id": context.get("business_id")})
+        if authority.is_demo:
+            # Stored or resumed Scenario jobs must not run on the shared account.
+            # Direct, scheduled and Drop-in dispatch uses _call_customer separately.
+            return {"success": False, "error": "Scenarios are disabled for demos."}
         validate_references(raw, authority, {k: v for k, v in context.items() if not k.startswith("_")})
         with tenant_scope(authority):
             return await self._execute_authorized(node, context)
@@ -2072,7 +2076,7 @@ class ScenarioActionExecutor:
                 scenario_context_payload["downstream_data"] = downstream_data
             elevenlabs_dynamic_variables = dict(scenario_context)
             payment_claims = {}
-            if not is_scenario_origin:
+            if not is_scenario_origin and not business.get("is_demo"):
                 original_person = (context.get("_intercom_outbound") or {}).get("person") or customer_record
                 payment_claims = outbound_payment_claims(original_person, to_number, context.get("appointment"))
             elevenlabs_dynamic_variables["secret__nodemere_context"] = issue_internal_context(
@@ -2093,6 +2097,27 @@ class ScenarioActionExecutor:
                     },
                 }
             knowledge_snapshot = context.get("knowledge_snapshot")
+            # Every channel, including queued jobs and Drop-ins, reaches this
+            # final boundary. Never use a caller-supplied destination or cache
+            # snapshot for the shared business.
+            from . import demo
+            from .authorization import current_tenant
+            tenant = current_tenant.get()
+            if business.get("is_demo") or demo.in_demo():
+                if is_scenario_origin or not business.get("is_demo"):
+                    return {"success": False, "error": "Demo call unavailable."}
+                if tenant and (not tenant.is_demo or str(tenant.business_id) != str(business["id"])
+                               or tenant.demo_generation != business["demo_generation"]):
+                    return {"success": False, "error": "Demo session changed."}
+                live = (self.supabase.table("businesses").select("is_demo,demo_generation")
+                        .eq("id", business["id"]).limit(1).execute().data or [None])[0]
+                if not live or not live.get("is_demo") or live.get("demo_generation") != business["demo_generation"]:
+                    return {"success": False, "error": "Demo session changed."}
+                from .intercom_knowledge import cached_business_knowledge
+                knowledge_snapshot = cached_business_knowledge(demo.knowledge_key(business), agent_id)
+                if not knowledge_snapshot or not knowledge_snapshot[1]:
+                    return {"success": False, "error": "Demo knowledge is not ready."}
+                to_number = demo.destination("call")
             if knowledge_snapshot:
                 _knowledge_branch_id, knowledge_override = knowledge_snapshot
                 override = conversation_initiation_client_data.setdefault("conversation_config_override", {})

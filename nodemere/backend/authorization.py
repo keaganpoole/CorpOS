@@ -22,6 +22,8 @@ class Tenant:
     mfa_required: bool = False
     policy_requires_mfa: bool = False
     service: bool = False
+    is_demo: bool = False
+    demo_generation: int | None = None
 
 
 current_tenant = ContextVar("nodemere_tenant", default=None)
@@ -69,11 +71,12 @@ def resolve_tenant(db, actor_id, *, aal="aal1", allow_missing=False):
     # Session authorization needs only immutable ownership and the MFA policy.
     # Do not decrypt the full business profile during login: availability of
     # unrelated protected profile fields must never prevent authentication.
-    rows = db.table("businesses").select("id,user_id,workforce_mfa_required").eq("id", member["business_id"]).limit(1).execute().data or []
+    rows = db.table("businesses").select("id,user_id,workforce_mfa_required,is_demo,demo_generation").eq("id", member["business_id"]).limit(1).execute().data or []
     if not rows or member["role"] not in {"OWNER", "MANAGER", "STAFF"} or not account_active(db, rows[0]['user_id']):
         forbidden("Business unavailable")
     return Tenant(str(actor_id), rows[0]["id"], str(rows[0]["user_id"]),
-                  role=member["role"], aal=aal,
+                  role=member["role"], aal=aal, is_demo=rows[0].get("is_demo") is True,
+                  demo_generation=rows[0].get("demo_generation"),
                   mfa_required=bool(rows[0].get("workforce_mfa_required")),
                   policy_requires_mfa=bool(rows[0].get("workforce_mfa_required")))
 
@@ -96,7 +99,8 @@ def resolve_session_tenant(db, actor_id, *, aal="aal1", allow_missing=False):
             or row.get("owner_status") in blocked or row.get("membership_role") not in {"OWNER", "MANAGER", "STAFF"}):
         forbidden("Business unavailable")
     return Tenant(str(actor_id), row["business_id"], str(row["owner_id"]),
-                  role=row["membership_role"], aal=aal,
+                  role=row["membership_role"], aal=aal, is_demo=row.get("is_demo") is True,
+                  demo_generation=row.get("demo_generation"),
                   mfa_required=bool(row.get("workforce_mfa_required") or row.get("mfa_enrolled")),
                   policy_requires_mfa=bool(row.get("workforce_mfa_required")))
 
@@ -122,13 +126,14 @@ def scenario_tenant(db, scenario):
     owner = scenario.get("user_id") or scenario.get("created_by")
     if not owner or not account_active(db, owner):
         forbidden("Scenario owner unavailable")
-    q = db.table("businesses").select("id,user_id").eq("user_id", str(owner))
+    q = db.table("businesses").select("id,user_id,is_demo,demo_generation").eq("user_id", str(owner))
     if scenario.get("business_id") is not None:
         q = q.eq("id", scenario["business_id"])
     rows = q.limit(1).execute().data or []
     if not rows:
         forbidden("Scenario business unavailable")
-    return Tenant(str(owner), rows[0]["id"], str(owner), service=True)
+    return Tenant(str(owner), rows[0]["id"], str(owner), service=True,
+                  is_demo=rows[0].get("is_demo") is True, demo_generation=rows[0].get("demo_generation"))
 
 
 def scoped_query(db, table, tenant, columns="*"):
@@ -146,7 +151,9 @@ def authorize_account_closure(db, actor_id, aal):
     """Closing a legacy billing principal must not strand other members."""
     if aal != 'aal2':
         forbidden('Verify your authenticator before closing your account')
-    owned = db.table('businesses').select('id').eq('user_id',str(actor_id)).execute().data or []
+    owned = db.table('businesses').select('id,is_demo').eq('user_id',str(actor_id)).execute().data or []
+    if any(row.get("is_demo") for row in owned):
+        forbidden("Use Request Demo Reset in Settings")
     memberships = db.table('business_memberships').select('business_id,role,status').eq('user_id',str(actor_id)).eq('status','active').execute().data or []
     for business in owned:
         others = db.table('business_memberships').select('user_id').eq('business_id',business['id']).eq('status','active').execute().data or []
@@ -178,7 +185,7 @@ def trusted_call_tenant(db, *, claims=None, conversation_id=None, provider_call_
     bindings=[]
     for key,value in [('conversation_id',conversation_id),('provider_call_sid',provider_call_sid)]:
         if value:
-            bindings.extend(db.table('call_logs').select('business_id,user_id').eq(key,str(value)).limit(10).execute().data or [])
+            bindings.extend(db.table('call_logs').select('business_id,user_id,demo_generation').eq(key,str(value)).limit(10).execute().data or [])
     owners={(str(r.get('business_id')),str(r.get('user_id'))) for r in bindings if r.get('business_id') is not None and r.get('user_id')}
     if claims:
         expected=(str(claims['business_id']),str(claims['sub']))
@@ -187,7 +194,10 @@ def trusted_call_tenant(db, *, claims=None, conversation_id=None, provider_call_
         expected=next(iter(owners))
     else:
         raise HTTPException(503,'Call metadata binding is not available yet')
-    return scenario_tenant(db,{'business_id':expected[0],'user_id':expected[1]})
+    tenant = scenario_tenant(db,{'business_id':expected[0],'user_id':expected[1]})
+    if tenant.is_demo and any(r.get("demo_generation") != tenant.demo_generation for r in bindings):
+        forbidden("Expired call binding")
+    return tenant
 
 
 def validate_references(db, tenant, value, *, recursive=True, depth=0):
@@ -272,6 +282,10 @@ class ScopedTable:
     def _write(self, operation, values=None, **kwargs):
         if self.name in CATALOG_TABLES:
             forbidden("Catalog is server-managed")
+        if self.tenant.is_demo and self.name in {"call_logs", "intercom"} and operation in {"insert", "upsert"}:
+            def stamped(row):
+                return {**row, "demo_generation": self.tenant.demo_generation}
+            values = [stamped(row) for row in values] if isinstance(values, list) else stamped(values)
         rows = values if isinstance(values, list) else [values] if values is not None else []
         for row in rows:
             validate_references(self.db, self.tenant, row, recursive=False)
@@ -286,6 +300,8 @@ class ScopedTable:
                     require_record(self.db, self.tenant, self.name, row["id"])
             if self.name in BUSINESS_TABLES | OWNER_TABLES and "user_id" in row and str(row["user_id"]) != self.tenant.owner_id:
                 forbidden("Ownership is server-managed")
+            if self.name == "businesses" and {"is_demo", "demo_state", "demo_generation"}.intersection(row):
+                forbidden("Demo settings are server-managed")
             if self.name == "businesses" and "user_id" in row and str(row["user_id"]) != self.tenant.owner_id:
                 forbidden("Ownership is server-managed")
         query = getattr(self.db.table(self.name), operation)(values, **kwargs) if values is not None else self.db.table(self.name).delete()

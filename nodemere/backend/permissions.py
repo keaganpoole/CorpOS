@@ -39,6 +39,8 @@ def require_permission(tenant, permission):
 
 def route_permission(path, method):
     read = method in {"GET", "HEAD"}
+    if path.startswith('/api/demo/'):
+        return 'operations.read'
     if path == '/users/me/account/delete':
         return 'account.delete'
     if path.startswith('/api/workforce/members/') and path.endswith('/transfer-ownership'):

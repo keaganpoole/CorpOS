@@ -20,7 +20,7 @@ def issue_internal_context(secret, business, *, lifetime=5400, claims=None):
     trusted_claims = {
         key: value
         for key, value in (claims or {}).items()
-        if key not in {"aud", "iss", "sub", "business_id", "iat", "exp"}
+        if key not in {"aud", "iss", "sub", "business_id", "iat", "exp", "demo_generation"}
     }
     payload = {
         "aud": "nodemere-internal-context",
@@ -31,6 +31,8 @@ def issue_internal_context(secret, business, *, lifetime=5400, claims=None):
         "exp": int(time.time()) + lifetime,
         **trusted_claims,
     }
+    if business.get("is_demo"):
+        payload["demo_generation"] = business["demo_generation"]
     return jwt.encode(payload, _context_key(secret), algorithm="HS256")
 
 

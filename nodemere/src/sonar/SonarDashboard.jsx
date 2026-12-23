@@ -1,3 +1,4 @@
+import { DemoProvider, DemoNotification } from './components/DemoControl';
 /**
  * SonarDashboard — Wraps the Sonar App component for use inside Nodemere routing.
  * Renders the full Sonar dashboard UI at /dashboard.
@@ -2910,6 +2911,7 @@ const SonarDashboard = () => {
   };
 
   return (
+    <DemoProvider>
     <AudioPlayerProvider>
     <CallLogsProvider normalizeCall={normalizeCall}>
     <NestProvider
@@ -3078,6 +3080,7 @@ const SonarDashboard = () => {
         </aside>
 
         <main data-route={currentRoute} className="flex-1 flex flex-col min-w-0 bg-[#020202] relative">
+          <DemoNotification />
           <div className="flex-1 overflow-hidden">
             <div className="relative h-full">
               {(mountedRoutes.includes(currentRoute)
@@ -3139,6 +3142,7 @@ const SonarDashboard = () => {
     </NestProvider>
     </CallLogsProvider>
     </AudioPlayerProvider>
+    </DemoProvider>
   );
 };
 

@@ -14,6 +14,7 @@ import os
 import socket
 import time
 import unittest
+from urllib.parse import urlencode
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -38,6 +39,8 @@ def _offline_connect(sock, address):
 _network_guard = patch("socket.socket.connect", _offline_connect)
 _network_guard.start()
 with patch("backend.env_loader.load_project_env"), patch.dict(os.environ, {
+    # Windows dependency discovery reads PATH while httpcore initializes.
+    "PATH": os.environ.get("PATH", ""),
     "SUPABASE_URL": "https://offline.example.test",
     "SUPABASE_SERVICE_ROLE_KEY": "offline-only",
     "SUPABASE_JWT_SECRET": "offline-oauth-signing-secret-not-for-deployment",
@@ -111,6 +114,10 @@ class FakeQuery:
         self.maximum = value
         return self
 
+    def range(self, start, end):
+        self.offset, self.maximum = start, end + 1
+        return self
+
     def insert(self, values):
         self.operation, self.values = "insert", values
         return self
@@ -132,7 +139,7 @@ class FakeQuery:
         rows = [row for row in self.db.rows[self.name]
                 if all(str(row.get(key)) == str(value) for key, value in self.filters)]
         if self.maximum is not None:
-            rows = rows[:self.maximum]
+            rows = rows[getattr(self, 'offset', 0):self.maximum]
         if self.operation == "insert":
             rows = [copy.deepcopy(self.values)]
             self.db.rows[self.name].extend(rows)
@@ -290,7 +297,7 @@ class ProviderSignatureTests(unittest.IsolatedAsyncioTestCase):
         for supplied, accepted in ((None, False), ("wrong", False), (signature, True)):
             request = MagicMock()
             request.headers = {"x-twilio-signature": supplied} if supplied else {}
-            request.form = AsyncMock(return_value=SimpleNamespace(multi_items=lambda: params.items()))
+            request.body = AsyncMock(return_value=urlencode(params).encode())
             with self.subTest(accepted=accepted, supplied=bool(supplied)), patch.object(main, "twilio_auth_token", "synthetic-twilio-secret"), patch.object(main, "is_payment_test_mode", return_value=True):
                 if accepted:
                     await main.verify_twilio_webhook_request(request, url)
@@ -339,7 +346,7 @@ class TenantSecurityTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(main, "load_business_by_user_id", return_value=None):
             self.assertEqual(await main.list_sonar_services(USER), [])
             self.assertEqual(await main.list_sonar_staff(current_user=USER), [])
-            self.assertEqual(await main.list_sonar_appointments(current_user=USER), [])
+            self.assertEqual(main.list_sonar_appointments(current_user=USER), [])
         self.assertEqual(self.db.calls, [])
 
     async def test_missing_business_cannot_write_or_trigger(self):
@@ -361,7 +368,7 @@ class TenantSecurityTests(unittest.IsolatedAsyncioTestCase):
     async def test_normal_lists_are_tenant_scoped(self):
         self.assertEqual([r["business_id"] for r in await main.list_sonar_services(USER)], [1])
         self.assertEqual([r["business_id"] for r in await main.list_sonar_staff(current_user=USER)], [1])
-        self.assertEqual([r["business_id"] for r in await main.list_sonar_appointments(current_user=USER)], [1])
+        self.assertEqual([r["business_id"] for r in main.list_sonar_appointments(current_user=USER)], [1])
 
     async def test_service_creation_cannot_assign_another_business(self):
         created = await main.create_sonar_service({"name": "Synthetic", "business_id": 2, "user_id": OTHER}, USER)
