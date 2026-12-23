@@ -420,13 +420,13 @@ function NestIntercomInner({ open, onClose, mobile = false }) {
   }, [bootstrap?.limits, conversation.endSession, finalizeSession, open, phase]);
 
   useEffect(() => {
-    if (!open || phase !== 'speaking') return undefined;
+    if (!open || phase !== 'speaking' || bootstrap?.limits?.unlimited) return undefined;
     const maxAgentSeconds = bootstrap?.limits?.turn_seconds?.agent || 30;
     const timer = window.setTimeout(() => {
       conversation.sendUserActivity();
     }, maxAgentSeconds * 1000);
     return () => window.clearTimeout(timer);
-  }, [bootstrap?.limits?.turn_seconds?.agent, conversation.sendUserActivity, open, phase]);
+  }, [bootstrap?.limits?.turn_seconds?.agent, bootstrap?.limits?.unlimited, conversation.sendUserActivity, open, phase]);
 
   const beginSession = async ({ force = false, receptionistId = selectedIdRef.current, requestPermission = false } = {}) => {
     if (!receptionistId || (loading && !force)) return;

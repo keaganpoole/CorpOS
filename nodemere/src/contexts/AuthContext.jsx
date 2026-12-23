@@ -84,6 +84,22 @@ export const AuthProvider = ({ children }) => {
         return () => { clearInterval(timer); window.removeEventListener('focus', refreshWorkforce); };
     }, [session?.user?.id, refreshWorkforce]);
 
+    useEffect(() => {
+        if (!session?.user || !workforce?.tenant?.is_demo) return undefined;
+        let cancelled = false;
+        const heartbeat = async () => {
+            if (cancelled || document.hidden) return;
+            try {
+                const { api } = await import('../sonar/lib/api');
+                if (!cancelled) await api.demoTeamPresence();
+            } catch { /* Session access remains enforced by the backend. */ }
+        };
+        void heartbeat();
+        const timer = setInterval(heartbeat, 30000);
+        document.addEventListener('visibilitychange', heartbeat);
+        return () => { cancelled = true; clearInterval(timer); document.removeEventListener('visibilitychange', heartbeat); };
+    }, [session?.user?.id, workforce?.tenant?.is_demo]);
+
     const ensureProfile = useCallback(async (user) => {
         const { data: existingProfile, error } = await supabase
             .from('users')

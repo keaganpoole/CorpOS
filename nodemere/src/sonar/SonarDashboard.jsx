@@ -1710,7 +1710,7 @@ const AccountDropdown = ({ profile, usage, isOpen, onToggle, onClose, onOpenSett
     .filter(Boolean)
     .map((part) => `${part.slice(0, 1).toUpperCase()}${part.slice(1).toLowerCase()}`)
     .join(' ') || 'Free';
-  const displayPlan = `${planName} plan`;
+  const displayPlan = usage?.is_demo ? 'Unlimited demo access' : `${planName} plan`;
   const formatMinutes = (value) => {
     const safeValue = Number.isFinite(value) ? value : 0;
     return safeValue >= 100 ? safeValue.toLocaleString(undefined, { maximumFractionDigits: 0 }) : safeValue.toLocaleString(undefined, { maximumFractionDigits: 1 });
@@ -1863,7 +1863,7 @@ const AccountDropdown = ({ profile, usage, isOpen, onToggle, onClose, onOpenSett
               <div className="space-y-3.5 text-[13px] leading-none">
                 <div className="flex items-center justify-between gap-4">
                   <span className="font-medium text-zinc-500">Total minutes</span>
-                  <span className="font-semibold text-zinc-100 tabular-nums">{formatMinutes(includedMinutes)} min</span>
+                  <span className="font-semibold text-zinc-100 tabular-nums">{usage?.is_demo ? 'Unlimited' : `${formatMinutes(includedMinutes)} min`}</span>
                 </div>
                 <div className="flex items-center justify-between gap-4">
                   <span className="font-medium text-zinc-500">Minutes used</span>
@@ -2091,13 +2091,13 @@ const SonarDashboard = () => {
   }, []);
 
   useEffect(() => {
-    if (!SHOW_AUTOMATIC_DASHBOARD_POPUPS) {
+    if (!SHOW_AUTOMATIC_DASHBOARD_POPUPS || workforce?.tenant?.is_demo) {
       setShowPlanChangePopup(false);
       return;
     }
     const welcomePopupDismissed = profile?.popups?.plan_change_popup?.shown === true;
     setShowPlanChangePopup(Boolean(profile?.plan) && !welcomePopupDismissed);
-  }, [profile?.plan, profile?.popups]);
+  }, [profile?.plan, profile?.popups, workforce?.tenant?.is_demo]);
 
   const handleClosePlanChangePopup = useCallback(async () => {
     setShowPlanChangePopup(false);

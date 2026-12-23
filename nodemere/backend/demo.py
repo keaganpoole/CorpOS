@@ -74,6 +74,26 @@ def guard_route(tenant, path, method):
         raise HTTPException(403, "Unavailable in the shared demo.")
 
 
+# Representatives can present simulated customer payments. These exact routes
+# already use the demo-only simulation path; platform billing remains guarded.
+def payment_permission(tenant, path, method):
+    if not getattr(tenant, "is_demo", False):
+        return None
+    if method == "GET" and path in {
+        "/api/sonar/billing/usage", "/api/sonar/payments", "/api/sonar/invoices",
+        "/api/sonar/payments/test-mode",
+    }:
+        return "operations.read"
+    if method == "POST" and path in {
+        "/api/sonar/create-payment", "/api/sonar/create-customer", "/api/sonar/update-customer",
+        "/api/sonar/send-payment-link", "/api/sonar/create-payment-profile",
+        "/api/sonar/create-invoice", "/api/sonar/send-invoice", "/api/sonar/refund-payment",
+        "/api/sonar/update-payment",
+    }:
+        return "operations.manage"
+    return None
+
+
 class Command(BaseModel):
     action: Literal["request", "approve", "deny", "reset", "grant", "revoke"]
     generation: int = Field(ge=0)
