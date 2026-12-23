@@ -1,8 +1,8 @@
 # Nodemere personalized sales demos
 
-**Master blueprint · Phases 1–4 implemented locally · First industry — Salons**
+**Master blueprint · Phases 1–5 implemented locally · First industry — Salons**
 
-Keagan authorized Phases 1–4. Production migration, provisioning, private plugin activation and remote verification remain pending. Keep Phase 5 on hold until explicit approval. The workflow below describes the eventual product.
+Keagan authorized Phases 1–5. Production migration, provisioning, private plugin activation and remote verification remain pending. Keep Phase 6 on hold until explicit approval. The workflow below describes the eventual product.
 
 ## What a rep should be able to do
 
@@ -42,7 +42,7 @@ Phase requirements reflect the agreed product direction. **Engineering checks** 
 | 2 | Single-business research engine | 1 | Implemented and tested locally, Apify configuration and live actor validation pending |
 | 3 | Salon industry template and linked history | 1–2 | Expanded salon-v2 tested locally with 200 fictional clients and 18 months of history. Account writes belong to Phase 4. |
 | 4 | AI preparation skill and private ChatGPT plugin | 1–3 | Implemented and packaged locally. Hosted connection and device verification pending. |
-| 5 | Catalog and custom Audition receptionists | 1–4 | Pending |
+| 5 | Catalog and custom Audition receptionists | 1–4 | Implemented and tested locally. Live provider generation and call verification pending. |
 | 6 | Locker, snapshot management and permanent cleanup | 1–5 | Pending |
 | 7 | Preparation report, human review and approval | 1–6 | Pending |
 | 8 | Customer import and persistent conflict review | 1–7 | Pending |
@@ -437,3 +437,20 @@ The packager uses PyYAML and a new output filename. The skill validator and arch
 1. Complete the Phase 1 setup and Phase 2 provider configuration. Verify the actual schema and encryption bindings against the migration, then apply it after Phase 1 in an authorized environment. Deploy the matching backend and dedicated `nodemere-demo` Edge Function with [its config](../supabase/config.toml). Keep signing and provider credentials server-side.
 2. Verify remote OAuth discovery, the five-tool list, bearer handling, ordinary-account rejection, owner-approved reset and a synthetic load with the correct account. Verify network payload limits, live knowledge isolation and delivery safeguards. Save the private plugin only after verifying the hosted connection. Check real phone, desktop and web sessions before rep distribution. All three remain unverified.
 3. For rollback, disconnect the demo plugin, stop new requests and let workers drain. Revert the dedicated function and backend changes together. Disable the new RPC grant, preserving encrypted working data for review. Keep the Phase 1 owner controls and existing plugins in place. Never reset unsaved work as a deployment shortcut.
+
+### Phase 5 handoff · v208.16
+
+**Scope** — Keagan authorized catalog and Audition receptionist preparation, following a successful Phase 4 load. Phase 6 remains on hold.
+
+- The private plugin 0.2.0 adds three authenticated tools for catalog selection, receptionist status and preparation. The skill instructs the agent to review the salon research and catalog, select a premade receptionist, then design an original personality, appearance, voice description and audition script tailored to the prospect.
+- The [worker](../backend/demo_receptionists.py) uses Nodemere's existing Studio Voice Design, Audition quota, portrait generation and native save flow. It selects the first returned valid preview and portrait option. The rep can listen and inspect those assets during the required human review. The standard provider audio-quality guidance is applied to the voice prompt, independently of the shared conversation agents.
+- The [migration](../sql/2026_12_23_demo_receptionists.sql) records encrypted progress against the prepared generation and signed-in rep. Explicit preparation claims prevent overlapping external work. The final transaction verifies the catalog voice, saved creation, portrait, preview and active hire count, then inserts the premade hire and uses the existing private Audition hire RPC. It sets the custom hire to Online with direction all and the catalog hire to Idle with direction none, matching Nodemere's normal exclusive routing. A rep can switch the call assignment through the existing interface.
+- The worker verifies provider voice availability before hiring and requests the normal knowledge refresh after committing. It persists voice ID, portrait, audition preview, voice description, generation and design details in the native creation record. The reset archives saved created receptionists and preserves provider references. Future saved-demo restoration and permanent deletion are Phase 6 work.
+- Provider operations are checkpointed. On a safe failure, resume the same design from the persisted stage. Previously saved voices are reused. A provider save whose outcome is uncertain stays blocked until its original record is reconciled. After a candidate ticket expires, an explicit retry can regenerate the same design only if no voice save is pending or completed. A lost worker's lease expires after 20 minutes. Owner approval can reset once the current provider operation finishes. An owner reset request stops further provider steps.
+- The dedicated demo receives its existing simulated Pro quota of 15 Audition creations per month. The migration aligns the native quota RPCs with those server-side entitlements. Ordinary account quotas and subscription billing remain unchanged. Retained voices continue to occupy provider voice slots.
+
+**Verification** — The regression suite passed 416 backend tests, including native Audition save and retry tests and the Phase 1–4 checks. The subsequent focused Phase 5 suite passed all 13 tests. The isolated PostgreSQL migration test uses synthetic catalog and Audition records, real native hiring SQL and the actual reset controls. It checks concurrent claims, pending resets, stale workers, expired preview restart, failed hire rollback, exactly two hires, default routing, distinct ordinary quotas and preserved assets after reset. A second local test exercises the FastAPI endpoints, real encrypted checkpoints, simulated provider responses, native pair transaction and successful retry without another save. The routing tests verify both voices through the existing inbound, outbound and Intercom selectors. Seven MCP tests passed, verifying all eight tools, OAuth discovery, input validation, bearer forwarding and error handling using a loopback listener. Deno type checking and lint, the skill validator and private ZIP package also passed.
+
+Reproduce the checks with `python -m backend.check_demo_receptionists_postgres`, the Phase 4 backend suite plus `backend/test_voice_design.py backend/test_receptionist_catalog.py backend/test_created_receptionist_archive.py backend/test_demo_receptionists.py`, and the Phase 4 Deno and package commands with a new 0.2.0 output path. The older catalog hire retry test now models the normal endpoint's existing routing update.
+
+**Activation** — Local commit and private plugin package only. Production still needs the dedicated login, Demo Line, demo inbox, Phase 1 and Phase 4 migrations and Phase 5 migration. Verify the native Audition reservation, claim and hire RPCs in the target schema before migration. Confirm ElevenLabs design/save/read permissions, voice-library capacity, OpenRouter portrait generation, real media payload sizes and storage access. Then verify the actual two hires, preview playback, portrait rendering and inbound/outbound/Intercom selected voice in an authorized dedicated demo. Hosted ChatGPT installation and all live calls remain unverified. No provider voice was created during offline testing. Phase 6 awaits separate approval.

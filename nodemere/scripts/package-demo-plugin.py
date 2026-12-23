@@ -41,7 +41,8 @@ def package(path):
         skill = archive.read(FILES[3]).decode("utf8")
         meta = yaml.safe_load(skill.split("---", 2)[1])
         assert meta["name"] == SKILL and meta["description"]
-        for op in ("readiness", "research", "inspect", "preview", "apply"):
+        for op in ("readiness", "research", "inspect", "preview", "apply", "receptionists_catalog",
+                   "receptionists_status", "receptionists_prepare"):
             assert "demo_" + op in skill
         print(interface["displayName"], manifest["version"], path, archive.namelist())
 

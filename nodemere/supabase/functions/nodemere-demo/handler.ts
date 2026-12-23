@@ -82,6 +82,37 @@ const tools = [
     'Load the reviewed salon and linked fictional history into the reset demo only. Requires explicit human confirmation of this preview.',
     z.strictObject({ revision, confirm: z.literal(true) }),
   ],
+  [
+    'receptionists_catalog',
+    'Read active catalog receptionists after the salon is populated. Page through all results before choosing.',
+    z.strictObject({ revision, offset: z.int().nonnegative().optional() }),
+  ],
+  [
+    'receptionists_status',
+    'Check the persisted receptionist preparation status and both hires.',
+    z.strictObject({ revision }),
+  ],
+  [
+    'receptionists_prepare',
+    'Design and hire the reviewed salon’s two receptionists. Resume with only revision and confirm after a failure.',
+    z.strictObject({
+      revision,
+      confirm: z.literal(true),
+      restart_expired: z.boolean().optional(),
+      design: z.strictObject({
+        catalog_key: value.max(128),
+        catalog_reason: value.min(20).max(900),
+        name: value.min(2).max(80),
+        age: z.enum(['Young adult', 'Middle-aged', 'Mature']),
+        gender: z.enum(['Female', 'Male']),
+        traits: z.array(value.max(40)).min(2).max(6),
+        appearance: value.min(20).max(350),
+        personality: value.min(20).max(350),
+        voice_description: value.min(100).max(818),
+        audition_text: value.min(100).max(1000),
+      }).optional(),
+    }),
+  ],
 ] as const
 
 function error(message: string, auth = false) {
@@ -112,15 +143,16 @@ export async function handle(request: Request, send: typeof fetch = fetch) {
   }
   if (!['POST', 'GET'].includes(request.method)) return new Response(null, { status: 405 })
   const handler = createMcpHandler(() => {
-    const server = new McpServer({ name: 'nodemere-demo', version: '0.1.0' })
+    const server = new McpServer({ name: 'nodemere-demo', version: '0.2.0' })
     for (const [op, description, inputSchema] of tools) {
       server.registerTool('demo_' + op, {
         description,
         inputSchema: inputSchema as z.ZodObject,
         annotations: {
-          readOnlyHint: op === 'inspect',
+          readOnlyHint: op === 'inspect' || op === 'receptionists_catalog' ||
+            op === 'receptionists_status',
           destructiveHint: false,
-          openWorldHint: op === 'research' || op === 'apply',
+          openWorldHint: op === 'research' || op === 'apply' || op === 'receptionists_prepare',
         },
         _meta: { securitySchemes },
       }, async (args) => {

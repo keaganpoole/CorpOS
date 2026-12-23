@@ -312,7 +312,7 @@ def _upload_preview(db, audio, *, owner_id, candidate_id):
         raise HTTPException(503, "The selected voice preview could not be saved.") from None
 
 
-def save_voice(payload, *, db, api_key, owner_id, business_id, plan="free"):
+def save_voice(payload, *, db, api_key, owner_id, business_id, plan="free", before_provider=None):
     if not api_key:
         raise HTTPException(503, "Voice Design is not configured on this server.")
     candidate = verify_ticket(payload.ticket, owner_id, api_key)
@@ -356,6 +356,8 @@ def save_voice(payload, *, db, api_key, owner_id, business_id, plan="free"):
     try:
         portrait_url = upload_portrait(db, payload.portrait_image, owner_id=str(owner_id), voice_id=asset_id)
         preview_url = _upload_preview(db, payload.preview_audio, owner_id=str(owner_id), candidate_id=asset_id)
+        if before_provider:
+            before_provider()
     except Exception:
         update({"status": "draft"})  # No provider write was attempted; retry is safe.
         finish_creation(db, owner_id, business_id, candidate["id"], False)

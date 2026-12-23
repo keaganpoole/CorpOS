@@ -132,6 +132,7 @@ def build_router(store):
         if result not in {"denied", "completed", "pending", "updated"}:
             messages = {
                 "busy": "Finish active calls before resetting. Preparation stays blocked.",
+                "audition_busy": "Wait for the current Audition step to finish before resetting.",
                 "failed": "Cleanup failed. Changes were rolled back and preparation is blocked.",
                 "invalid": "Check the viewer’s account ID.",
                 "forbidden": "This action is restricted.",

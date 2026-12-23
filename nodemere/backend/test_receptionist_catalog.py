@@ -86,7 +86,8 @@ class PrivateCatalogTests(unittest.TestCase):
 
     def test_route_retries_do_not_check_full_plan_or_repeat_hire_events(self):
         db = Mock()
-        hired = {'id': 20, 'user_id': 'owner', 'business_id': 7, 'full_name': 'Avery'}
+        hired = {'id': 20, 'user_id': 'owner', 'business_id': 7, 'full_name': 'Avery',
+                 'status': 'Idle', 'direction': 'none'}
         rpc = Mock(side_effect=[{'receptionist': hired, 'newly_hired': True}, {'receptionist': hired, 'newly_hired': False}])
         namespace = dict(supabase_admin=db, supabase=Mock(), business_owner_id=lambda user: 'owner',
                          load_business_by_user_id=lambda owner: {'id': 7},
@@ -94,6 +95,9 @@ class PrivateCatalogTests(unittest.TestCase):
                          hire_created_receptionist=rpc, enforce_plan_limit=Mock(), count_active_receptionists=Mock(),
                          clear_inbound_call_boot_cache=Mock(), claim_nest_milestone=Mock(), push_live_event=Mock())
         route = isolated_hire_route(namespace)
+        # The normal hire path clears routing for fresh hires. Model the DB
+        # update response and leave the existing retry assertion intact.
+        namespace['supabase'].table.return_value.update.return_value.eq.return_value.eq.return_value.eq.return_value.execute.return_value.data = [hired]
         for _ in range(2):
             self.assertEqual(asyncio.run(route({'created_receptionist_id': 1}, current_user={'id': 'manager'})), hired)
         namespace['count_active_receptionists'].assert_not_called()

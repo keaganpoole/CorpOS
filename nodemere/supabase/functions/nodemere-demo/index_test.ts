@@ -81,19 +81,22 @@ Deno.test('OAuth discovery and CORS preflight', async () => {
   check((await handle(new Request(url, { method: 'PUT' }))).status === 405)
 })
 
-Deno.test('only five preparation tools, all advertise OAuth', async () => {
+Deno.test('only eight preparation tools, all advertise OAuth', async () => {
   const { result } = await rpc('tools/list', {}, rejectNetwork, false)
-  check(result.tools.length === 5)
+  check(result.tools.length === 8)
   for (const tool of result.tools) {
     check(
       tool.securitySchemes[0].type === 'oauth2' && tool._meta.securitySchemes[0].scopes[0] === 'email',
     )
-    check(/^demo_(readiness|research|inspect|preview|apply)$/.test(tool.name))
+    check(
+      /^demo_(readiness|research|inspect|preview|apply|receptionists_catalog|receptionists_status|receptionists_prepare)$/
+        .test(tool.name),
+    )
     check(tool.inputSchema.additionalProperties === false)
   }
 })
 
-Deno.test('all five routes pass only the validated input and bearer to the fixed backend', async () => {
+Deno.test('all eight routes pass only the validated input and bearer to the fixed backend', async () => {
   for (
     const [name, args] of Object.entries({
       readiness: {},
@@ -107,6 +110,9 @@ Deno.test('all five routes pass only the validated input and bearer to the fixed
       inspect: { revision, section: 'facts', offset: 12 },
       preview: { revision, review: { choices: [{ fact: 1, option: 0 }], allow_fiction: true } },
       apply: { revision, confirm: true },
+      receptionists_catalog: { revision, offset: 25 },
+      receptionists_status: { revision },
+      receptionists_prepare: { revision, confirm: true },
     })
   ) {
     let sent = 0

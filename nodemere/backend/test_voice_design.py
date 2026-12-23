@@ -176,6 +176,21 @@ class VoiceDesignTests(unittest.TestCase):
         self.assertTrue(all(table == 'created_receptionists' for table, operation in db.writes))
         self.assertEqual(db.tables['audition_creation_usage'][0]['state'], 'completed')
 
+    @patch('backend.voice_design.provider_post')
+    def test_demo_guard_releases_unspent_reservation_before_provider_save(self, post):
+        db = MemoryDB()
+        args = dict(db=db, api_key=SECRET, owner_id='owner', business_id=7)
+        def guard():
+            raise HTTPException(409, 'Demo reset requested')
+        with self.assertRaises(HTTPException):
+            save_voice(self.payload(), before_provider=guard, **args)
+        post.assert_not_called()
+        self.assertEqual(next(iter(db.rows.values()))['status'], 'draft')
+        self.assertEqual(db.tables['audition_creation_usage'], [])
+        post.return_value = {'voice_id': 'voice-1'}
+        self.assertEqual(save_voice(self.payload(), **args)['voice_id'], 'voice-1')
+        post.assert_called_once()
+
     def test_monthly_creation_limits_reset_and_survive_deletion(self):
         for plan, limit in LIMITS.items():
             db=MemoryDB(); db.plan=plan
