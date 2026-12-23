@@ -3759,6 +3759,14 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
     loadSettings();
   }, []);
 
+  useEffect(() => {
+    const refreshImportedSettings = () => {
+      if (savedSnapshot !== null && savedSnapshot === settingsSnapshot) loadSettings();
+    };
+    window.addEventListener('nodemere:demo-imported', refreshImportedSettings);
+    return () => window.removeEventListener('nodemere:demo-imported', refreshImportedSettings);
+  }, [savedSnapshot, settingsSnapshot]);
+
   const syncBusinessId = (businessId) => {
     if (!businessId) return;
     setSettings(prev => ({ ...prev, _business_id: businessId }));

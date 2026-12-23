@@ -72,7 +72,8 @@ def exercise(cur,scalar,rejected,act,owner,rep,viewer,connect,report_check=None)
                 return SimpleNamespace(execute=lambda:SimpleNamespace(data=row))
             fields={"nodemere_demo_snapshot":("actor","operation","epoch","target","expected_version","input"),
                     "nodemere_demo_cleanup":("actor","operation","target","epoch","worker","problem","expected_version"),
-                    "nodemere_demo_report":("actor","operation","target","expected_version","attestation")}[name]
+                    "nodemere_demo_report":("actor","operation","target","expected_version","attestation"),
+                    "nodemere_demo_import":("actor","destination","operation","target","review_id","input")}[name]
             def execute():
                 with connect() as db, db.cursor() as cursor:
                     cursor.execute("set role service_role")
@@ -104,8 +105,7 @@ def exercise(cur,scalar,rejected,act,owner,rep,viewer,connect,report_check=None)
     def prepare(epoch,name):
         user=Tenant(rep,1,rep,is_demo=True,demo_generation=epoch)
         report=sample_report()
-        catalog=build_catalog(report,Review(**decision(report)))
-        catalog["profile"]["name"]=name
+        catalog=build_catalog(report,Review(**decision(report),answers=[dict(area="identity",field="name",value=name,confirmed=True)]))
         job={"id":str(uuid4()),"binding":scalar("select encryption_record_id from businesses where id=1")}
         assert scalar("select nodemere_claim_demo(%s)",(epoch,))
         plan=encode_plan(store,user,job,catalog)
@@ -215,6 +215,8 @@ def exercise(cur,scalar,rejected,act,owner,rep,viewer,connect,report_check=None)
         assert all(v["id"]!=a for v in listing()["items"]),listing()["items"]
         assert scalar("select count(*) from created_receptionists where id=%s",(aid,))==0
         assert scalar("select count(*) from people where business_id=1")==0
+        if report_check:
+            report_check("deleted",cur,scalar,rejected,store,app,client,owner,rep,viewer,a)
     print("PASS: save and failed save retention, fixed code, owner/viewer, reset cleanup, B load, A restore and shared-asset deletion retry")
 
 

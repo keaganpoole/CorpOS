@@ -80,6 +80,7 @@ import PlanLimitModal from '../components/modals/PlanLimitModal';
 import PlanChangePopupModal from '../components/modals/PlanChangePopupModal';
 import ModalSpectrumLine, { resolveModalSpectrumVariant } from '../components/ModalSpectrumLine';
 import { AudioPlayerProvider, PersistentAudioPlayer } from './contexts/AudioPlayerContext';
+import { DemoImportProvider } from './components/DemoImport';
 import { CallLogsProvider, useCallLogs } from './contexts/CallLogsContext';
 import { NestProvider } from './nest/NestRuntime';
 import NestDock from './nest/NestDock';
@@ -2913,6 +2914,7 @@ const SonarDashboard = () => {
   return (
     <DemoProvider>
     <AudioPlayerProvider>
+    <DemoImportProvider key={userId}>
     <CallLogsProvider normalizeCall={normalizeCall}>
     <NestProvider
       businessId={staffBusinessId || businessUsage?.business_id || profile?.business_id}
@@ -3141,6 +3143,7 @@ const SonarDashboard = () => {
     </div>
     </NestProvider>
     </CallLogsProvider>
+    </DemoImportProvider>
     </AudioPlayerProvider>
     </DemoProvider>
   );

@@ -14,6 +14,8 @@ ATTEST={"reviewed_information":True,"evaluated_receptionists":True,"tested_demo"
 
 
 def report_check(stage,cur,scalar,rejected,store,app,client,owner,rep,viewer,snapshot):
+    if stage=="deleted":
+        return
     if stage=="saved":
         cur.execute((Path(__file__).parents[1]/"sql/2026_12_23_demo_reports.sql").read_text())
         app.include_router(build_router(store))
