@@ -16,8 +16,8 @@ const status = {role, business: {name:"Judy's Salon", demo_state:'active', demo_
   viewers:[], line_configured:true,email_configured:true};
 const saved = {role, generation:4, state:'active', active:{id, state:'Unsaved Changes',can_save:true},
   cleanup:[],items:[
-    {id,name:"Judy's Salon",created_at:now,saved_at:now,version:1,assets:'References present',approval_state:'draft',deletion_state:'available'},
-    {id:old,name:"Pat's Salon",created_at:now,saved_at:now,version:1,assets:'References present',approval_state:'draft',deletion_state:'available'}
+    {id,name:"Judy's Salon",created_at:now,saved_at:now,version:1,report_id:'report-a',assets:'References present',approval_state:'draft',deletion_state:'available'},
+    {id:old,name:"Pat's Salon",created_at:now,saved_at:now,version:1,report_id:'report-b',assets:'References present',approval_state:'draft',deletion_state:'available'}
   ]};
 const clone = value => JSON.parse(JSON.stringify(value));
 api.demoStatus = async () => clone(status);

@@ -213,6 +213,8 @@ from . import demo_receptionists
 app.include_router(demo_receptionists.build_router(getattr(supabase_admin, "raw", supabase_admin)))
 from . import demo_snapshots
 app.include_router(demo_snapshots.build_router(getattr(supabase_admin, "raw", supabase_admin)))
+from . import demo_reports
+app.include_router(demo_reports.build_router(getattr(supabase_admin, "raw", supabase_admin)))
 from .record_reads import router as record_read_router
 app.include_router(record_read_router)
 app.include_router(build_visitor_router(supabase_admin, get_current_user))

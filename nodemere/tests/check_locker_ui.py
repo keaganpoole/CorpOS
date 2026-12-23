@@ -18,6 +18,8 @@ def main():
             page.route("**/*",lambda route: route.continue_() if route.request.url.startswith("http://127.0.0.1:5173/") else route.abort())
             page.goto(URL)
             page.get_by_text("Unsaved Changes",exact=True).wait_for()
+            assert page.get_by_role("link",name="View report").count()==2
+            assert page.get_by_role("button",name="Mark presented").is_disabled()
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"),"Horizontal overflow"
             page.screenshot(path=str(OUT/f"locker-{width}.png"),full_page=True)
             page.get_by_role("button",name="Reveal import code").first.click()

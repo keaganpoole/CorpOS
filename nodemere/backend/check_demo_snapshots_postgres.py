@@ -46,7 +46,7 @@ def extend(cur):
     cur.execute(migration.read_text(encoding="utf8"))
 
 
-def exercise(cur,scalar,rejected,act,owner,rep,viewer,connect):
+def exercise(cur,scalar,rejected,act,owner,rep,viewer,connect,report_check=None):
     prior(cur,scalar,rejected,act,owner,rep,viewer,connect)
     extend(cur)
     assert act(owner,"reset",3)=="completed"
@@ -71,11 +71,12 @@ def exercise(cur,scalar,rejected,act,owner,rep,viewer,connect):
                 self.rows["business_data_keys"].append(row)
                 return SimpleNamespace(execute=lambda:SimpleNamespace(data=row))
             fields={"nodemere_demo_snapshot":("actor","operation","epoch","target","expected_version","input"),
-                    "nodemere_demo_cleanup":("actor","operation","target","epoch","worker","problem","expected_version")}[name]
+                    "nodemere_demo_cleanup":("actor","operation","target","epoch","worker","problem","expected_version"),
+                    "nodemere_demo_report":("actor","operation","target","expected_version","attestation")}[name]
             def execute():
                 with connect() as db, db.cursor() as cursor:
                     cursor.execute("set role service_role")
-                    values=tuple(Json(args[k]) if k=="input" and args.get(k) else args.get(k) for k in fields)
+                    values=tuple(Json(args[k]) if k in ("input","attestation") and args.get(k) else args.get(k) for k in fields)
                     try:
                         cursor.execute("select "+name+"("+",".join(["%s"]*len(fields))+")",values)
                     except Exception as error:
@@ -150,12 +151,16 @@ def exercise(cur,scalar,rejected,act,owner,rep,viewer,connect):
         with tenant_scope(Tenant(viewer,2,owner)):
             assert client.get("/api/demo/snapshots").json()["role"]=="viewer"
             assert client.post("/api/demo/snapshots",json=dict(action="reveal",generation=4,snapshot_id=a,version=1)).status_code==409
+        if report_check:
+            report_check("saved",cur,scalar,rejected,store,app,client,owner,rep,viewer,a)
         # Incidental call and People data do not dirty the prepared configuration.
         cur.execute("insert into people(business_id,user_id) values(1,%s)",(rep,))
         cur.execute("insert into call_logs(business_id,demo_generation,conversation_id,status,ended_at) values(1,4,'demo-call','completed',now())")
         assert listing()["active"]["state"]=="Saved"
         cur.execute("update services set description='intentional change' where business_id=1")
         assert listing()["active"]["state"]=="Unsaved Changes"
+        if report_check:
+            report_check("changed",cur,scalar,rejected,store,app,client,owner,rep,viewer,a)
         with patch("backend.demo_snapshots.snapshot_data",side_effect=RuntimeError("interrupted")):
             post("save",4,503)
         assert listing()["active"]["state"]=="Save Failed"
@@ -186,6 +191,8 @@ def exercise(cur,scalar,rejected,act,owner,rep,viewer,connect):
         assert scalar("select count(*) from services where business_id=1 and description='intentional change'")==3
         assert scalar("select count(*) from appointments a join people p on a.person_id=p.id where a.business_id=1 and p.business_id=1")>=1500
         assert listing()["active"]["state"]=="Saved"
+        if report_check:
+            report_check("restored",cur,scalar,rejected,store,app,client,owner,rep,viewer,a)
         assert post("delete_preview",6,snapshot_id=a,version=2)["active"] is True
         # Shared voice is retained even while the prospect and exclusive assets are deleted.
         cur.execute("insert into custom_voices values('voice-Salon-B',2)")

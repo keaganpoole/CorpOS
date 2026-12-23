@@ -119,6 +119,13 @@ export const api = {
   demoControl: (command) => postJSON('/api/demo/control', command, 60000),
   demoSnapshots: () => strictGetJSON('/api/demo/snapshots'),
   demoSnapshotAction: (command) => postJSON('/api/demo/snapshots', command, 120000),
+  demoReport: (id, version) => strictGetJSON(id ? `/api/demo/reports/${encodeURIComponent(id)}?version=${encodeURIComponent(version)}` : '/api/demo/reports/current'),
+  approveDemoReport: (id, review) => postJSON(`/api/demo/reports/${encodeURIComponent(id)}/approve`, review),
+  downloadDemoReport: async (id, version) => {
+    const res=await fetchWithTimeout(`${API_BASE}/api/demo/reports/${encodeURIComponent(id)}/pdf?version=${encodeURIComponent(version)}`,{headers:await buildAuthHeaders()});
+    if (!res.ok) throw new Error('The saved report changed or PDF download is unavailable. Refresh the report.');
+    return await res.blob();
+  },
   getStudioCreationQuota: () => strictGetJSON('/api/sonar/studio/quota'),
   generateStudioVoicePrompt: (definition) => postJSON('/api/sonar/studio/voice-prompt', definition, 20000),
   generateStudioReviewSummary: (ticket) => postJSON('/api/sonar/studio/review-summary', {generation_ticket: ticket}, 15000),

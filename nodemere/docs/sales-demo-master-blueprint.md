@@ -1,8 +1,8 @@
 # Nodemere personalized sales demos
 
-**Master blueprint · Phases 1–6 implemented locally · First industry — Salons**
+**Master blueprint · Phases 1–7 implemented locally · First industry — Salons**
 
-Keagan authorized Phases 1–6. Production migration, provisioning, private plugin activation and remote verification remain pending. Keep Phase 7 on hold until explicit approval. The workflow below describes the eventual product.
+Keagan authorized Phases 1–7. Production migration, provisioning, private plugin activation and remote verification remain pending. Keep Phase 8 on hold until explicit approval. The workflow below describes the eventual product.
 
 ## What a rep should be able to do
 
@@ -44,7 +44,7 @@ Phase requirements reflect the agreed product direction. **Engineering checks** 
 | 4 | AI preparation skill and private ChatGPT plugin | 1–3 | Implemented and packaged locally. Hosted connection and device verification pending. |
 | 5 | Catalog and custom Audition receptionists | 1–4 | Implemented and tested locally. Live provider generation and call verification pending. |
 | 6 | Locker, snapshot management and permanent cleanup | 1–5 | Implemented locally. Live storage and provider cleanup verification pending. |
-| 7 | Preparation report, human review and approval | 1–6 | Pending |
+| 7 | Preparation report, human review and approval | 1–6 | Implemented and verified locally. Hosted account and real demo approval pending. |
 | 8 | Customer import and persistent conflict review | 1–7 | Pending |
 
 Phase 1 establishes the owner gate and safe reset boundary. Phase 6 adds full snapshot-aware reset and restore. Keep real prospects out of partial workflows until those protections work together. Demonstration order differs from development order. A human approves the prepared demo before it becomes the presentation baseline.
@@ -470,3 +470,17 @@ Reproduce the checks with `python -m backend.check_demo_receptionists_postgres`,
 **Local verification** — `python -m backend.check_demo_snapshots_postgres` runs a disposable PostgreSQL cluster with Phase 1–6 migrations, actual service-only RPCs and encryption, and mocked provider calls. It covers save/failure/retry, fixed codes and viewer access, blocked preparation during cleanup, generation reset, a second prospect, the first prospect's exact assets and linked current-dated history after restoration, protected shared customer assets, failed cleanup/retry and active-prospect deletion. The regression suite passed 429 backend tests, including the new cleanup and signed-conversation tests. The Vite production build passed with existing stylesheet/chunk-size warnings. The local Chrome browser fixture exercised desktop and mobile Locker layouts at 1280 and 390 pixels, concealed and revealed credentials, save/reset, restore, deletion confirmations for both active and inactive snapshots, and viewer restrictions. The fixture uses synthetic state through the actual Locker component and never contacts user accounts or providers.
 
 **Activation** — Apply the Phase 6 migration only after the preceding demo migrations and matching native Audition/knowledge schemas. Deploy the matching backend and frontend. Verify actual provider permissions and signed-context conversation responses, live storage sizes and cleanup behavior using the dedicated testable demo account. The hosted private plugin, dedicated login, Demo Line, Demo Email, provider setup and production calls remain unverified. No live snapshot, voice, document, conversation or customer data was deleted. Phase 7 awaits explicit approval.
+
+### Phase 7 handoff · v208.18
+
+**Scope** — Keagan authorized the preparation report and human approval workflow. Phase 8 remains on hold.
+
+- The [report page](../src/sonar/components/DemoPreparationReport.jsx) opens from each saved Locker entry and the dedicated demo account's Settings. The Locker owner first saves the prepared demo as a draft. The report matches that exact saved version, and it can be searched, navigated by section, expanded to inspect public source references, and downloaded as a PDF. Both views use the same server-derived document model.
+- The report covers business overview, contacts, hours and timezone, services and pricing, staff and schedules, policies and FAQs, both receptionist choices and the custom default, saved fictional People/calendar/call summary, Calendar Drop-ins, source options and selections, gaps, fictional defaults and unverified manual corrections. It summarizes synthetic CRM and call data without exporting individual contact records or transcripts. A restored demo refreshes dates in the active account while its saved-version report retains the original reference date.
+- The [migration](../sql/2026_12_23_demo_reports.sql) associates a stable report ID with each saved prospect, and approves only the exact version after a manual human attestation. The Locker owner and authorized owner/manager members of the designated demo can approve the current saved setup. Viewers and staff-only members can read their permitted reports but cannot approve. The report requires that the active configuration still matches the saved fingerprint, no reset or cleanup is pending, both receptionists remain hired, and the saved custom voice remains the default. Saving a new version clears prior approval. Recording a presentation is rejected if the active version is unapproved or no longer matches.
+- The reviewer can inspect and test the actual demo, correct details using the existing dashboard, and coordinate saving the revised version in Locker. Report approval attests to the demo as reviewed. Fictional and unverified fields retain those labels and are not promoted to transferable facts. There is no automated rehearsal.
+- The private plugin package 0.2.1 explains the owner save and report review steps to the preparer. No new MCP tools or provider configuration are needed for Phase 7. The private plugin remains packaged locally pending hosted activation.
+
+**Verification** — 433 backend regression tests passed. The disposable PostgreSQL report fixture applies the real Phase 1–7 migrations, creates and saves a synthetic prospect, verifies PDF content for the saved version, exercises owner/rep/viewer/staff access, rejects stale versions, rejects attempts to record a presentation before approval or after configuration changes, clears approval on a new save, restores the second version and rejects an incorrect default receptionist. The report unit tests cover missing information, selected conflicting evidence, origins, no export of individual fictional contacts/transcripts, and complete pagination of a 100-service catalog. The local Chrome fixture exercises the actual report component and Locker at 1280 and 390 pixel widths, section searches, source links, PDF download, approval confirmation, and read-only viewer access. The downloaded PDFs match the server report model. Poppler rendering was inspected for the first report page and the long catalog page. The Vite build passed with existing stylesheet and chunk-size warnings. Plugin manifest, skill and ZIP validation passed.
+
+**Activation** — Apply the Phase 7 migration after Phase 6 and deploy the matching frontend and backend. Existing saved snapshots receive a report association. Verify account access, real reviewer experience and PDF downloads in the dedicated hosted demo once provisioned. No production report, approval or real call was created during local verification. Phase 8 awaits explicit approval.

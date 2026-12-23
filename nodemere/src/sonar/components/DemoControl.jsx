@@ -144,6 +144,7 @@ export function DemoLifecycle({ children }) {
         <button type="button" className={primary} disabled={busy || pending || !data.business} onClick={() => submit('request')}>
           {pending ? 'Request pending' : busy ? 'Requesting…' : 'Request Demo Reset'}
         </button>
+        {data.business?.demo_state === 'active' && <Link className={button} to="/demo-report">Preparation report</Link>}
       </div>
       {error && <p className="mt-2 text-xs text-rose-300" role="alert">{error}</p>}
     </section>
@@ -224,7 +225,7 @@ function Workspace({ state }) {
     {snapshots && <section className={card}>
       <div className="flex items-center justify-between gap-3"><h2 className="text-sm font-semibold">Saved businesses</h2><span className={label}>{snapshots.items.length}</span></div>
       {!snapshots.items.length && <p className={'mt-3 ' + muted}>No saved demos yet.</p>}
-      {snapshots.items.map(item => <SavedBusiness key={item.id} item={item} owner={owner} busy={busy}
+      {snapshots.items.map(item => <SavedBusiness key={item.id} item={item} owner={owner} busy={busy} saved={active?.state === 'Saved'}
         active={active?.id === item.id} canRestore={canRestore} action={snapshotAction} ticket={pending ? latest.id : null}/>)}
     </section>}
     <section className={card}>
@@ -259,7 +260,7 @@ function Workspace({ state }) {
   </>;
 }
 
-function SavedBusiness({ item, active, owner, busy, canRestore, action, ticket }) {
+function SavedBusiness({ item, active, owner, busy, canRestore, action, ticket, saved }) {
   const [code, setCode] = useState('');
   const [confirmation, setConfirmation] = useState(null);
   const [deletePlan, setDeletePlan] = useState(null);
@@ -287,7 +288,7 @@ function SavedBusiness({ item, active, owner, busy, canRestore, action, ticket }
       <div>Last presentation · {item.presented_at ? time(item.presented_at) : 'None recorded'}</div>
       <div>Assets · {item.assets}{item.assets_checked_at ? ` · ${time(item.assets_checked_at)}` : ''}</div>
       <div>Review · {item.approval_state === 'approved' ? 'Approved' : 'Draft'}</div>
-      <div>Report · {item.report_id ? 'Associated' : 'Pending'}</div>
+      <div>Report · {item.report_id ? <Link className="text-cyan-200 underline underline-offset-2" to={`/locker/report/${item.report_id}?version=${item.version}`}>View report</Link> : 'Pending save'}</div>
     </dl>
     {available && <div className="mt-4 flex items-center gap-2 text-xs text-zinc-400">
       <span>Import code</span><span aria-label={code ? 'Revealed code' : 'Concealed import code'} className="font-mono tracking-widest text-zinc-200">{code || '••••••••'}</span>
@@ -307,7 +308,7 @@ function SavedBusiness({ item, active, owner, busy, canRestore, action, ticket }
       </> : <>
         {available && <button className={button} disabled={busy || !canRestore} onClick={() => setConfirmation('restore')}>Restore</button>}
         {available && <button className={button} disabled={busy} onClick={() => action('verify_assets', details)}>Check assets</button>}
-        {active && available && <button className={button} disabled={busy} onClick={() => action('presented', { ...details, confirm: true })}>Mark presented</button>}
+        {active && available && <button className={button} disabled={busy || !saved || item.approval_state !== 'approved'} onClick={() => action('presented', { ...details, confirm: true })}>Mark presented</button>}
         <button className={button} disabled={busy || item.busy} onClick={async () => {
           const plan=await action('delete_preview',details);
           if (plan) {setDeletePlan(plan);setConfirmation('delete');}

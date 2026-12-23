@@ -43,7 +43,9 @@ def call(store, owner, operation, *, generation=None, snapshot_id=None, version=
     try:
         result = StampedQuery(store.rpc("nodemere_demo_snapshot", dict(actor=owner, operation=operation,
             epoch=generation, target=str(snapshot_id) if snapshot_id else None, expected_version=version, input=input))).execute().data
-    except Exception:
+    except Exception as error:
+        if "demo_approval_required" in str(error):
+            raise HTTPException(409, "Approve the current unchanged report before recording a presentation.") from None
         raise HTTPException(503, "The Locker change could not be verified. Refresh before retrying.") from None
     if result is None:
         raise HTTPException(409, "Locker access or demo state changed. Refresh and check the current workspace.")
@@ -139,6 +141,7 @@ def snapshot_data(store, context, engine):
     # versioned generator and saved configuration to produce current dates.
     original["catalog"] = catalog
     return dict(template=VERSION,draft=original,config=config,baseline=baseline,receptionist=receptionist,
+                receptionist_hires=receivers.get("result") or {},
                 assets=context["assets"],approval_state="draft")
 
 
