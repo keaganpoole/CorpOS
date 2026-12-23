@@ -6,7 +6,6 @@ import { Toaster } from 'react-hot-toast';
 // Pages and Components
 import HomePage from './pages/HomePage';
 import PricingPage from './pages/PricingPage';
-import OfferPage from './pages/OfferPage';
 import AuthPage from './pages/AuthPage';
 import DemoInvitePage from './pages/DemoInvitePage';
 import OAuthConsentPage from './pages/OAuthConsentPage';
@@ -131,10 +130,6 @@ function AppContent() {
   const isVisitors = location.pathname.startsWith('/visitors');
   const isConcepts = location.pathname === '/concepts';
   const isDesigns = location.pathname === '/designs';
-
-  if (location.pathname === '/offer' || location.pathname === '/offer/') {
-    return <OfferPage />;
-  }
 
   if (location.pathname === '/logo/loader') {
     return <Suspense fallback={<div style={{ minHeight: '100vh', background: '#070b13' }} />}><LoaderPreview /></Suspense>;

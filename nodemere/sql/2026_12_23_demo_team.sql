@@ -1,4 +1,4 @@
--- Demo workspace invitations, rep identity, and presence. Apply after Phase 8.
+-- Demo workspace invitations, rep identity, and presence. Apply after Phase 7.
 begin;
 create table public.demo_team_invites (
   id uuid primary key default gen_random_uuid(),
