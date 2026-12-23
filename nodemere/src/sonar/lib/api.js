@@ -119,6 +119,10 @@ export const api = {
   demoControl: (command) => postJSON('/api/demo/control', command, 60000),
   demoSnapshots: () => strictGetJSON('/api/demo/snapshots'),
   demoSnapshotAction: (command) => postJSON('/api/demo/snapshots', command, 120000),
+  demoImportAccess: (credentials) => postJSON('/api/demo/import/access', credentials),
+  demoImportScan: (reviewId) => strictGetJSON(`/api/demo/import/${encodeURIComponent(reviewId)}`, 60000),
+  demoImportApply: (reviewId, review) => postJSON(`/api/demo/import/${encodeURIComponent(reviewId)}/apply`, review, 120000),
+  demoImportCancel: (reviewId) => postJSON(`/api/demo/import/${encodeURIComponent(reviewId)}/cancel`, {}),
   demoReport: (id, version) => strictGetJSON(id ? `/api/demo/reports/${encodeURIComponent(id)}?version=${encodeURIComponent(version)}` : '/api/demo/reports/current'),
   approveDemoReport: (id, review) => postJSON(`/api/demo/reports/${encodeURIComponent(id)}/approve`, review),
   downloadDemoReport: async (id, version) => {
