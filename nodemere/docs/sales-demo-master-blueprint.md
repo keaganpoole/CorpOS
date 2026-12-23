@@ -40,7 +40,7 @@ Phase requirements reflect the agreed product direction. **Engineering checks** 
 |---|---|---|---|
 | 1 | Shared demo infrastructure and owner control | Approval to start | Implemented and tested locally, activation pending |
 | 2 | Single-business research engine | 1 | Implemented and tested locally, Apify configuration and live actor validation pending |
-| 3 | Salon industry template and linked history | 1–2 | Implemented and tested locally with synthetic records. Account writes belong to Phase 4. |
+| 3 | Salon industry template and linked history | 1–2 | Expanded salon-v2 tested locally with 200 fictional clients and 18 months of history. Account writes belong to Phase 4. |
 | 4 | AI preparation skill and private ChatGPT plugin | 1–3 | Pending |
 | 5 | Catalog and custom Audition receptionists | 1–4 | Pending |
 | 6 | Locker, snapshot management and permanent cleanup | 1–5 | Pending |
@@ -126,6 +126,7 @@ Reuse the existing ElevenLabs agents. Initially leave prompts unchanged. Persona
 - Generate fictional call history with names, customer links, direction, timestamps, duration, written transcripts, summaries, outcomes and related bookings where appropriate. No generated playable audio for fictional calls. Normal live demonstration calls may have their own history.
 - Refresh dates on creation and restoration in the business timezone. Keep relative references consistent across history, notes, transcripts and calendar entries. Include meaningful activity last weekend, last week, yesterday, today, tomorrow and upcoming weeks.
 - Supply reusable **Calendar Drop-ins** by industry and appointment status. Preserve Nodemere's existing names, eligibility and behavior where applicable. No prospect-by-prospect invention of Drop-ins. No Scenarios.
+- Support longer-term reporting with approximately 200 customers, 1,500–2,000 bookings and 300–500 phone transcripts across 18 months where capacity permits. Include detailed notes for every customer. Mix regulars, new clients, occasional visitors and people who stop coming back. Vary staff and service demand, seasonal patterns and missed visits. Include ordinary days and occasional memorable positive and negative events, with realistic follow-up outcomes. Keep the histories phone-centered and omit texting. Later industries need their own fictional people and notes.
 
 **Engineering checks** — A human can ask Intercom who called last weekend, retrieve the matching transcript and find the linked customer and appointment. Check for orphaned records, stale relative dates, impossible schedules and accidental real contact destinations.
 
@@ -387,3 +388,15 @@ python -m pytest --assert=plain -q -p no:cacheprovider backend/test_phase1_secur
 **Separate regression finding** — The older `backend/test_phase4_security.py` suite had 43 passes and 25 failures involving logging, authentication and authorization checks. The same 25 test names failed on an isolated copy of commit `2daf033` and the working tree. These need separate investigation before deployment. That suite predates the sales-demo roadmap.
 
 **Release and rollback** — Local only. No new migration, credentials or provider setup. Reverting the Phase 3 commit removes the generator and restores the prior inline preparation and Drop-in helpers. The dedicated demo login, production provisioning and live Intercom verification remain outstanding. Await Keagan's explicit approval for Phase 4.
+
+### Phase 3 expansion · v208.14
+
+**Scope** — Keagan authorized a larger salon dataset only. [Salon history](../backend/demo_salon_history.py) supplies the fictional people, booking patterns, phone conversations and dated notes for [salon-v2](../backend/demo_salon.py). This supersedes the original volume defaults. The first 12 clients still anchor recent activity. Seeded variation keeps identical inputs repeatable. Staff, services and schedules come from the loaded catalog and approved pairings. The generator checks existing bookings across the full history window and preserves a live booking opportunity where possible.
+
+**Reference run** — With the three-stylist fixture dated December 22, 2026, the plan contained 200 distinct clients, 1,799 appointments, 400 phone transcripts and 13 Drop-ins. There were 1,405 completed, 252 cancelled, 83 missed, 34 confirmed and 25 pending visits. The cancellation count includes the original slots for 48 reschedules. Profiles included nine customers added in the past 30 days and longer-standing clients whose records predate the activity window. Notes ranged from 250 to 586 characters. Some no-shows have a reason tied to a phone call. Others remain unexplained. Two concerns or recovery calls had a subsequent completed visit and six did not. All incidents are fictional.
+
+**Verification** — 314 checks passed using the focused suite above plus `backend/test_business_intelligence.py`. The 63 salon checks cover detailed profiles, call and appointment chronology, cancellations and moves, attribution of completed haircuts across stylists, report counts, closures, existing bookings, relative dates, call playback denial and account isolation. An additional sweep checked 42 combinations of dates, time zones, shifts and one to three stylists. Valid schedules produced 1,310–1,802 bookings per plan. When capacity is tight, the generator skips visits and reports shortages.
+
+**Local performance** — One warm-up and ten timed runs produced identical compact JSON (1,370,078 UTF-8 bytes). Median generation took 338 ms, serialization 12 ms, customer linking 1.5 ms and the existing business report 44 ms. These measurements use the in-memory test store. Live Supabase paging, network overhead, dashboard rendering and provider latency remain unmeasured. The shared-service test counts completed haircuts directly from the fixture. It does not establish that a live voice agent can answer that question.
+
+**Release** — Local commit only. No migrations, provider activity, production writes or changes to Intercom. Reverting this expansion returns to the small salon-v1 plan. The earlier security suite findings and live provisioning gaps remain open. Phase 4 has no authorization.

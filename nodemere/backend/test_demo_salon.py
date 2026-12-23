@@ -1,6 +1,7 @@
 """Offline salon template tests. The local stores contain synthetic records only."""
 import asyncio
 import json
+from collections import Counter, defaultdict
 from copy import deepcopy
 from datetime import date, datetime, timedelta
 from unittest.mock import patch
@@ -86,7 +87,8 @@ def test_read_only_deterministic_plan_and_intake():
     assert db.data == before
     assert plan == json.loads(json.dumps(salon_demo(db, 3, OFFERS, now=NOW)))
     assert plan["warnings"] == []
-    assert len(plan["people"]) == 12 and len(plan["appointments"]) == 35 and len(plan["call_logs"]) == 8
+    assert len(plan["people"]) == 200 and 1500 <= len(plan["appointments"]) <= 2000
+    assert len(plan["call_logs"]) == 400
     assert plan["origins"] == {k: "fictional" if k in ("people", "appointments", "call_logs")
                                else "industry preset" for k in ("people", "appointments", "call_logs",
                                                                "people_schema", "people_field_config", "drop_ins")}
@@ -98,10 +100,14 @@ def test_read_only_deterministic_plan_and_intake():
     assert intake[-1]["custom"] and intake[-1]["label"] == "Preferred stylist"
     for i, (ref, person) in enumerate(plan["people"].items()):
         validate_custom_values(person, plan["people_schema"])
-        assert person["email"].endswith("@example.invalid") and person["phone"] == f"+120255501{i:02d}"
+        area = "202" if i < 100 else "212"
+        assert person["email"].endswith("@example.invalid") and person["phone"] == f"+1{area}55501{i%100:02d}"
         assert person["notes"] and not person.get("consent_call_source")
         visits = [r for r in plan["appointments"] if r["person_ref"] == ref and r["status"] == "completed"]
-        assert visits[-1]["date"] in person["custom_fields"]["custom_last_service"]
+        if visits:
+            assert visits[-1]["date"] in person["custom_fields"]["custom_last_service"]
+        else:
+            assert "custom_last_service" not in person["custom_fields"]
 
 
 def assert_graph(db, plan):
@@ -110,6 +116,7 @@ def assert_graph(db, plan):
     people = saved(plan)
     history = link_history(plan, people)
     visits = {r["id"]: r for r in history["appointments"]}
+    by_day = defaultdict(list)
     assert len(visits) == len(plan["appointments"])
     assert len({r["id"] for r in plan["call_logs"]}) == len(plan["call_logs"])
     for r in visits.values():
@@ -122,17 +129,19 @@ def assert_graph(db, plan):
         start = datetime.fromisoformat(r["date"] + "T" + r["time"]).replace(tzinfo=zone)
         end = start + timedelta(minutes=r["duration"])
         assert datetime.fromisoformat(r["created_at"]) <= datetime.fromisoformat(r["updated_at"]) <= now
-        assert (end <= now) == (r["status"] in ("completed", "missed"))
-        for other in visits.values():
-            if other == r or r["date"] != other["date"]:
-                continue
+        if r["status"] == "cancelled":
+            assert datetime.fromisoformat(r["updated_at"]) < start
+        else:
+            assert (end <= now) == (r["status"] in ("completed", "missed"))
+        for other in by_day[r["date"]]:
             if other["person_id"] == r["person_id"] or other["staff_id"] == r["staff_id"]:
                 assert not main.appointments_conflict(main.appointment_time_to_minutes(r["time"]), r["duration"],
                                                       main.appointment_time_to_minutes(other["time"]), other["duration"])
+        by_day[r["date"]].append(r)
     for call in history["call_logs"]:
         assert call["business_id"] == 1 and call["demo_generation"] == plan["generation"]
         assert call["has_audio"] is False and not {"audio_storage_path", "conversation_id", "provider_call_sid"} & set(call)
-        assert call["summary"] and call["outcome"] and call["caller_phone"].startswith("+120255501")
+        assert call["summary"] and call["outcome"] and call["caller_phone"].startswith(("+120255501", "+121255501"))
         transcript = main.stringify_transcript(call["transcript_jsonb"])
         assert transcript and not call.get("transcript_text")
         start, end = (datetime.fromisoformat(call[k]) for k in ("started_at", "ended_at"))
@@ -162,14 +171,14 @@ def test_restore_changes_days_transcripts_and_ids_without_modifying_snapshot():
     initial = salon_demo(db, 3, OFFERS, now=NOW)
     original = deepcopy(initial)
     db.business["demo_generation"] = 4
-    restored = salon_demo(db, 4, OFFERS, now=NOW + 182 * DAY)
+    restored = salon_demo(db, 4, OFFERS, now=NOW + 6 * 365 * DAY)
     assert_graph(db, restored)
     assert initial == original
     assert initial["people"].keys() == restored["people"].keys()
     for group in ("appointments", "call_logs"):
         assert not {r["id"] for r in initial[group]} & {r["id"] for r in restored[group]}
     assert "2026-" not in json.dumps(restored)
-    assert "2027-" in json.dumps(restored["people"])
+    assert "2032-" in json.dumps(restored["people"])
 
 
 @pytest.mark.parametrize("field,value", [("is_demo", False), ("demo_generation", 4),
@@ -241,13 +250,14 @@ def test_intercom_previous_weekend_to_call_details_customer_and_appointment():
 
     results = tool("get-call-logs", direction="inbound", date_from="2026-12-19T05:00:00+00:00",
                    date_to="2026-12-21T04:59:59+00:00")
-    assert {r["caller_name"] for r in results["call_logs"]} == {"Maya Collins", "Eli Porter", "Hana Blake"}
+    expected = {"Maya Collins", "Eli Porter", "Hana Blake"}
+    assert expected <= {r["caller_name"] for r in results["call_logs"]}
     for row in results["call_logs"]:
         details = tool("get-call-details", call_log_id=row["id"])["call"]
         assert details["dialog"] and row["caller_name"] in details["transcript"]
         client = tool("lookup-customer", phone=row["caller_phone"])["person"]
         assert client["id"] == row["person_id"]
-        if row["outcome"] == "Inquiry":
+        if row["caller_name"] not in expected or row["outcome"] == "Inquiry":
             continue
         visits = tool("get-appointments", person_id=client["id"], status="confirmed")["appointments"]
         assert len(visits) == 1
@@ -256,7 +266,8 @@ def test_intercom_previous_weekend_to_call_details_customer_and_appointment():
         assert booking["date"] in details["transcript"] and booking["time"] in details["transcript"]
         assert next(r for r in db.data["call_logs"] if r["id"] == row["id"])["appointment_id"] == booking["id"]
         if row["outcome"] == "Rescheduled":
-            old = tool("get-appointments", person_id=client["id"], status="cancelled")["appointment"]
+            past = tool("get-appointments", person_id=client["id"], status="cancelled")["appointments"]
+            old = next(v for v in past if v["updated_at"] == details["ended_at"])
             assert old["date"] in booking["notes"] and booking["date"] in old["notes"]
             assert old["date"] in details["transcript"]
             assert (old["staff_id"], old["service_id"]) == (booking["staff_id"], booking["service_id"])
@@ -429,3 +440,157 @@ def test_scoped_record_graph_and_call_log_playback_denied():
                         asyncio.run(handler(identifier, current_user={}))
                     assert exc.value.status_code == 404
             provider.assert_not_called()
+
+
+@pytest.fixture(scope="module")
+def expanded():
+    return salon_demo(Store(), 3, OFFERS, now=NOW)
+
+
+def test_detailed_profiles_and_mixed_visit_patterns(expanded):
+    people = expanded["people"]
+    contacts = list(people.values())
+    assert len({(p["first_name"], p["last_name"]) for p in contacts}) == len(people)
+    for key in ("email", "phone", "notes"):
+        assert len({p[key] for p in contacts}) == len(people)
+    assert min(len(p["notes"]) for p in contacts) >= 150
+    assert max(len(p["notes"]) for p in contacts) > 400
+    assert any(datetime.fromisoformat(p["created_at"]) > NOW - 30 * DAY for p in contacts)
+    assert any(datetime.fromisoformat(p["created_at"]) < NOW - 3 * 365 * DAY for p in contacts)
+    counts = Counter(v["person_ref"] for v in expanded["appointments"])
+    assert set(counts) == set(people)
+    assert sum(n == 1 for n in counts.values()) >= 15
+    assert sum(n >= 14 for n in counts.values()) >= 20
+    assert any("No completed return visit" in p["notes"] for p in contacts)
+    assert any("Returned on" in p["notes"] for p in contacts)
+    body = json.dumps(expanded).lower()
+    assert not any(word in body for word in ("sms", "text me", "texted", "text message", "texting"))
+    for detail in ("fender bender", "doll", "lost property", "poor review", "wedding", "referral"):
+        assert detail in body
+
+
+def test_chronology_of_every_interaction(expanded):
+    people = expanded["people"]
+    appointments = {v["id"]: v for v in expanded["appointments"]}
+    by_client = defaultdict(list)
+    for v in appointments.values():
+        by_client[v["person_ref"]].append(v)
+        assert people[v["person_ref"]]["created_at"] <= v["created_at"]
+    for call in expanded["call_logs"]:
+        client = people[call["person_ref"]]
+        assert client["created_at"] <= call["started_at"]
+        assert call["caller_phone"] == client["phone"]
+        assert call["caller_name"] == f"{client['first_name']} {client['last_name']}"
+        if not call["appointment_id"]:
+            continue
+        visit = appointments[call["appointment_id"]]
+        start = datetime.fromisoformat(visit["date"] + "T" + visit["time"]).replace(tzinfo=ZONE)
+        end = start + timedelta(minutes=visit["duration"])
+        called = datetime.fromisoformat(call["started_at"])
+        finished = datetime.fromisoformat(call["ended_at"])
+        outcome = call["outcome"]
+        if outcome in ("Rescheduled", "Booked"):
+            assert visit["created_at"] == call["ended_at"]
+            assert finished < start
+        else:
+            assert visit["created_at"] <= call["started_at"]
+        if outcome == "Rescheduled":
+            original, = [r for r in by_client[call["person_ref"]] if r["status"] == "cancelled"
+                         and r["updated_at"] == call["ended_at"]]
+            assert original["date"] < visit["date"] and original["date"] in visit["notes"]
+            assert original["staff_id"] == visit["staff_id"] and original["service_id"] == visit["service_id"]
+            assert visit["date"] in original["notes"]
+        elif outcome in ("Cancelled", "Confirmed"):
+            assert finished < start and call["ended_at"] <= visit["updated_at"]
+        elif outcome == "Missed visit follow-up":
+            assert called >= end and visit["status"] == "missed"
+            assert called.date() == start.date() + DAY
+        elif outcome != "Booked":
+            assert called >= end and visit["status"] == "completed"
+        if call["direction"] == "outgoing":
+            assert main.is_business_call_window_open(Store().business, layer="outbound", at=called)[0]
+
+
+def test_historical_analytics_match_records(expanded):
+    from backend.business_intelligence import get_business_intelligence
+    db = Store()
+    people = saved(expanded)
+    db.data.update(link_history(expanded, people), people=list(people.values()))
+    with patch("backend.business_intelligence._now", return_value=NOW):
+        report = get_business_intelligence(db, user_id=OWNER)
+    rows = db.data["appointments"]
+    stats = {r["label"]: r["value"] for r in report["metrics"]["appointments"]}
+    assert stats["Total appointments created"] == f"{len(rows):,}"
+    counts = Counter(v["status"] for v in rows)
+    assert stats["Completed appointments"] == f"{counts['completed']:,}"
+    assert stats["Cancelled appointments"] == f"{counts['cancelled']:,}"
+    assert f"Missed: {counts['missed']}" in stats["Appointment status breakdown"]
+    assert report["hero_metrics"][0]["value"] == str(len(expanded["call_logs"]))
+    for field, label, name in (("staff", "staff member", "full_name"), ("services", "service", "name")):
+        totals = Counter(v[field.rstrip("s") + "_id"] for v in rows if v["status"] != "cancelled")
+        leader, n = totals.most_common(1)[0]
+        assert len(totals) == 3 and n > min(totals.values()) * 1.2
+        winner = next(r[name] for r in db.data[field] if r["id"] == leader)
+        assert stats["Most-booked " + label] == f"{winner} · {n} appointments"
+    months = Counter(v["date"][:7] for v in rows)
+    assert months["2025-12"] > months["2026-01"] and len(months) >= 18
+    missed = [r for r in rows if r["status"] == "missed"]
+    assert any("No reason recorded" in r["notes"] for r in missed)
+    assert len({r["notes"] for r in missed if "Caller said" in r["notes"]}) >= 5
+
+
+@pytest.mark.parametrize("zone,instant", [
+    ("Pacific/Auckland", "2028-02-29T09:00:00+00:00"),
+    ("Asia/Kolkata", "2027-12-31T18:31:00+00:00"),
+    ("Australia/Adelaide", "2027-04-04T02:00:00+00:00"),
+    ("America/Los_Angeles", "2027-11-07T10:01:00+00:00"),
+    ("Europe/Paris", "2027-03-28T02:00:00+00:00"),
+    ("UTC", "2026-08-31T12:30:00+00:00"),
+])
+def test_full_scale_rotating_shifts_and_historical_closures(zone, instant):
+    from backend.demo_salon_history import since
+    db = Store()
+    now = datetime.fromisoformat(instant)
+    today = now.astimezone(ZoneInfo(zone)).date()
+    db.business["business_timezone"] = zone
+    db.days["Sunday"]["enabled"] = False
+    for i, staff in enumerate(db.data["staff"]):
+        staff["working_hours"][DAYS[i]]["enabled"] = False
+    holiday = (today - 183 * DAY).isoformat()
+    busy = (today - 300 * DAY).isoformat()
+    db.data["appointments"].append(dict(id="old", business_id=1, staff_id=None, date=busy,
+                                        time="09:00", duration=540, status="completed"))
+    plan = salon_demo(db, 3, OFFERS, closed_dates=[holiday], now=now)
+    assert_graph(db, plan)
+    assert 1500 <= len(plan["appointments"]) <= 2000 and len(plan["call_logs"]) == 400
+    assert all(v["date"] not in (busy, holiday) for v in plan["appointments"])
+    oldest = date.fromisoformat(plan["appointments"][0]["date"])
+    assert since(today) <= oldest <= since(today) + 30 * DAY
+
+
+def test_year_to_date_haircuts_with_shared_services():
+    db = Store()
+    shared = [Offering(OFFERS[0].service_id, offer.staff_id, 45) for offer in OFFERS]
+    plan = salon_demo(db, 3, shared + OFFERS[1:], now=NOW)
+    visits = [v for v in plan["appointments"] if v["service_id"] == OFFERS[0].service_id
+              and v["status"] == "completed" and "2026-01-01" <= v["date"] <= "2026-12-22"]
+    totals = Counter(v["staff_id"] for v in visits)
+    assert len(totals) == 3 and min(totals.values()) > 0
+    assert totals.most_common()[0][1] > totals.most_common()[1][1]
+    assert all(v["duration"] == 45 for v in visits)
+
+
+def test_story_details_reconcile_with_returns(expanded):
+    events = [c for c in expanded["call_logs"] if c["outcome"] in ("Concern", "Service recovery")]
+    assert len(events) >= 6
+    for event in events:
+        notes = expanded["people"][event["person_ref"]]["notes"]
+        when = datetime.fromisoformat(event["started_at"]).astimezone(ZONE).date().isoformat()
+        assert when in notes
+        visits = [v for v in expanded["appointments"] if v["person_ref"] == event["person_ref"]
+                  and v["status"] == "completed" and v["date"] > when]
+        if visits:
+            assert f"Returned on {visits[0]['date']}" in notes
+        else:
+            assert "No completed return visit since the call." in notes
+    assert any("appreciated the follow-up" in v["notes"] for v in expanded["appointments"])

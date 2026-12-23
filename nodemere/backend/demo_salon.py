@@ -1,4 +1,4 @@
-"""Salon template v1. Produces a dated, read-only plan for a claimed demo.
+"""Salon template v2. Produces a dated, read-only plan for a claimed demo.
 
 The preparation worker supplies resolved service/staff pairings and durations
 because those relationships aren't columns on Nodemere's service records.
@@ -10,9 +10,10 @@ from uuid import UUID, NAMESPACE_URL, uuid5
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .demo import PreparationStopped, claimed_demo
+from . import demo_salon_history as history
 from .drop_in_templates import STATUS_STARTERS, for_industry, starter_id_for
 
-VERSION = "salon-v1"
+VERSION = "salon-v2"
 DAY = timedelta(days=1)
 UTC = timezone.utc
 
@@ -52,7 +53,7 @@ class Offering:
             raise ValueError("A resolved service duration in minutes is required")
 
 
-def _people(business, now):
+def _people(business):
     schema = []
     config = {key: {"intakeEnabled": True} for key in ("first_name", "last_name", "phone")}
     for position, (key, label, description) in enumerate(FIELDS):
@@ -61,13 +62,13 @@ def _people(business, now):
                            config={"description": description, "options": []}))
         config[key] = {"intakeEnabled": key == "custom_stylist", "description": description}
     people = {}
-    for i, (name, texture, goal, note) in enumerate(CLIENTS):
+    for i, (name, texture, goal, note) in enumerate(history.profiles(CLIENTS)):
         first, last = name.split()
         ref = f"client-{i+1}"
+        area = "202" if i < 100 else "212"
         people[ref] = dict(business_id=business["id"], user_id=business["user_id"],
-                           first_name=first, last_name=last, phone=f"+120255501{i:02d}",
+                           first_name=first, last_name=last, phone=f"+1{area}55501{i%100:02d}",
                            email=f"{first}.{last}@example.invalid".lower(),
-                           created_at=(now - (60 + i * 9) * DAY).astimezone(UTC).isoformat(),
                            notes=note, custom_fields={"custom_texture": texture, "custom_goal": goal})
     return schema, config, people
 
@@ -100,7 +101,7 @@ def _busy(store, business_id, today):
     blocked = {}
     for offset in range(0, 100000, 500):
         page = (store.table("appointments").select("id,date,time,duration,staff_id,status")
-                .eq("business_id", business_id).gte("date", (today - 35 * DAY).isoformat())
+                .eq("business_id", business_id).gte("date", history.since(today).isoformat())
                 .lte("date", (today + 28 * DAY).isoformat()).order("id")
                 .range(offset, offset + 499).execute().data or [])
         for row in page:
@@ -146,6 +147,8 @@ class _Calendar:
         self.services, self.staff, self.offerings = services, staff, offerings
         self.busy, self.closed_dates = busy, closed_dates
         self.rows = []
+        self.client_days = set()
+        self.windows = {}
         self.warnings = []
         self.prefix = f"nodemere:{VERSION}:{business['id']}:{business['demo_generation']}"
 
@@ -155,7 +158,10 @@ class _Calendar:
     def slots(self, day, offer):
         if day in self.closed_dates:
             return []
-        window = _window(self.business, self.staff[offer.staff_id], day)
+        key = (day, offer.staff_id)
+        if key not in self.windows:
+            self.windows[key] = _window(self.business, self.staff[offer.staff_id], day)
+        window = self.windows[key]
         if not window:
             return []
         intervals = self.busy.get((day, offer.staff_id), []) + self.busy.get((day, None), [])
@@ -182,15 +188,17 @@ class _Calendar:
                     return
         self.warnings.append("No opening for a live booking in the next four weeks.")
 
-    def book(self, key, ref, offsets, *, status=None, only=None):
+    def book(self, key, ref, offsets, *, status=None, only=None, preferred=None, optional=False):
         # Rotate through approved pairings and visit times. A rehearsal should
         # leave room for a new booking, especially on today's calendar.
         index = len(self.rows)
         first = index % len(self.offerings)
         choices = [only] if only else self.offerings[first:] + self.offerings[:first]
+        if preferred:
+            choices = [preferred] + [o for o in choices if o != preferred]
         for offset in offsets:
             day = (self.now.date() + offset * DAY).isoformat()
-            if any(r["date"] == day and r["person_ref"] == ref for r in self.rows):
+            if (day, ref) in self.client_days:
                 continue
             for offer in choices:
                 slots = self.slots(day, offer)
@@ -208,8 +216,10 @@ class _Calendar:
                            date=day, time=start.strftime("%H:%M"), status=state,
                            created_at=created.astimezone(UTC).isoformat(), updated_at=updated.astimezone(UTC).isoformat())
                 self.rows.append(row)
+                self.client_days.add((day, ref))
                 return row
-        self.warnings.append(f"No available slot for {key}.")
+        if not optional:
+            self.warnings.append(f"No available slot for {key}.")
         return None
 
     def description(self, row):
@@ -228,20 +238,21 @@ class _Calendar:
         cancelled = self.book("cancellation", "client-3", range(3, 11), status="cancelled")
         confirmed = self.book("confirmation", "client-4", range(4, 12), status="confirmed")
         self.book("missed visit", "client-5", range(-12, -5), status="missed")
-        for i, ref in enumerate(people):
+        for i, ref in enumerate(list(people)[:len(CLIENTS)]):
             first = -35 + i * 2
             self.book(f"history {ref}", ref, range(first, first + 7))
         for i, offset in enumerate((-7, -5, -3, -2, -1, 0, 0, 0, 1, 1, 2, 4, 7, 10, 14, 18, 21)):
             span = 1 if offset in (-1, 0, 1) else 3
             self.book(f"visit {i+1} (day {offset:+})", f"client-{5+i%8}", range(offset, offset + span),
                       status="pending" if offset > 0 and i % 2 == 0 else None)
+        self.archive, self.moves = history.schedule(self, people, len(CLIENTS))
         if not self.rows:
             raise ValueError("No bookable times. Check opening hours, closures and staff shifts.")
         self.rows.sort(key=lambda r: (r["date"], r["time"]))
         for row in self.rows:
             person = people[row["person_ref"]]
             fields = person["custom_fields"]
-            row["notes"] = f"Goal: {fields['custom_goal']}. {person['notes']}"
+            row.setdefault("notes", f"Goal: {fields['custom_goal']}. {person['notes']}")
             if row["status"] == "completed":
                 fields["custom_last_service"] = self.description(row)
                 fields["custom_stylist"] = self.staff[row["staff_id"]]["full_name"]
@@ -260,7 +271,7 @@ def _calls(calendar, people, previous, moved, weekend, cancelled, confirmed):
     calls = []
 
     def add(key, day, hour, minute, ref, outcome, summary, question, answer, *,
-            booking=None, outgoing=False, seconds=42, exchange=()):
+            booking=None, outgoing=False, seconds=42, exchange=(), closing="Perfect, thank you!"):
         client = people[ref]
         name = f"{client['first_name']} {client['last_name']}"
         start = datetime.combine(day, time(hour, minute), now.tzinfo).astimezone(UTC)
@@ -274,14 +285,14 @@ def _calls(calendar, people, previous, moved, weekend, cancelled, confirmed):
                 return None
         if outgoing:
             messages = (("agent", f"Hi {client['first_name']}, I'm calling from the salon. {question}"),
-                        ("user", answer), ("agent", "Thanks for letting us know. See you next time!"))
+                        ("user", answer), ("agent", "Thanks for taking the call. I'll make a note of that."))
         else:
             messages = (
                 ("agent", "Thanks for calling the salon. How can I help?"),
                 ("user", f"Hi, this is {name}. {question}"),
                 *exchange,
                 ("agent", answer),
-                ("user", "Perfect, thank you!"),
+                ("user", closing),
             )
         turns = [dict(role=role, message=message, time_in_call_secs=i * seconds // len(messages))
                  for i, (role, message) in enumerate(messages)]
@@ -368,6 +379,7 @@ def _calls(calendar, people, previous, moved, weekend, cancelled, confirmed):
                 f"How did your visit for {describe(visit)} go?",
                 "Really well. I'd like the same stylist next time.", booking=visit, outgoing=True)
             break
+    history.annotate(calendar, people, calls, add)
     return sorted(calls, key=lambda r: r["started_at"], reverse=True)
 
 
@@ -398,7 +410,7 @@ def salon_demo(store, generation, offerings, *, closed_dates=(), now=None):
     if any(not str(r.get("full_name") or "").strip() or r.get("staff_type") not in ("team_member", "both")
            for r in staff.values()):
         raise ValueError("Every stylist must be a named, bookable team member")
-    schema, config, people = _people(business, now)
+    schema, config, people = _people(business)
     calendar = _Calendar(business, now, services, staff, offerings,
                          _busy(store, business["id"], now.date()),
                          {date.fromisoformat(d).isoformat() for d in closed_dates})
