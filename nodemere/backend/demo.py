@@ -4,7 +4,7 @@ import re
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from .authorization import current_tenant
@@ -114,13 +114,18 @@ def build_router(store):
         rows = (store.table("demo_resets").select(fields).eq("business_id", business["id"])
                 .order("requested_at", desc=True).limit(20 if locker else 1).execute().data or [])
         result = {"role": role, "business": business, "history": rows}
+        if business.get("demo_state") == "ready":
+            try:
+                result["cleanup_pending"] = store.rpc("nodemere_demo_cleanup_pending", {"workspace": business["id"]}).execute().data is True
+            except Exception:
+                result["cleanup_pending"] = True
         if locker and role == "owner":
             result.update(viewers=config["viewers"], line_configured=configured("call"),
                           email_configured=configured("email"))
         return result
 
     @router.post("/control")
-    def control(command: Command):
+    def control(command: Command, tasks: BackgroundTasks):
         tenant, role, _ = access()
         if role != ("rep" if command.action == "request" else "owner"):
             raise HTTPException(403, "This action is restricted.")
@@ -139,6 +144,9 @@ def build_router(store):
             }
             raise HTTPException(403 if result == "forbidden" else 409,
                                 messages.get(result, "Demo changed. Refresh and try again."))
+        if result == "completed":
+            from .demo_snapshot_cleanup import run_reset_cleanup
+            tasks.add_task(run_reset_cleanup, store, tenant.actor_id)
         return {"outcome": result}
 
     return router

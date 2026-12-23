@@ -312,7 +312,7 @@ def _upload_preview(db, audio, *, owner_id, candidate_id):
         raise HTTPException(503, "The selected voice preview could not be saved.") from None
 
 
-def save_voice(payload, *, db, api_key, owner_id, business_id, plan="free", before_provider=None):
+def save_voice(payload, *, db, api_key, owner_id, business_id, plan="free", before_provider=None, demo_epoch=None):
     if not api_key:
         raise HTTPException(503, "Voice Design is not configured on this server.")
     candidate = verify_ticket(payload.ticket, owner_id, api_key)
@@ -339,6 +339,7 @@ def save_voice(payload, *, db, api_key, owner_id, business_id, plan="free", befo
                 "user_id": str(owner_id), "business_id": business_id, "status": "generating",
                 "design_candidate_id": candidate["id"], "full_name": payload.voice_name,
                 "first_name": payload.voice_name.split()[0],
+                **({"demo_generation": demo_epoch} if demo_epoch is not None else {}),
             }).execute().data or []
     except Exception:
         row = existing()

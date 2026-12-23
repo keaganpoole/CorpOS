@@ -1,8 +1,8 @@
 # Nodemere personalized sales demos
 
-**Master blueprint · Phases 1–5 implemented locally · First industry — Salons**
+**Master blueprint · Phases 1–6 implemented locally · First industry — Salons**
 
-Keagan authorized Phases 1–5. Production migration, provisioning, private plugin activation and remote verification remain pending. Keep Phase 6 on hold until explicit approval. The workflow below describes the eventual product.
+Keagan authorized Phases 1–6. Production migration, provisioning, private plugin activation and remote verification remain pending. Keep Phase 7 on hold until explicit approval. The workflow below describes the eventual product.
 
 ## What a rep should be able to do
 
@@ -43,7 +43,7 @@ Phase requirements reflect the agreed product direction. **Engineering checks** 
 | 3 | Salon industry template and linked history | 1–2 | Expanded salon-v2 tested locally with 200 fictional clients and 18 months of history. Account writes belong to Phase 4. |
 | 4 | AI preparation skill and private ChatGPT plugin | 1–3 | Implemented and packaged locally. Hosted connection and device verification pending. |
 | 5 | Catalog and custom Audition receptionists | 1–4 | Implemented and tested locally. Live provider generation and call verification pending. |
-| 6 | Locker, snapshot management and permanent cleanup | 1–5 | Pending |
+| 6 | Locker, snapshot management and permanent cleanup | 1–5 | Implemented locally. Live storage and provider cleanup verification pending. |
 | 7 | Preparation report, human review and approval | 1–6 | Pending |
 | 8 | Customer import and persistent conflict review | 1–7 | Pending |
 
@@ -296,7 +296,7 @@ Resolve items when their phase needs them. Do not treat suggested answers as app
 | 3 | Initial salon defaults are in the Phase 3 handoff. Check them against the first approved demo business when provisioned. |
 | 4 | Manual reset request and resume are the initial behavior. Verify the hosted connection, roles, actual account availability and each ChatGPT surface before distributing to reps. |
 | 5–6 | Verify voice capacity, default receptionist selection, report and portrait storage, and what counts as a save-worthy edit during a presentation. |
-| 6 | Finalize Locker roles, access-code display, recovery after failed saves and cleanup, and whether any explicit presentation status is useful. |
+| 6 | Locker uses existing owner/viewer roles, owner-only code reveal, saved version recovery, retryable cleanup, and a manual Mark presented action. Verify actual hosted storage and provider deletion in the dedicated demo. |
 | 8 | Set duplicate matching rules for staff and services, destination account linking, import-code reuse after conversion, treatment of production plan limits and whether the premade receptionist also transfers. |
 
 ## Phase handoff record
@@ -454,3 +454,19 @@ The packager uses PyYAML and a new output filename. The skill validator and arch
 Reproduce the checks with `python -m backend.check_demo_receptionists_postgres`, the Phase 4 backend suite plus `backend/test_voice_design.py backend/test_receptionist_catalog.py backend/test_created_receptionist_archive.py backend/test_demo_receptionists.py`, and the Phase 4 Deno and package commands with a new 0.2.0 output path. The older catalog hire retry test now models the normal endpoint's existing routing update.
 
 **Activation** — Local commit and private plugin package only. Production still needs the dedicated login, Demo Line, demo inbox, Phase 1 and Phase 4 migrations and Phase 5 migration. Verify the native Audition reservation, claim and hire RPCs in the target schema before migration. Confirm ElevenLabs design/save/read permissions, voice-library capacity, OpenRouter portrait generation, real media payload sizes and storage access. Then verify the actual two hires, preview playback, portrait rendering and inbound/outbound/Intercom selected voice in an authorized dedicated demo. Hosted ChatGPT installation and all live calls remain unverified. No provider voice was created during offline testing. Phase 6 awaits separate approval.
+
+### Phase 6 handoff · v208.17
+
+**Scope** — Keagan authorized Locker, snapshot persistence, reset, restoration and permanent prospect cleanup. Phase 7 remains on hold.
+
+- Locker retains the existing owner and viewer permissions. It separates the active workspace, reset cleanup, saved businesses and reset history. Owners can save, save changes, save and reset, reveal the fixed eight-digit code, check assets, mark the presentation date, restore and confirm deletion. Viewers see metadata without import credentials or management actions. Preparation reports show their pending association until Phase 7.
+- The [migration](../sql/2026_12_23_demo_snapshots.sql) keeps versioned encrypted JSONB prospect records and a separately sealed import credential with a salted hash. A server-calculated setup fingerprint drives Not Saved, Saved, Unsaved Changes and Save Failed. A failed or conflicting save retains the last successful version. Save and Reset verifies the same fingerprint again within the reset transaction.
+- The [snapshot service](../backend/demo_snapshots.py) freezes the salon-v2 prepared history, source evidence, fictional origins, service/staff pairings, catalog, configuration, schedules, CRM schemas, Drop-ins and exact receptionist references. Manual configuration changes retain separate unverified provenance. Presentation call activity, incidental People edits, appointments and recordings are excluded from the saved baseline. Deliberately reviewed changes to fictional activity can be handled in Phase 7's approval flow. The stored template version and frozen baseline must be retained when adding future versions.
+- Owner-confirmed restore requires a successfully cleared workspace, matching saved version and intact catalog/custom voice, portrait and preview references. The salon-v2 renderer rebuilds dated fictional activity using the saved inputs, remaps service and staff identifiers, links database-issued People IDs, reactivates the exact custom creation and its existing hire, and selects that voice for both directions. Preparation and receptionist checkpoints are recreated for the demo login. The restored account requests the existing generation-specific knowledge refresh. Saved drafts retain draft status pending human approval.
+- An owner-approved reset captures managed activity file references and signed-generation provider conversations before deleting database records. The [cleanup worker](../backend/demo_snapshot_cleanup.py) removes generation-specific provider knowledge, verified owned conversations and exclusively linked uploaded files, confirming absence. It does not delete shared agents. The readiness and claim RPCs block new work while cleanup is pending. A failed cleanup stays visible and retryable. A reset without saving retains an unsaved cleanup entry when prepared data or custom assets need management.
+- Delete Demo shows scope and shared-resource retention. For an active saved demo, the same confirmation first invokes the existing owner reset, then runs cleanup and deletion. For other demos, it checks saved-version identity and references. The worker verifies the original custom voice and storage location, protects references in other snapshots, native catalog records and real customer workspaces, and verifies absence after each removal. A partial failure preserves the management entry for retry. An ambiguous native Audition save requires reconciliation before deletion. A future customer import must honor the deletion state and protect transferred assets.
+- Knowledge synchronization checks the current generation before creating, updating or attaching demo documents. Reset cleanup clears generation-specific cache entries. Provider-dependent operations, including knowledge generation, storage and deletion, require live verification after deployment.
+
+**Local verification** — `python -m backend.check_demo_snapshots_postgres` runs a disposable PostgreSQL cluster with Phase 1–6 migrations, actual service-only RPCs and encryption, and mocked provider calls. It covers save/failure/retry, fixed codes and viewer access, blocked preparation during cleanup, generation reset, a second prospect, the first prospect's exact assets and linked current-dated history after restoration, protected shared customer assets, failed cleanup/retry and active-prospect deletion. The regression suite passed 429 backend tests, including the new cleanup and signed-conversation tests. The Vite production build passed with existing stylesheet/chunk-size warnings. The local Chrome browser fixture exercised desktop and mobile Locker layouts at 1280 and 390 pixels, concealed and revealed credentials, save/reset, restore, deletion confirmations for both active and inactive snapshots, and viewer restrictions. The fixture uses synthetic state through the actual Locker component and never contacts user accounts or providers.
+
+**Activation** — Apply the Phase 6 migration only after the preceding demo migrations and matching native Audition/knowledge schemas. Deploy the matching backend and frontend. Verify actual provider permissions and signed-context conversation responses, live storage sizes and cleanup behavior using the dedicated testable demo account. The hosted private plugin, dedicated login, Demo Line, Demo Email, provider setup and production calls remain unverified. No live snapshot, voice, document, conversation or customer data was deleted. Phase 7 awaits explicit approval.

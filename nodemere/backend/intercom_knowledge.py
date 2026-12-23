@@ -408,6 +408,14 @@ def safe_general_override(api_key: str, agent_id: str, http=requests) -> tuple[s
 
 
 def sync_business_documents(store, business: dict, api_key: str, http=requests) -> list[dict]:
+    def current_demo():
+        if not business.get("is_demo"):
+            return
+        rows = (store.table("businesses").select("id").eq("id",business["id"]).eq("is_demo",True)
+                .eq("demo_generation",business["demo_generation"]).eq("demo_state","active").limit(1).execute().data or [])
+        if not rows:
+            raise ValueError("The demo generation has ended")
+    current_demo()
     business_id = business["id"]
     services = (store.table("services").select(SERVICE_FIELDS).eq("business_id", business_id).limit(1000).execute().data or [])
     staff = (store.table("staff").select(STAFF_FIELDS).eq("business_id", business_id).limit(200).execute().data or [])
@@ -430,6 +438,7 @@ def sync_business_documents(store, business: dict, api_key: str, http=requests) 
                 # Recheck while holding the process-wide sync lock so two
                 # simultaneous calls cannot both create the same document.
                 with _business_id_lock:
+                    current_demo()
                     existing_provider = _existing_text_documents(business_id, api_key, http=http).get(name) or {}
                     if existing_provider.get("id"):
                         document_id = existing_provider["id"]
@@ -437,12 +446,23 @@ def sync_business_documents(store, business: dict, api_key: str, http=requests) 
                         created = _provider_json(http.post(f"{ELEVENLABS_BASE}/knowledge-base/text", headers=headers, json={"name": name, "text": content}, timeout=20))
                         document_id = created["id"]
             elif not cached or cached != (document_id, content):
-                _provider_json(http.patch(f"{ELEVENLABS_BASE}/knowledge-base/{document_id}", headers=headers, json={"name": name, "content": content}, timeout=20))
+                with _business_id_lock:
+                    current_demo()
+                    _provider_json(http.patch(f"{ELEVENLABS_BASE}/knowledge-base/{document_id}", headers=headers, json={"name": name, "content": content}, timeout=20))
             cached_documents[kind] = (document_id, content)
             references.append({"type": "text", "name": name, "id": document_id, "usage_mode": "auto"})
         except Exception:
             raise
     return references
+
+
+def forget_demo_knowledge(business_id, generation):
+    key = f"{business_id} demo {generation}"
+    with _business_sync_state_lock:
+        _business_document_cache.pop(key,None)
+        for cache_key in list(_business_reference_cache):
+            if cache_key[0]==key:
+                _business_reference_cache.pop(cache_key,None)
 
 
 def _remember_business_knowledge(business_id, agent_id: str, branch_id: str, documents: list[dict]) -> None:
@@ -539,7 +559,15 @@ def build_intercom_knowledge(store, business: dict, api_key: str, agent_id: str,
     business_documents = sync_business_documents(store, business, api_key, http=http)
     if not business_documents:
         raise ValueError("No business knowledge documents are available for this call")
-    attach_documents_to_branch(api_key, agent_id, branch_id, business_documents, http=http)
+    if business.get("is_demo"):
+        with _business_id_lock:
+            rows=(store.table("businesses").select("id").eq("id",business["id"]).eq("is_demo",True)
+                  .eq("demo_generation",business["demo_generation"]).eq("demo_state","active").limit(1).execute().data or [])
+            if not rows:
+                raise ValueError("The demo generation has ended")
+            attach_documents_to_branch(api_key, agent_id, branch_id, business_documents, http=http)
+    else:
+        attach_documents_to_branch(api_key, agent_id, branch_id, business_documents, http=http)
     from .demo import knowledge_key
     _remember_business_knowledge(knowledge_key(business), agent_id, branch_id, business_documents)
     return branch_id, business_documents

@@ -117,6 +117,8 @@ async function strictGetJSON(endpoint, timeoutMs = API_TIMEOUT_MS) {
 export const api = {
   demoStatus: (locker = false) => strictGetJSON('/api/demo/status' + (locker ? '?locker=true' : '')),
   demoControl: (command) => postJSON('/api/demo/control', command, 60000),
+  demoSnapshots: () => strictGetJSON('/api/demo/snapshots'),
+  demoSnapshotAction: (command) => postJSON('/api/demo/snapshots', command, 120000),
   getStudioCreationQuota: () => strictGetJSON('/api/sonar/studio/quota'),
   generateStudioVoicePrompt: (definition) => postJSON('/api/sonar/studio/voice-prompt', definition, 20000),
   generateStudioReviewSummary: (ticket) => postJSON('/api/sonar/studio/review-summary', {generation_ticket: ticket}, 15000),

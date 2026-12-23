@@ -168,7 +168,7 @@ def execute_stage(store, user, draft, job, data):
                 gender=design.gender, age=design.age, traits=design.traits,
                 portrait_image=data["portrait"], preview_audio=data["audio"]),
                 db=store, api_key=secret, owner_id=owner, business_id=business, plan="pro",
-                before_provider=guard)
+                before_provider=guard, demo_epoch=user.demo_generation)
         data.update(created_id=saved["created_receptionist_id"], custom_voice=saved["voice_id"])
         for key in ("ticket", "audio", "portrait"):
             data.pop(key, None)
