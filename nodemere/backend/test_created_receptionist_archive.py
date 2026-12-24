@@ -9,7 +9,7 @@ from unittest.mock import Mock
 from fastapi import HTTPException
 from backend.test_voice_design import MemoryDB, Query
 from backend.receptionist_catalog import private_created_catalog, normalize_created_receptionist
-from backend.authorization import ScopedClient, Tenant, tenant_scope
+from backend.authorization import ScopedClient, Tenant, tenant_scope, current_tenant
 
 
 class DeleteQuery(Query):
@@ -37,7 +37,7 @@ def routes(db):
              and node.name in ('delete_agent', 'restore_agent', 'patch_agent', 'move_created_receptionist', 'list_archived_created_receptionists', 'get_sonar_agents')]
     for node in nodes:
         node.decorator_list = []
-    namespace = dict(supabase=db, business_owner_id=lambda user: 'owner',
+    namespace = dict(current_tenant=current_tenant, supabase=db, business_owner_id=lambda user: 'owner',
                      Depends=lambda fn: None, get_current_user=lambda: None,
                      HTTPException=HTTPException, status=SimpleNamespace(HTTP_404_NOT_FOUND=404),
                      push_live_event=Mock(), supabase_admin=SimpleNamespace(raw=db),

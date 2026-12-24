@@ -2,14 +2,16 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
+import profitPreview from './dev/profit/server.mjs'
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), profitPreview()],
   define: {
     'process.env.TEST_MODE': JSON.stringify(process.env.TEST_MODE),
   },
   server: {
     host: true,
+    allowedHosts: ['keagans-pc.tailf0648.ts.net'],
     watch: { ignored: ['**/.studio-tools/**'] },
     port: 5173,
     proxy: {

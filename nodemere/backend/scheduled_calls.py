@@ -213,7 +213,7 @@ class ScheduledCalls:
 
     def appointment_choices(self, business_id, person_id):
         appointments = rows(self.customer_appointments(
-            business_id, person_id, "id,date,time,service_id",
+            business_id, person_id, "id,date,time,status,service_id",
         ).order("date", desc=True).order("time").order("id"))
         service_ids = list({item["service_id"] for item in appointments if item.get("service_id")})
         services = {}
@@ -222,7 +222,7 @@ class ScheduledCalls:
                 self.db.table("services").select("id,name")
                 .eq("business_id", business_id).in_("id", service_ids)
             )}
-        return [{"id": item["id"], "date": item["date"], "time": item["time"],
+        return [{"id": item["id"], "date": item["date"], "time": item["time"], "status": item.get("status"),
                  "service_name": services.get(item.get("service_id"))} for item in appointments]
 
     def record_query(self, tenant, person_id, kind, fields):

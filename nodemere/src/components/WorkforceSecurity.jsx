@@ -1,3 +1,4 @@
+import { useDemoRestriction } from '../sonar/lib/demoRestriction';
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../supabaseClient';
 import { useAuth } from '../contexts/AuthContext';
@@ -37,6 +38,7 @@ export async function workforceRequest(path, method = 'GET', body) {
 }
 
 export function MfaPanel({ onVerified, gate = false }) {
+  const restrictDemo = useDemoRestriction();
   const [factors, setFactors] = useState([]);
   const [unfinished, setUnfinished] = useState([]);
   const [factorsLoading, setFactorsLoading] = useState(true);
@@ -99,7 +101,7 @@ export function MfaPanel({ onVerified, gate = false }) {
     </div>
     <div className={verificationGate ? 'mt-8' : gate ? 'space-y-4' : 'workforce-card-body'}>
     {error && <p role="alert" className={verificationGate ? 'mb-5 text-sm text-red-300' : gate ? 'text-sm text-red-300' : 'workforce-message is-error'}>{error}</p>}
-    {!setup && unfinished.map(f => <button key={f.id} type="button" disabled={busy} className={gate ? 'mx-auto block text-xs text-white/45 transition hover:text-white/75' : 'workforce-text-button'} onClick={() => run(async () => { const result=await supabase.auth.mfa.unenroll({factorId:f.id}); if(result.error) throw new Error('Could not clear unfinished setup'); await load(); })}>Clear unfinished setup</button>)}
+    {!setup && unfinished.map(f => <button key={f.id} type="button" disabled={busy} className={gate ? 'mx-auto block text-xs text-white/45 transition hover:text-white/75' : 'workforce-text-button'} onClick={() => run(async () => { if (restrictDemo()) return; const result=await supabase.auth.mfa.unenroll({factorId:f.id}); if(result.error) throw new Error('Could not clear unfinished setup'); await load(); })}>Clear unfinished setup</button>)}
     {setup && <div className="space-y-3">
       <img className="mx-auto h-48 w-48 rounded-2xl bg-white p-3" alt="Scan this private authenticator setup QR code" src={setup.totp.qr_code.startsWith('data:') ? setup.totp.qr_code : `data:image/svg+xml;charset=utf-8,${encodeURIComponent(setup.totp.qr_code)}`} />
       <p className="text-sm">Manual setup key: <code className="break-all select-all">{setup.totp.secret}</code></p>
@@ -120,9 +122,9 @@ export function MfaPanel({ onVerified, gate = false }) {
       {gate && !verificationGate && busy && <p aria-live="polite" className="text-xs font-medium text-white/45">Checking…</p>}
     </form>}
     <div className={verificationGate ? 'mt-8' : gate ? '' : 'workforce-actions'}>
-      <button type="button" disabled={busy || factorsLoading || Boolean(setup)} className={verificationGate ? 'text-sm font-medium text-zinc-300 transition hover:text-white disabled:opacity-40' : gate ? (factors.length ? 'text-xs font-medium text-white/45 transition hover:text-white/75 disabled:opacity-40' : 'rounded-full bg-white px-5 py-2.5 text-sm font-semibold text-black transition hover:bg-zinc-200 disabled:opacity-40') : 'workforce-button'} onClick={() => run(async () => setSetup(await enrollTotp(supabase.auth)))}>{factors.length ? 'Use a different authenticator' : 'Set up authenticator'}</button>
-      {setup && <button type="button" disabled={busy} className={gate ? 'ml-3 text-sm' : 'workforce-text-button'} onClick={() => run(async () => { const { error: e } = await supabase.auth.mfa.unenroll({ factorId: setup.id }); if (e) throw new Error('Could not cancel setup'); setSetup(null); })}>Cancel setup</button>}
-      {!setup && selected && !gate && <button type="button" disabled={busy} className="workforce-text-button" onClick={() => run(async () => { await removeTotp(supabase.auth, selected); await load(); await onVerified?.(); window.dispatchEvent(new CustomEvent('nodemere:authenticator-updated')); })}>Remove authenticator</button>}
+      <button type="button" disabled={busy || factorsLoading || Boolean(setup)} className={verificationGate ? 'text-sm font-medium text-zinc-300 transition hover:text-white disabled:opacity-40' : gate ? (factors.length ? 'text-xs font-medium text-white/45 transition hover:text-white/75 disabled:opacity-40' : 'rounded-full bg-white px-5 py-2.5 text-sm font-semibold text-black transition hover:bg-zinc-200 disabled:opacity-40') : 'workforce-button'} onClick={() => { if (!restrictDemo()) run(async () => setSetup(await enrollTotp(supabase.auth))); }}>{factors.length ? 'Use a different authenticator' : 'Set up authenticator'}</button>
+      {setup && <button type="button" disabled={busy} className={gate ? 'ml-3 text-sm' : 'workforce-text-button'} onClick={() => run(async () => { if (restrictDemo()) return; const { error: e } = await supabase.auth.mfa.unenroll({ factorId: setup.id }); if (e) throw new Error('Could not cancel setup'); setSetup(null); })}>Cancel setup</button>}
+      {!setup && selected && !gate && <button type="button" disabled={busy} className="workforce-text-button" onClick={() => run(async () => { if (restrictDemo()) return; await removeTotp(supabase.auth, selected); await load(); await onVerified?.(); window.dispatchEvent(new CustomEvent('nodemere:authenticator-updated')); })}>Remove authenticator</button>}
     </div>
     <p className={verificationGate ? 'mt-9 text-[13px] text-zinc-400' : gate ? 'pt-2 text-xs text-white/35' : 'workforce-help'}>{gate ? 'Need help? Contact Nodemere support.' : 'Lost access? Use another authenticator or contact Nodemere support.'}</p>
     </div>
@@ -130,6 +132,7 @@ export function MfaPanel({ onVerified, gate = false }) {
 }
 
 export default function WorkforceSecurity() {
+  const restrictDemo = useDemoRestriction();
   const { workforce, refreshWorkforce } = useAuth();
   const [members, setMembers] = useState([]);
   const [email, setEmail] = useState('');
@@ -150,13 +153,13 @@ export default function WorkforceSecurity() {
           <div><h2>Team access</h2><p>Invite people and manage their permissions.</p></div>
         </div>
         {message && <p role="status" className="workforce-message">{message}</p>}
-        <form className="workforce-invite-form" onSubmit={e => { e.preventDefault(); run(async () => {
+        <form className="workforce-invite-form" onSubmit={e => { e.preventDefault(); if (restrictDemo()) return; run(async () => {
           const result = await workforceRequest('/invitations','POST',{email,role}); setEmail('');
           setMessage(result.email_delivered ? 'Invitation sent. It expires in seven days.' : 'Invitation created, but email delivery failed. Ask the invitee to sign in with the invited email to review it.');
         }); }}>
           <label className="workforce-field-label">Email address<input aria-label="Invitee email" type="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="name@company.com" /></label>
           <label className="workforce-field-label">Role<select aria-label="Invitation role" value={role} onChange={e => setRole(e.target.value)}><option value="STAFF">Staff</option><option value="MANAGER">Manager</option></select></label>
-          <button className="workforce-button is-primary" disabled={busy}>Send invite</button>
+          <button className="workforce-button is-primary" disabled={busy} onClick={event => { if (restrictDemo()) event.preventDefault(); }}>Send invite</button>
         </form>
         <p className="workforce-help" style={{ paddingTop: 14 }}>Roles control dashboard permissions.</p>
         {members.filter(m => m.status === 'active').length > 0 && <div className="workforce-members">
@@ -164,19 +167,19 @@ export default function WorkforceSecurity() {
           {members.filter(m => m.status === 'active').map(m => <div key={m.user_id} className="workforce-member-row">
             <div className="workforce-member-identity"><strong>{m.full_name || m.email || 'Member'}</strong>{m.full_name && m.email && <span>{m.email}</span>}</div>
             {m.user_id === tenant.actor_id ? <span className="workforce-status">{m.role.toLowerCase()}</span> : <div className="workforce-member-actions">
-              <select aria-label={`Role for ${m.email || 'member'}`} disabled={busy || m.role === 'OWNER'} value={m.role} onChange={e => run(async () => { await workforceRequest(`/members/${m.user_id}`,'PATCH',{role:e.target.value}); await refreshMembers(); })}><option value="OWNER">Owner</option><option value="MANAGER">Manager</option><option value="STAFF">Staff</option></select>
+              <select aria-label={`Role for ${m.email || 'member'}`} disabled={busy || m.role === 'OWNER'} value={m.role} onChange={e => run(async () => { if (restrictDemo()) return; await workforceRequest(`/members/${m.user_id}`,'PATCH',{role:e.target.value}); await refreshMembers(); })}><option value="OWNER">Owner</option><option value="MANAGER">Manager</option><option value="STAFF">Staff</option></select>
               {tenant.role === 'OWNER' && <button type="button" className="workforce-text-button" disabled={busy || m.role === 'OWNER'} onClick={() => { if (window.confirm('Transfer ownership to this member? You will become a Manager. Billing account bindings remain unchanged.')) run(async () => { await workforceRequest(`/members/${m.user_id}/transfer-ownership`,'POST',{}); await refreshWorkforce(); }); }}>Transfer ownership</button>}
-              <button type="button" className="workforce-text-button is-danger" disabled={busy || m.role === 'OWNER'} onClick={() => { if (window.confirm('Remove this member’s business access?')) run(async () => { await workforceRequest(`/members/${m.user_id}`,'DELETE'); await refreshMembers(); }); }}>Remove</button>
+              <button type="button" className="workforce-text-button is-danger" disabled={busy || m.role === 'OWNER'} onClick={() => { if (!restrictDemo() && window.confirm('Remove this member’s business access?')) run(async () => { await workforceRequest(`/members/${m.user_id}`,'DELETE'); await refreshMembers(); }); }}>Remove</button>
             </div>}
           </div>)}
         </div>}
         <div className="workforce-inline-row">
           <div><h3>Team security policy</h3><p>Require an authenticator for everyone with workforce access.</p></div>
-          <label className="workforce-switch"><input type="checkbox" aria-label="Require MFA for all workforce users" disabled={busy} checked={Boolean(workforce.policy_requires_mfa)} onChange={e => run(async () => { await workforceRequest('/mfa-policy','PUT',{ required:e.target.checked }); await refreshWorkforce(); })} /><span aria-hidden="true" /></label>
+          <label className="workforce-switch"><input type="checkbox" aria-label="Require MFA for all workforce users" disabled={busy} checked={Boolean(workforce.policy_requires_mfa)} onChange={e => run(async () => { if (restrictDemo()) return; await workforceRequest('/mfa-policy','PUT',{ required:e.target.checked }); await refreshWorkforce(); })} /><span aria-hidden="true" /></label>
         </div>
         <div className="workforce-inline-row">
           <div><h3>Security activity</h3><p>Review recent access events.</p></div>
-          <button type="button" className="workforce-text-button" disabled={busy} onClick={() => run(async () => setAudit(await workforceRequest('/audit-events')))}>View activity</button>
+          <button type="button" className="workforce-text-button" disabled={busy} onClick={() => { if (restrictDemo()) return; run(async () => setAudit(await workforceRequest('/audit-events'))); }}>View activity</button>
         </div>
         {audit && !audit.enabled && <p className="workforce-message">Application access auditing is not enabled in this environment.</p>}
         {audit?.events?.map(event => <div key={event.id} className="workforce-audit-row">

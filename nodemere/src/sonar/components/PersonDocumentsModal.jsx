@@ -1,3 +1,4 @@
+import { useDemoRestriction } from '../lib/demoRestriction';
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -27,6 +28,7 @@ const isImage = (document) => String(document?.content_type || '').startsWith('i
 const isPdf = (document) => String(document?.content_type || '') === 'application/pdf';
 
 const PersonDocumentsModal = ({ person, documents = [], initialDocument, onClose, onDocumentsChanged }) => {
+  const restrictDemo = useDemoRestriction();
   const [visibleDocuments, setVisibleDocuments] = useState(documents);
   const [selectedDocumentId, setSelectedDocumentId] = useState(initialDocument?.id || documents[0]?.id || null);
   const [documentUrl, setDocumentUrl] = useState('');
@@ -345,6 +347,7 @@ const PersonDocumentsModal = ({ person, documents = [], initialDocument, onClose
                 {documentUrl && (
                   <a
                     href={documentUrl}
+                    onClick={event => { if (restrictDemo()) event.preventDefault(); }}
                     target="_blank"
                     rel="noreferrer"
                     className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.035] px-3 py-2 text-[11px] font-semibold tracking-[-0.02em] text-zinc-400 transition-colors hover:border-white/[0.14] hover:bg-white/[0.06] hover:text-white"
@@ -382,7 +385,7 @@ const PersonDocumentsModal = ({ person, documents = [], initialDocument, onClose
                     <FileText size={32} className="mx-auto mb-4 text-zinc-500" />
                     <p className="text-[15px] font-semibold tracking-[-0.035em] text-zinc-200">This file opens in its native app</p>
                     <p className="mt-2 text-[12px] leading-relaxed text-zinc-500">Select Open to view {selectedDocument.file_name} in a new tab.</p>
-                    <a href={documentUrl} target="_blank" rel="noreferrer" className="mt-5 inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-[12px] font-semibold tracking-[-0.02em] text-black transition-colors hover:bg-zinc-200">
+                    <a href={documentUrl} onClick={event => { if (restrictDemo()) event.preventDefault(); }} target="_blank" rel="noreferrer" className="mt-5 inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-[12px] font-semibold tracking-[-0.02em] text-black transition-colors hover:bg-zinc-200">
                       <ExternalLink size={12} /> Open document
                     </a>
                   </div>

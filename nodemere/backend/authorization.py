@@ -155,6 +155,10 @@ def authorize_account_closure(db, actor_id, aal):
     if any(row.get("is_demo") for row in owned):
         forbidden("Use Request Demo Reset in Settings")
     memberships = db.table('business_memberships').select('business_id,role,status').eq('user_id',str(actor_id)).eq('status','active').execute().data or []
+    for member in memberships:
+        workspaces = db.table('businesses').select('is_demo').eq('id', member['business_id']).limit(1).execute().data or []
+        if any(workspace.get('is_demo') for workspace in workspaces):
+            forbidden('Unavailable in demo')
     for business in owned:
         others = db.table('business_memberships').select('user_id').eq('business_id',business['id']).eq('status','active').execute().data or []
         if any(str(m['user_id']) != str(actor_id) for m in others):

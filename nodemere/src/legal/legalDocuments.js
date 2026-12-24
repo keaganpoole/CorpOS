@@ -172,7 +172,7 @@ The Service is not directed to children under 18, and Customers may not knowingl
 
 ## 10. Changes and contact
 
-We may update this Policy to reflect changes in law, the Service, or our practices. We will post the revised version and update its effective date. Questions or privacy requests: **support@nodemere.ai**.`
+We may update this Policy to reflect changes in law, the Service, or our practices. We will post the revised version and update its effective date. Questions? **support@nodemere.ai**.`
   },
   acceptableUse: {
     title: 'Acceptable Use Policy',

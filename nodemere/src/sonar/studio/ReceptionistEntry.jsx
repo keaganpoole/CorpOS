@@ -52,7 +52,7 @@ export function ReceptionistChoiceCards({ onCreate, onHire, createBackground, ca
         icon={Sparkles}
         eyebrow={createEyebrow}
         title={createTitle ?? <>Create a<br/>receptionist.</>}
-        copy={<>Shape a voice, a personality, and a presence made entirely for your business.</>}
+        copy={<>Craft a signature voice, personality, and presence that embody your brand.</>}
         action="Start from scratch"
         onClick={onCreate}
       />
@@ -62,7 +62,7 @@ export function ReceptionistChoiceCards({ onCreate, onHire, createBackground, ca
         background={catalogBackground}
         eyebrow={catalogEyebrow}
         title={catalogTitle ?? <>Choose from<br/>the collection.</>}
-        copy={<>Explore ready-to-hire receptionists with their own voice, look, and point of view.</>}
+        copy={<>Explore ready-to-hire receptionists with their own voice and personality.</>}
         action="Explore the collection"
         onClick={onHire}
       />

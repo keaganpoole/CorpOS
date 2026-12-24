@@ -207,6 +207,8 @@ from .workforce import router as workforce_router
 app.include_router(workforce_router)
 from . import demo
 app.include_router(demo.build_router(getattr(supabase_admin, "raw", supabase_admin)))
+from . import demo_team
+app.include_router(demo_team.build_router(getattr(supabase_admin, "raw", supabase_admin)))
 from . import demo_preparation
 app.include_router(demo_preparation.build_router(getattr(supabase_admin, "raw", supabase_admin)))
 from . import demo_receptionists
@@ -3617,6 +3619,8 @@ def is_public_api_route(request: Request) -> bool:
         "/api/public/visitor/collect", "/api/public/visitor/identity", "/api/public/visitor/revoke"
     }:
         return True
+    if request.method == "POST" and path in {"/api/demo/team/preview", "/api/demo/team/join"}:
+        return True
     # These bootstrap endpoints still require get_current_user themselves, but
     # must be reachable before membership/MFA enrollment has completed.
     if path in {"/api/workforce/session", "/api/workforce/invitations/pending"} or (path.startswith("/api/workforce/invitations/") and path.endswith("/accept")):
@@ -3750,7 +3754,9 @@ async def require_authenticated_api_request(request: Request, call_next):
                 require_permission(tenant,'administration')
         if tenant and getattr(user,"nodemere_mfa_enrolled",False):
             tenant = replace(tenant,mfa_required=True)
-        if not onboarding: require_permission(tenant, route_permission(path, request.method))
+        if not onboarding:
+            permission = demo.payment_permission(tenant, path, request.method) or route_permission(path, request.method)
+            require_permission(tenant, permission)
         if tenant: begin_audit_request(request, supabase_admin, tenant)
     except HTTPException as exc:
         if onboarding:
@@ -5724,9 +5730,12 @@ def get_user_plan_context(user_id: str) -> dict:
     if not profile:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User profile not found")
 
-    if demo.in_demo():
-        return {"user": profile, "plan": "pro", "status": "active",
-                "entitlements": {**DEFAULT_PLAN_ENTITLEMENTS["pro"], "overage_enabled": False}}
+    tenant = current_tenant.get()
+    if demo.in_demo() and str(user_id) == str(tenant.owner_id):
+        return {"user": profile, "plan": "ultra", "status": "active", "unlimited": True,
+                "entitlements": {**DEFAULT_PLAN_ENTITLEMENTS["ultra"],
+                    "included_call_minutes": None, "max_audition_creations_per_month": None,
+                    "intercom_daily_turns": 2147483647, "overage_enabled": False, "overage_cap_cents": 0}}
     plan_slug = str(profile.get("plan") or "free").strip().lower()
     if plan_slug not in DEFAULT_PLAN_ENTITLEMENTS:
         plan_slug = "free"
@@ -5854,6 +5863,8 @@ def enforce_call_minutes(user_id: str, business: Optional[dict], *, direction: s
         )
 
     context = require_plan_access(normalized_user_id, f"{direction}_calling")
+    if context.get("unlimited"):
+        return context
     if direction == "outbound" and context["entitlements"].get("outbound_calling") is not True:
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
@@ -5917,6 +5928,11 @@ def get_usage_snapshot(user_id: str) -> dict:
         and overage_cap_cents > 0
         and estimated_overage_amount_cents >= overage_cap_cents
     )
+    if context.get("unlimited"):
+        included_seconds = 0
+        overage_seconds = 0
+        billable_overage_minutes = 0
+        estimated_overage_amount_cents = 0
     usage_percent = (used_seconds / included_seconds * 100) if included_seconds else 0
     if overage_seconds > 0 and context["entitlements"].get("overage_enabled") is True:
         alert_level = "overage"
@@ -5928,7 +5944,7 @@ def get_usage_snapshot(user_id: str) -> dict:
         alert_level = "normal"
     return {
         "business_id": business.get("id"),
-        **({"is_demo": True} if business.get("is_demo") else {}),
+        **({"is_demo": True, "unlimited": True} if context.get("unlimited") else {}),
         "plan": context["plan"],
         "subscription_status": context["status"] or "unknown",
         "included_seconds": included_seconds,
@@ -11536,6 +11552,7 @@ def intercom_plan_limits(user_id: str) -> dict:
     return {
         "plan": plan,
         "daily_turns": max(1, daily_turns),
+        **({"unlimited": True} if context.get("unlimited") else {}),
         "turn_seconds": INTERCOM_TURN_SECONDS.get(plan, INTERCOM_TURN_SECONDS["free"]),
         "idle_warning_seconds": 45,
         "idle_disconnect_seconds": 75,
@@ -11860,7 +11877,7 @@ async def get_intercom_bootstrap(current_user: dict = Depends(get_current_user))
         "receptionists": receptionists,
         "receptionist_unavailable_reason": unavailable_reason,
         "settings": {**settings, "last_receptionist_eligible": selected_eligible},
-        "usage": {"used": int(usage.get("turns_used") or 0), "limit": int(usage.get("limit_turns") or limits["daily_turns"]), "plan": limits["plan"]},
+        "usage": {"used": int(usage.get("turns_used") or 0), "limit": None if limits.get("unlimited") else int(usage.get("limit_turns") or limits["daily_turns"]), "plan": limits["plan"]},
         "limits": limits,
     }
 
@@ -11898,7 +11915,7 @@ async def create_intercom_session(payload: dict, current_user: dict = Depends(ge
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Voice conversations are not configured.")
     limits = intercom_plan_limits(owner_id)
     usage = get_or_create_intercom_usage(user_id=user_id, business_id=business["id"], plan=limits["plan"], limit_turns=limits["daily_turns"])
-    if int(usage.get("turns_used") or 0) >= int(usage.get("limit_turns") or limits["daily_turns"]):
+    if not limits.get("unlimited") and int(usage.get("turns_used") or 0) >= int(usage.get("limit_turns") or limits["daily_turns"]):
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Daily voice limit reached.")
     receptionists = list_intercom_receptionists(user_id=owner_id, business_id=business["id"])
     receptionist_id = str(payload.get("receptionist_id") or "").strip()
@@ -11973,7 +11990,7 @@ async def create_intercom_session(payload: dict, current_user: dict = Depends(ge
         "agent_id": elevenlabs_agent_id_intercom,
         "user_id": user_id,
         "receptionist": receptionist,
-        "usage": {"used": int(usage.get("turns_used") or 0), "limit": int(usage.get("limit_turns") or limits["daily_turns"])},
+        "usage": {"used": int(usage.get("turns_used") or 0), "limit": None if limits.get("unlimited") else int(usage.get("limit_turns") or limits["daily_turns"])},
         "limits": limits,
         "knowledge_base_override": knowledge_override,
         "dynamic_variables": {
@@ -12048,7 +12065,7 @@ async def record_intercom_turn(payload: dict, current_user: dict = Depends(get_c
     if payload.get("elevenlabs_conversation_id"):
         conversation_updates["elevenlabs_conversation_id"] = str(payload.get("elevenlabs_conversation_id"))
     intercom_store().table("intercom").update(conversation_updates).eq("id", intercom_id).eq("business_id", business["id"]).eq("user_id", user_id).execute()
-    return {"usage": {"used": int(updated_usage.get("turns_used") or 0), "limit": int(updated_usage.get("limit_turns") or limits["daily_turns"])}}
+    return {"usage": {"used": int(updated_usage.get("turns_used") or 0), "limit": None if limits.get("unlimited") else int(updated_usage.get("limit_turns") or limits["daily_turns"])}}
 
 
 @app.get("/api/sonar/nest/intercom/conversations", tags=["Sonar Nest"])
@@ -12387,6 +12404,10 @@ async def update_agent_model(agent_id: str, payload: AgentModelRequest, current_
 
 @app.patch("/api/agents/{agent_id}", tags=["Sonar Controller Compat"])
 async def patch_agent(agent_id: str, payload: dict, current_user: dict = Depends(get_current_user)):
+    tenant = current_tenant.get()
+    if (tenant and tenant.is_demo and tenant.role != 'OWNER' and not tenant.service
+            and str(payload.get('status', '')).strip().lower() in {'archived', 'deleted', 'terminated', 'catalog'}):
+        raise HTTPException(403, 'Unavailable in demo')
     current_user_id = business_owner_id(current_user)
     existing_response = (
         supabase

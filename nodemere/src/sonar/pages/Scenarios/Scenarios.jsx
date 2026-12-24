@@ -1,3 +1,4 @@
+import { useDemoRestriction } from '../../lib/demoRestriction';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../../../contexts/AuthContext';
 import {
@@ -734,12 +735,13 @@ export default function ScenariosPage({ onToolbarMetaChange = null, hideInitialI
   const { isPhone } = useDashboardViewport();
   const [viewMode, setViewMode] = useState('list'); // 'list' or 'builder'
   const { session, profile, refreshProfile } = useAuth();
+  const restrictDemo = useDemoRestriction();
   const userId = session?.user?.id || null;
   const currentPlan = String(profile?.plan || 'free').trim().toLowerCase();
   const hasPaymentAccess = ['essentials', 'pro', 'ultra'].includes(currentPlan);
   const goToPaymentUpgrade = useCallback(() => {
-    window.location.assign('/pricing');
-  }, []);
+    if (!restrictDemo()) window.location.assign('/pricing');
+  }, [restrictDemo]);
   const [builderTimezone, setBuilderTimezone] = useState(LOCAL_TIMEZONE);
   const [scenarios, setScenarios] = useState([]); // List of saved scenarios
   const [nodes, setNodes] = useState([INITIAL_NODE]);
@@ -1226,6 +1228,7 @@ export default function ScenariosPage({ onToolbarMetaChange = null, hideInitialI
   }, [builderTimezone]);
 
   const handleToggleRecurring = async () => {
+    if (restrictDemo()) return;
     const newActive = !scenarioIsActive;
     setScenarioIsActive(newActive);
     // Persist to Supabase if editing existing scenario
@@ -2659,6 +2662,7 @@ export default function ScenariosPage({ onToolbarMetaChange = null, hideInitialI
   }, [importJsonValue, importScenarioFromRawJson]);
 
   const handleSaveScenario = () => {
+    if (restrictDemo()) return;
     // If editing existing scenario, save directly without modal
     if (currentScenario) {
       handleConfirmSaveScenario();
@@ -2843,6 +2847,7 @@ export default function ScenariosPage({ onToolbarMetaChange = null, hideInitialI
   }, []);
 
   const handleConfirmSaveScenario = async () => {
+    if (restrictDemo()) return;
     const normalizedScenarioName = scenarioName?.trim()
       ? scenarioName.trim().charAt(0).toUpperCase() + scenarioName.trim().slice(1)
       : '';
@@ -3715,6 +3720,7 @@ export default function ScenariosPage({ onToolbarMetaChange = null, hideInitialI
   }, []);
 
   const executeRunnableNode = async (nodeId, manualValues = {}, runtimeResultsMap = null) => {
+    if (restrictDemo()) return;
     const node = nodeMap[nodeId];
     const config = node?.actionConfig || node?.appointmentConfig;
     if (!config) return;
@@ -4067,6 +4073,7 @@ export default function ScenariosPage({ onToolbarMetaChange = null, hideInitialI
   };
 
   const handleRunNodeRequest = async (nodeId) => {
+    if (restrictDemo()) return;
     const node = nodeMap[nodeId];
     if (!node?.actionConfig) return;
     setSelectedNodeId(nodeId);
@@ -4095,6 +4102,7 @@ export default function ScenariosPage({ onToolbarMetaChange = null, hideInitialI
 
   // ─── Run Entire Scenario ─────────────────────────────────────────────
   const runScenario = async () => {
+    if (restrictDemo()) return;
     if (isRunning) return;
     setIsRunning(true);
     const log = (msg) => { console.debug("Scenarios.jsx:event_4339"); setRunProgress(msg); };
@@ -4502,6 +4510,7 @@ export default function ScenariosPage({ onToolbarMetaChange = null, hideInitialI
   }, [nodes, isRunning]);
 
   const handleRunScenarioInBuilder = async () => {
+    if (restrictDemo()) return;
     if (isRunning || !noTriggerActive) return;
     const execOrder = buildScenarioExecutionOrder();
     if (!execOrder.length) {
@@ -4770,6 +4779,7 @@ export default function ScenariosPage({ onToolbarMetaChange = null, hideInitialI
   };
 
   const handleDeleteScenario = (scenario) => {
+    if (restrictDemo()) return;
     console.debug("Scenarios.jsx:event_5003");
     setScenarioPendingDelete(scenario);
     setDeleteConfirmModal(true);
@@ -4781,6 +4791,7 @@ export default function ScenariosPage({ onToolbarMetaChange = null, hideInitialI
   };
 
   const handleConfirmDelete = async () => {
+    if (restrictDemo()) return;
     const scenario = scenarioPendingDelete;
     if (!scenario) return;
 
@@ -4808,6 +4819,7 @@ export default function ScenariosPage({ onToolbarMetaChange = null, hideInitialI
   };
 
   const handleToggleScenarioStatus = async (scenario) => {
+    if (restrictDemo()) return;
     const newStatus = scenario.status === 'active' ? 'disabled' : 'active';
     
     try {

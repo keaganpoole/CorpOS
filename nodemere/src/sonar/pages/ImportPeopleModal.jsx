@@ -1,3 +1,4 @@
+import { useDemoRestriction } from '../lib/demoRestriction';
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
@@ -42,6 +43,7 @@ const downloadCsv = (filename, rows) => {
 };
 
 export default function ImportPeopleModal({ onClose, onImported }) {
+  const restrictDemo = useDemoRestriction();
   const [parsed, setParsed] = useState(null);
   const [fileName, setFileName] = useState('');
   const [mapping, setMapping] = useState({});
@@ -207,14 +209,14 @@ export default function ImportPeopleModal({ onClose, onImported }) {
             {review.decisions.filter((item) => item.status === 'invalid').length > 0 && <div className="max-h-32 overflow-auto rounded-xl border border-white/[0.06] px-3 py-2 text-[11px]">
               {review.decisions.filter((item) => item.status === 'invalid').slice(0, 20).map((item) => <p key={item.line} className="my-1 text-zinc-500">Row {item.line}: {item.reason}</p>)}
             </div>}
-            <button type="button" onClick={downloadReview} className="text-[11px] text-zinc-400 underline underline-offset-2 hover:text-white">Download review</button>
+            <button type="button" onClick={() => { if (!restrictDemo()) downloadReview(); }} className="text-[11px] text-zinc-400 underline underline-offset-2 hover:text-white">Download review</button>
           </>}
 
           {(stage === 'importing' || stage === 'done') && <>
             <p className="m-0 text-zinc-300">{stage === 'done' ? 'Import complete.' : 'Importing records…'}</p>
             <p className="m-0 text-zinc-500">{nextIndex.toLocaleString()} of {mappedRows.length.toLocaleString()} processed · {importedCount.toLocaleString()} added</p>
             <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.08]"><div className="h-full bg-zinc-400" style={{ width: `${mappedRows.length ? 100 * nextIndex / mappedRows.length : 0}%` }} /></div>
-            {decisions.length > 0 && <button type="button" onClick={downloadResults} className="text-[11px] text-zinc-400 underline underline-offset-2 hover:text-white">Download results</button>}
+            {decisions.length > 0 && <button type="button" onClick={() => { if (!restrictDemo()) downloadResults(); }} className="text-[11px] text-zinc-400 underline underline-offset-2 hover:text-white">Download results</button>}
           </>}
           {error && <p role="alert" className="m-0 text-[11px] text-zinc-200">{error}</p>}
         </div>

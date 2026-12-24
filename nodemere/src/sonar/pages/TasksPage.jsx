@@ -20,6 +20,11 @@ const STATUS = {
   unanswered: 'Unanswered', failed: 'Failed', missed: 'Missed', cancelled: 'Cancelled', unconfirmed: 'Unconfirmed',
 };
 const PENDING = new Set(['scheduled', 'starting', 'in_progress', 'unconfirmed']);
+const SCHEDULE_PROMPT_LIMIT = 400;
+const SCHEDULE_DROP_IN_PRIORITY = [
+  'confirm', 'reminder', 'reschedule', 'missing-information',
+  'thank-you', 'check-in', 'rebook', 'feedback', 'google-review',
+];
 const STATUS_DOT_COLORS = {
   scheduled: APPOINTMENT_STATUS_COLORS.Pending,
   completed: APPOINTMENT_STATUS_COLORS.Completed,
@@ -113,6 +118,7 @@ function appointmentChoice(appointment, today) {
   return {
     id: appointment.id,
     name: appointment.service_name || 'Appointment',
+    status: appointment.status,
     detail: [day, clock].filter(Boolean).join(' · '),
   };
 }
@@ -146,6 +152,69 @@ function recordChoice(kind, record, today) {
 
 function sameAttachment(a, b) {
   return (a?.kind === b?.kind && String(a?.id) === String(b?.id));
+}
+
+function schedulePromptActions(templates, attachments, appointments) {
+  const statuses = attachments.map(({ id }) => appointments.find((item) => String(item.id) === String(id))?.status);
+  if (statuses.some((status) => !status)) return [];
+  return SCHEDULE_DROP_IN_PRIORITY
+    .map((key) => templates.find((template) => template.key === key))
+    .filter((template) => template && statuses.every((status) => template.statuses.includes(status)));
+}
+
+function appendSchedulePrompt(current, prompt) {
+  return current.trim() ? `${current.trimEnd()}\n${prompt}` : prompt;
+}
+
+function SchedulePromptSuggestions({ actions, description, setDescription }) {
+  const strip = useRef(null);
+  const measure = useRef(null);
+  const [visibleCount, setVisibleCount] = useState(0);
+
+  useLayoutEffect(() => {
+    const container = strip.current;
+    const ruler = measure.current;
+    const update = () => {
+      let width = 0;
+      let count = 0;
+      for (const item of ruler.children) {
+        width += item.getBoundingClientRect().width;
+        if (width > container.clientWidth) break;
+        count += 1;
+      }
+      setVisibleCount(count);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(container);
+    observer.observe(ruler);
+    return () => observer.disconnect();
+  }, [actions]);
+
+  const renderAction = (action, index, measuring = false) => (
+    <span key={action.key} className="schedule-call-prompt-action">
+      {index > 0 && <span className="schedule-call-prompt-preset-divider" aria-hidden="true" />}
+      {measuring ? <span className="schedule-call-prompt-preset">{action.name}</span> : (
+        <button type="button" className="schedule-call-prompt-preset"
+          disabled={appendSchedulePrompt(description, action.prompt).length > SCHEDULE_PROMPT_LIMIT}
+          onClick={() => setDescription((current) => {
+            const next = appendSchedulePrompt(current, action.prompt);
+            return next.length <= SCHEDULE_PROMPT_LIMIT ? next : current;
+          })}>
+          {action.name}
+        </button>
+      )}
+    </span>
+  );
+
+  return (
+    <div ref={strip} className="schedule-call-prompt-presets" role="group" aria-label="Prompt suggestions">
+      <div ref={measure} className="schedule-call-prompt-measure" aria-hidden="true">
+        {actions.map((action, index) => renderAction(action, index, true))}
+      </div>
+      {actions.slice(0, visibleCount).map((action, index) => renderAction(action, index))}
+    </div>
+  );
 }
 
 function cachePickerValue(cache, key, value, limit) {
@@ -452,6 +521,7 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
   const [attachments, setAttachments] = useState(originalAttachments);
   const [picker, setPicker] = useState(null);
   const [recordData, setRecordData] = useState(null);
+  const [dropInTemplates, setDropInTemplates] = useState(null);
   const peopleCache = useRef(new Map());
   const recordsCache = useRef(new Map());
   const pickerId = useId();
@@ -462,32 +532,19 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
   };
 
   const personId = customer?.id;
-  const loadRecords = picker === 'records';
+  const attachedKinds = [...new Set(attachments.map((attachment) => attachment.kind))];
+  const hasAppointmentAttachments = attachedKinds.length === 1 && attachedKinds[0] === 'appointments';
+  const loadRecords = picker === 'records' || hasAppointmentAttachments;
   const records = recordData && recordData.personId === personId
     ? recordData : { state: 'loading', tables: {} };
+  const appointmentChoices = records.tables.appointments;
+  const promptActions = useMemo(() => (
+    hasAppointmentAttachments && dropInTemplates?.length && appointmentChoices
+      ? schedulePromptActions(dropInTemplates, attachments, appointmentChoices)
+      : []
+  ), [hasAppointmentAttachments, dropInTemplates, attachments, appointmentChoices]);
   const [title, setTitle] = useState(task?.title || '');
   const [description, setDescription] = useState(task?.description || '');
-  const attachedKinds = [...new Set(attachments.map((attachment) => attachment.kind))];
-  const firstName = customer?.name?.trim().split(/\s+/)[0] || 'the customer';
-  const hasMultipleOf = (kind) => attachments.filter((attachment) => attachment.kind === kind).length > 1;
-  const promptActions = attachedKinds.length === 1 ? ({
-    appointments: [{ label: 'Reschedule', prompt: `Call ${firstName} to reschedule ${hasMultipleOf('appointments') ? 'these appointments' : 'this appointment'}. Ask what date and time work best.` }],
-    payments: [{ label: 'Resolve payment issue', prompt: `Call ${firstName} about ${hasMultipleOf('payments') ? 'these failed payments' : 'this failed payment issue'}. Explain what happened and ask how they’d like to resolve ${hasMultipleOf('payments') ? 'them' : 'it'}.` }],
-    invoices: [{ label: 'Discuss overdue invoice', prompt: `Call ${firstName} about ${hasMultipleOf('invoices') ? 'these overdue invoices' : 'this overdue invoice'}. Confirm ${hasMultipleOf('invoices') ? 'they received them' : 'they received it'}, answer any questions, and explain how they can pay.` }],
-  }[attachedKinds[0]] || []) : [];
-  const promptPlaceholder = attachedKinds.length > 1
-    ? 'Tell your receptionist what to accomplish on this call.'
-    : attachedKinds[0] === 'appointments'
-      ? `Call ${firstName} to reschedule ${hasMultipleOf('appointments') ? 'these appointments' : 'this appointment'}. Ask what date and time work best.`
-      : attachedKinds[0] === 'payments'
-        ? hasMultipleOf('payments')
-          ? `Call ${firstName} about these failed payments. Explain what happened and ask how they’d like to resolve them.`
-          : `Call ${firstName} about this failed payment issue. Explain what happened and ask how they’d like to resolve it.`
-        : attachedKinds[0] === 'invoices'
-          ? hasMultipleOf('invoices')
-            ? `Call ${firstName} about these overdue invoices. Confirm they received them, answer any questions, and explain how they can pay.`
-            : `Call ${firstName} about this overdue invoice. Confirm they received it, answer any questions, and explain how they can pay.`
-          : 'Tell your receptionist what to accomplish on this call.';
   const [day, setDay] = useState(task?.wall_time?.slice(0, 10) || today);
   const [clock, setClock] = useState(task?.wall_time?.slice(11, 16) || '');
   const displayDay = day ? dateLabel(day, { month: '2-digit', day: '2-digit', year: 'numeric' }) : 'mm/dd/yyyy';
@@ -504,6 +561,17 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
     headingRef.current?.focus({ preventScroll: true });
     return () => { element.close(); };
   }, []);
+
+  useEffect(() => {
+    if (!hasAppointmentAttachments || dropInTemplates !== null) return undefined;
+    let active = true;
+    apiClient.getDropInTemplates().then(({ items }) => {
+      if (active) setDropInTemplates(items);
+    }).catch(() => {
+      if (active) setDropInTemplates([]);
+    });
+    return () => { active = false; };
+  }, [apiClient, hasAppointmentAttachments, dropInTemplates]);
 
   useEffect(() => {
     if (!loadRecords || !personId) return undefined;
@@ -618,22 +686,10 @@ function ScheduleCallDialog({ task, onClose, onSaved, apiClient, today, timeZone
               <div className="schedule-call-label">
                 <div className="schedule-call-prompt-label-row">
                   <label htmlFor={`${labelId}-prompt`}>Prompt</label>
-                  {promptActions.length > 0 && (
-                    <div className="custom-scrollbar schedule-call-prompt-presets" role="group" aria-label="Prompt suggestions">
-                      {promptActions.map((action, index) => (
-                        <React.Fragment key={action.label}>
-                          {index > 0 && <span className="schedule-call-prompt-preset-divider" aria-hidden="true" />}
-                          <button type="button" className="schedule-call-prompt-preset"
-                            onClick={() => setDescription((current) => current.trim()
-                              ? `${current.trim()}\n${action.prompt}` : action.prompt)}>
-                            {action.label}
-                          </button>
-                        </React.Fragment>
-                      ))}
-                    </div>
-                  )}
+                  {promptActions.length > 0 && <SchedulePromptSuggestions actions={promptActions}
+                    description={description} setDescription={setDescription} />}
                 </div>
-                <textarea id={`${labelId}-prompt`} className={`${fieldStyle} schedule-call-text-input schedule-call-prompt-box font-normal text-zinc-300 placeholder:text-[13px] placeholder:text-zinc-700`} rows={2} maxLength={400} required value={description} placeholder={promptPlaceholder} onChange={(event) => setDescription(event.target.value)} />
+                <textarea id={`${labelId}-prompt`} className={`${fieldStyle} schedule-call-text-input schedule-call-prompt-box font-normal text-zinc-300 placeholder:text-[13px] placeholder:text-zinc-700`} rows={2} maxLength={SCHEDULE_PROMPT_LIMIT} required value={description} placeholder="Tell your receptionist what to accomplish on this call." onChange={(event) => setDescription(event.target.value)} />
               </div>
               <div className="schedule-call-when">
                 <label className="schedule-call-label">Date

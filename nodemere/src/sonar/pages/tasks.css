@@ -142,14 +142,22 @@
 .schedule-call-fields .schedule-call-text-input { font-size: 11px; }
 .schedule-call-prompt-label-row { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 8px; }
 .schedule-call-prompt-presets {
+  position: relative;
   display: flex;
+  flex: 1;
   min-width: 0;
   align-items: center;
   justify-content: flex-end;
-  gap: 0;
-  overflow-x: auto;
-  margin-left: auto;
+  overflow: hidden;
 }
+.schedule-call-prompt-measure {
+  position: absolute;
+  inset-inline-start: 0;
+  display: flex;
+  width: max-content;
+  visibility: hidden;
+}
+.schedule-call-prompt-action { display: flex; align-items: center; flex: none; }
 .schedule-call-prompt-preset {
   flex: 0 0 auto;
   border: 0;
@@ -162,7 +170,7 @@
   white-space: nowrap;
   transition: color 150ms cubic-bezier(0.4, 0, 0.2, 1);
 }
-.schedule-call-prompt-preset:first-child { padding-left: 0; }
+.schedule-call-prompt-action:first-child .schedule-call-prompt-preset { padding-left: 0; }
 .schedule-call-prompt-preset:hover { color: #e4e4e7; }
 .schedule-call-prompt-preset-divider { width: 1px; height: 12px; flex: 0 0 auto; background: #ffffff1a; }
 .schedule-call-when { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
@@ -236,7 +244,7 @@
   border-top-color: #ffffff1a;
   border-radius: 14px 14px 0 0;
   color: #f4f4f5;
-  box-shadow: 0 -7px 18px #0008, inset 0 1px 0 #ffffff08;
+  box-shadow: var(--dashboard-drawer-shadow, 0 -7px 18px #0008, inset 0 1px 0 #ffffff08);
   transform: none !important;
 }
 .schedule-call-dialog .sb-variables-pane.schedule-record-picker {

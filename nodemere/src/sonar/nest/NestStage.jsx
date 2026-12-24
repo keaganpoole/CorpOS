@@ -144,6 +144,8 @@ const removeRepeatedDetails = (content, event) => {
 };
 
 const contentForEvent = (event, now, privacyMode) => {
+  if (event.event_type === 'demo_restricted') return { eyebrow: '', primary: event.title, secondary: '', metric: '' };
+  if (event.event_type === 'demo_welcome') return { eyebrow: 'Demo workspace', primary: event.message, secondary: '', metric: '' };
   const category = event.category;
   const payload = payloadForEvent(event);
   const safeMessage = privacyMode ? PRIVATE_MESSAGES[category] : (event.message || '');
@@ -461,22 +463,9 @@ export default function NestStage({ event, concept, privacyMode = false, compact
             </motion.button>
           )
         ) : (
-          event.event_type === 'daily_quote' ? (
-            <motion.div key={`nest-quote:${event.id}`} className="nest-reel-viewport" initial={{ opacity: 0 }} animate={{ opacity: detailFaded ? 0 : 1 }} exit={{ opacity: 0 }} transition={{ duration: reducedMotion ? 0.01 : 0.48 }}>
-              <ReelPart
-                event={event}
-                content={{
-                  ...detail,
-                  eyebrow: '',
-                  primary: `“${String(detail?.primary || '').replace(/^[“”\"']|[“”\"']$/g, '')}”`,
-                  secondary: '',
-                  metric: '',
-                }}
-                Icon={Icon}
-                compact={compact}
-                part={1}
-                hideIcon
-              />
+          event.event_type === 'demo_restricted' ? (
+            <motion.div key={`nest-restriction:${event.id}`} className="nest-reel-viewport" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reducedMotion ? 0.01 : 0.2 }}>
+              <ReelPart event={event} content={detail} Icon={Icon} compact={compact} part={1} />
             </motion.div>
           ) : (
             <motion.div key={`nest-reel:${event.id}`} className="nest-reel-viewport" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reducedMotion ? 0.01 : 0.48 }}>

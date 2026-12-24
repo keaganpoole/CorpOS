@@ -1,4 +1,4 @@
-// src/contexts/AuthContext.jsx â€” Sonar Auth (simplified, no Nodemere backend)
+// src/contexts/AuthContext.jsx — Sonar Auth (simplified, no Nodemere backend)
 
 import React, { createContext, useState, useEffect, useContext, useCallback, useRef } from 'react';
 import { supabase, setWorkforceContext } from '../supabaseClient';
@@ -84,6 +84,22 @@ export const AuthProvider = ({ children }) => {
         return () => { clearInterval(timer); window.removeEventListener('focus', refreshWorkforce); };
     }, [session?.user?.id, refreshWorkforce]);
 
+    useEffect(() => {
+        if (!session?.user || !workforce?.tenant?.is_demo) return undefined;
+        let cancelled = false;
+        const heartbeat = async () => {
+            if (cancelled || document.hidden) return;
+            try {
+                const { api } = await import('../sonar/lib/api');
+                if (!cancelled) await api.demoTeamPresence();
+            } catch { /* Session access remains enforced by the backend. */ }
+        };
+        void heartbeat();
+        const timer = setInterval(heartbeat, 30000);
+        document.addEventListener('visibilitychange', heartbeat);
+        return () => { cancelled = true; clearInterval(timer); document.removeEventListener('visibilitychange', heartbeat); };
+    }, [session?.user?.id, workforce?.tenant?.is_demo]);
+
     const ensureProfile = useCallback(async (user) => {
         const { data: existingProfile, error } = await supabase
             .from('users')
@@ -132,7 +148,10 @@ export const AuthProvider = ({ children }) => {
         });
 
         const { data: { subscription } } = supabase.auth.onAuthStateChange(
-            (_event, nextSession) => {
+            (event, nextSession) => {
+                if (event === 'SIGNED_IN') {
+                    try { sessionStorage.setItem('nodemere:demo-welcome-pending', 'true'); } catch { /* Storage is optional. */ }
+                }
                 visitorAuthRevision += 1;
                 updateVisitorAuth(nextSession ?? null);
                 const nextUserId = nextSession?.user?.id ?? null;

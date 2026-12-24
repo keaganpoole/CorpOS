@@ -1,3 +1,4 @@
+import { useDemoRestriction } from '../lib/demoRestriction';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
@@ -105,6 +106,7 @@ function SectionHeading({ sectionKey, meta }) {
 }
 
 export default function BusinessIntelligenceReport() {
+  const restrictDemo = useDemoRestriction();
   const isPhone = useMediaQuery(PHONE_QUERY);
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -140,6 +142,7 @@ export default function BusinessIntelligenceReport() {
   }, [loadReport]);
 
   const exportPdf = async () => {
+    if (restrictDemo()) return;
     const element = document.getElementById('business-report-top');
     if (!element) return;
     setBusy('pdf');

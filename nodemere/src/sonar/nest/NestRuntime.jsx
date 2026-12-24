@@ -479,9 +479,41 @@ export const NestProvider = ({ children, businessId, tasklistState }) => {
     previewTimerRef.current = window.setTimeout(() => setPreviewEvent(null), event.duration_ms);
   }, []);
 
-  useEffect(() => () => {
-    if (previewTimerRef.current) window.clearTimeout(previewTimerRef.current);
-  }, []);
+  useEffect(() => {
+    const showNestMessage = (title, eventType, durationMs, message = '') => {
+      if (previewTimerRef.current) window.clearTimeout(previewTimerRef.current);
+      const event = {
+        id: `${eventType}:${Date.now()}`,
+        category: eventType === 'demo_welcome' ? 'milestones' : 'warnings',
+        event_type: eventType,
+        title,
+        message,
+        priority: 'routine',
+        occurred_at: new Date().toISOString(),
+        duration_ms: durationMs,
+        preview: true,
+      };
+      setPreviewEvent(event);
+      previewTimerRef.current = window.setTimeout(() => setPreviewEvent(null), durationMs);
+    };
+
+    const showRestriction = () => showNestMessage('Unavailable in demo', 'demo_restricted', 3500);
+    window.addEventListener('nodemere:demo-restricted', showRestriction);
+
+    if (workforce?.tenant?.is_demo && workforce.tenant.role !== 'OWNER') {
+      try {
+        if (sessionStorage.getItem('nodemere:demo-welcome-pending') === 'true') {
+          sessionStorage.removeItem('nodemere:demo-welcome-pending');
+          showNestMessage("You're in the Nodemere demo", 'demo_welcome', 5500, 'Some features are disabled in this demo.');
+        }
+      } catch { /* Storage is optional. */ }
+    }
+
+    return () => {
+      window.removeEventListener('nodemere:demo-restricted', showRestriction);
+      if (previewTimerRef.current) window.clearTimeout(previewTimerRef.current);
+    };
+  }, [workforce?.tenant?.is_demo, workforce?.tenant?.role]);
 
   useEffect(() => {
     if (voiceActive) return undefined;
@@ -648,22 +680,7 @@ export const NestProvider = ({ children, businessId, tasklistState }) => {
     tasklistBaselineRef.current = completed;
   }, [enqueue, tasklistState]);
 
-  useEffect(() => {
-    if (!session?.user?.id) return undefined;
-    const now = new Date();
-    const day = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
-    const quoteKey = `nodemere:nest:quote:${businessKey}:${day}`;
-    if (localStorage.getItem(quoteKey)) return undefined;
-    const timer = window.setTimeout(() => {
-      localStorage.setItem(quoteKey, 'true');
-      enqueue({
-        id: `daily-quote:${businessKey}:${day}`,
-        category: 'messages', event_type: 'daily_quote', title: getDailyNestQuote(now), message: '',
-        priority: 'routine', duration_ms: 12000, occurred_at: now.toISOString(),
-      });
-    }, 1800);
-    return () => window.clearTimeout(timer);
-  }, [businessKey, enqueue, session?.user?.id]);
+
 
   useEffect(() => {
     const onKeyDown = (event) => {

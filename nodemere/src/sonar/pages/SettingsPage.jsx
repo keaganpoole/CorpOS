@@ -1,3 +1,4 @@
+import { useDemoRestriction } from '../lib/demoRestriction';
 import React, { useState, useEffect, useRef } from 'react';
 import useDashboardViewport from '../hooks/useDashboardViewport';
 import ResponsiveDialog from '../components/ResponsiveDialog';
@@ -937,6 +938,7 @@ const ScheduleTimeline = ({
 };
 
 const SettingsScheduleBuilder = ({ value, onChange, outboundLateHoursAccepted, onOutboundLateHours }) => {
+  const restrictDemo = useDemoRestriction();
   const { isPhone: showCompactSchedule } = useDashboardViewport();
   const dragPreviewRef = useRef(null);
   const [snapMinutes, setSnapMinutes] = useState(15);
@@ -1108,6 +1110,7 @@ const SettingsScheduleBuilder = ({ value, onChange, outboundLateHoursAccepted, o
   };
 
   const exportSchedule = () => {
+    if (restrictDemo()) return;
     const blob = new Blob([JSON.stringify(schedule, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -1217,6 +1220,7 @@ const SettingsScheduleBuilder = ({ value, onChange, outboundLateHoursAccepted, o
 };
 
 const StaffScheduleBuilder = ({ value, onChange, businessHours, acknowledgements = {}, onAcknowledge, escalationsValue, onEscalationsChange, escalationLocked = false, onEscalationBlocked, colorblindMode = false, onColorblindModeChange }) => {
+  const restrictDemo = useDemoRestriction();
   const { isPhone, isCompact } = useDashboardViewport();
   const dragPreviewRef = useRef(null);
   const dragMovedRef = useRef(false);
@@ -1442,6 +1446,7 @@ const StaffScheduleBuilder = ({ value, onChange, businessHours, acknowledgements
   };
 
   const exportSchedule = () => {
+    if (restrictDemo()) return;
     const blob = new Blob([JSON.stringify({
       schema_version: 1,
       staff_availability: schedule,
@@ -3490,6 +3495,7 @@ const formatForwardingPhoneNumber = (value) => {
 };
 
 const BusinessForwardingSettings = ({ authSession, businessPhone }) => {
+  const restrictDemo = useDemoRestriction();
   const [entry, setEntry] = useState(null);
   const [receptionistNumber, setReceptionistNumber] = useState('');
   const [loading, setLoading] = useState(true);
@@ -3573,7 +3579,7 @@ const BusinessForwardingSettings = ({ authSession, businessPhone }) => {
             </div>
             <button
               type="button"
-              onClick={() => setShowModal(true)}
+              onClick={() => { if (!restrictDemo()) setShowModal(true); }}
               className="settings-neutral-button shrink-0 rounded-xl px-4 py-2 text-[10px] font-black uppercase tracking-widest transition-all active:scale-95"
             >
               {entry || receptionistNumber ? 'Manage' : 'Setup'}
@@ -3596,7 +3602,7 @@ const BusinessForwardingSettings = ({ authSession, businessPhone }) => {
                 {!loading && receptionistNumber && (
                   <button
                     type="button"
-                    onClick={() => { setError(''); setConfirmRemoveNumber(true); }}
+                    onClick={() => { if (restrictDemo()) return; setError(''); setConfirmRemoveNumber(true); }}
                     aria-label="Delete receptionist number"
                     title="Delete receptionist number"
                     className="ml-1.5 inline-block border-0 bg-transparent p-0 align-middle leading-none text-rose-500 shadow-none transition-opacity hover:opacity-75"
@@ -3647,10 +3653,12 @@ const BusinessForwardingSettings = ({ authSession, businessPhone }) => {
 };
 
 const BillingSettings = ({ profile }) => {
+  const restrictDemo = useDemoRestriction();
   const [openingPortal, setOpeningPortal] = useState(false);
   const [error, setError] = useState('');
 
   const openBillingPortal = async () => {
+    if (restrictDemo()) return;
     setOpeningPortal(true);
     setError('');
     try {
@@ -4193,7 +4201,7 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
     { id: 'services', title: 'Services & Pricing', icon: Tag, iconClass: 'settings-icon', hint: 'Offer catalog and rates' },
     { id: 'knowledge', title: 'Knowledge Base', icon: BookOpen, iconClass: 'settings-icon', hint: 'Policies, FAQs, and context' },
     { id: 'account', title: 'Account', icon: LogOut, iconClass: 'settings-icon', hint: 'Access and data controls' },
-  ].filter(section => workforce?.tenant?.role === 'OWNER' || (workforce?.tenant?.role === 'MANAGER' && section.id !== 'billing') || section.id === 'security' || section.id === 'account');
+  ].filter(section => workforce?.tenant?.role === 'OWNER' || (workforce?.tenant?.role === 'MANAGER' && (section.id !== 'billing' || workforce?.tenant?.is_demo === true)) || section.id === 'security' || section.id === 'account');
 
   const activeSectionConfig = settingsSections.find(section => section.id === activeSection) || settingsSections[0];
   const ActiveSettingsIcon = activeSectionConfig.icon;

@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import { ArrowLeft, Bell, Check, Eye, EyeOff, LockKeyhole, RefreshCw, Save, ShieldCheck, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api } from '../lib/api';
+import DemoTeam from './DemoTeam';
 
 const DemoContext = createContext(null);
 const card = 'settings-compact-card rounded-[24px] border border-white/[0.06] bg-zinc-950/50 p-5';
@@ -156,9 +157,17 @@ function Workspace({ state }) {
   const { business, role, viewers } = data;
   const [confirm, setConfirm] = useState(false);
   const [viewer, setViewer] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [creationError, setCreationError] = useState('');
   if (!business) return <section className={card}>
     <h2 className="mb-2 text-sm font-semibold">No demo account connected</h2>
-    <p className={muted}>Reset controls will appear when a separate demo account is assigned.</p>
+    <p className={muted}>Create a dedicated demo workspace to invite representatives.</p>
+    {role === 'owner' && <button className={primary + ' mt-3'} disabled={creating} onClick={async()=>{
+      setCreating(true);setCreationError('');
+      try {await api.demoTeamCreateWorkspace();await state.refresh();}
+      catch(e){setCreationError(e.message);}finally{setCreating(false);}
+    }}>{creating?'Creating…':'Create demo workspace'}</button>}
+    {creationError && <p role="alert" className="mt-2 text-xs text-rose-300">{creationError}</p>}
   </section>;
   const owner = role === 'owner';
   const active = snapshots?.active;
@@ -242,6 +251,7 @@ function Workspace({ state }) {
         </span>
       </div>)}
     </section>
+    {owner && <section className={card}><DemoTeam /></section>}
     {owner && <section className={card}>
       <h2 className="flex items-center gap-2 text-sm font-semibold"><ShieldCheck size={15} />Locker access</h2>
       <p className={'my-2 ' + muted}>Viewers can see the demo and reset history. Only you can reset it.</p>

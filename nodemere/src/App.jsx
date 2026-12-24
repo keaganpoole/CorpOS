@@ -8,6 +8,7 @@ import HomePage from './pages/HomePage';
 import PricingPage from './pages/PricingPage';
 import OfferPage from './pages/OfferPage';
 import AuthPage from './pages/AuthPage';
+import DemoInvitePage from './pages/DemoInvitePage';
 import OAuthConsentPage from './pages/OAuthConsentPage';
 import AccountRecoveryPage from './pages/AccountRecoveryPage';
 import Onboarding2Page from './pages/Onboarding2Page';
@@ -177,6 +178,7 @@ function AppContent() {
         <Route path="/auth" element={<AuthPage />} />
         <Route path="/oauth/consent" element={<OAuthConsentPage />} />
         <Route path="/invite/:invitationId" element={<AuthPage />} />
+        <Route path="/demo/join" element={<DemoInvitePage />} />
         <Route path="/onboarding" element={<OnboardingGate />} />
         <Route path="/onboarding2" element={<Navigate to="/onboarding" replace />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />

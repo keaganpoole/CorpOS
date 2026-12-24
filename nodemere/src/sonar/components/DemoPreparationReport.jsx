@@ -1,3 +1,4 @@
+import { useDemoRestriction } from '../lib/demoRestriction';
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, CheckCircle2, Download, FileText, Search, ShieldCheck } from 'lucide-react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
@@ -36,6 +37,7 @@ function EvidenceRow({ row }) {
 }
 
 export default function DemoPreparationReport() {
+  const restrictDemo = useDemoRestriction();
   const { reportId }=useParams();
   const [params]=useSearchParams();
   const version=params.get('version');
@@ -66,6 +68,7 @@ export default function DemoPreparationReport() {
     finally{setBusy(false);}
   };
   const download=async()=>{
+    if (restrictDemo()) { setError('Unavailable in demo'); return; }
     setBusy(true);setError('');
     try{
       const blob=await api.downloadDemoReport(report.report_id,report.version);

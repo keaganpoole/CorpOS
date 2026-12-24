@@ -1,3 +1,4 @@
+import { useDemoRestriction } from '../lib/demoRestriction';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Check } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
@@ -16,6 +17,7 @@ const PROVIDERS = [
 ];
 
 export default function IntegrationsSettings({ preferredProvider = null }) {
+  const restrictDemo = useDemoRestriction();
   const { session, profile } = useAuth();
   const { isPhone } = useDashboardViewport();
   const [integrations, setIntegrations] = useState({});
@@ -86,6 +88,7 @@ export default function IntegrationsSettings({ preferredProvider = null }) {
   }, [pendingProvider, refresh]);
 
   const connect = async (provider) => {
+    if (restrictDemo()) return;
     setError('');
     setBusyProvider(provider);
     // Open on the user gesture so browser popup blockers do not discard OAuth.
@@ -116,6 +119,7 @@ export default function IntegrationsSettings({ preferredProvider = null }) {
   };
 
   const disconnect = async (provider) => {
+    if (restrictDemo()) return;
     if (!window.confirm(`Disconnect ${provider}? Nodemere features using it will stop working until you reconnect.`)) return;
     setError('');
     setBusyProvider(provider);
@@ -156,7 +160,7 @@ export default function IntegrationsSettings({ preferredProvider = null }) {
                 {simulated ? (
                   <span className="settings-integration-action is-static rounded-xl border border-white/[0.07] px-4 py-2.5 text-xs text-zinc-500">Test mode</span>
                 ) : locked ? (
-                  <a href="/pricing" className="settings-integration-action settings-neutral-button inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold text-white">View plans <ArrowUpRight size={14} /></a>
+                  <a href="/pricing" onClick={event => { if (restrictDemo()) event.preventDefault(); }} className="settings-integration-action settings-neutral-button inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold text-white">View plans <ArrowUpRight size={14} /></a>
                 ) : (
                   <button type="button" onClick={() => connected ? disconnect(provider.key) : connect(provider.key)} disabled={loading || !!busyProvider || !!pendingProvider} className="settings-integration-action settings-neutral-button inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-50">
                     {busyProvider === provider.key ? 'Working…' : connected ? 'Disconnect' : 'Connect'}

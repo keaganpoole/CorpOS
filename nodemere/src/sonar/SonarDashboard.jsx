@@ -3,6 +3,7 @@ import { DemoProvider, DemoNotification } from './components/DemoControl';
  * SonarDashboard — Wraps the Sonar App component for use inside Nodemere routing.
  * Renders the full Sonar dashboard UI at /dashboard.
  */
+import { useDemoRestriction } from './lib/demoRestriction';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useId, Component, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { supabase } from './lib/supabase';
@@ -1711,7 +1712,7 @@ const AccountDropdown = ({ profile, usage, isOpen, onToggle, onClose, onOpenSett
     .filter(Boolean)
     .map((part) => `${part.slice(0, 1).toUpperCase()}${part.slice(1).toLowerCase()}`)
     .join(' ') || 'Free';
-  const displayPlan = `${planName} plan`;
+  const displayPlan = usage?.is_demo ? 'Unlimited demo access' : `${planName} plan`;
   const formatMinutes = (value) => {
     const safeValue = Number.isFinite(value) ? value : 0;
     return safeValue >= 100 ? safeValue.toLocaleString(undefined, { maximumFractionDigits: 0 }) : safeValue.toLocaleString(undefined, { maximumFractionDigits: 1 });
@@ -1864,7 +1865,7 @@ const AccountDropdown = ({ profile, usage, isOpen, onToggle, onClose, onOpenSett
               <div className="space-y-3.5 text-[13px] leading-none">
                 <div className="flex items-center justify-between gap-4">
                   <span className="font-medium text-zinc-500">Total minutes</span>
-                  <span className="font-semibold text-zinc-100 tabular-nums">{formatMinutes(includedMinutes)} min</span>
+                  <span className="font-semibold text-zinc-100 tabular-nums">{usage?.is_demo ? 'Unlimited' : `${formatMinutes(includedMinutes)} min`}</span>
                 </div>
                 <div className="flex items-center justify-between gap-4">
                   <span className="font-medium text-zinc-500">Minutes used</span>
@@ -1952,6 +1953,7 @@ const AccountDropdown = ({ profile, usage, isOpen, onToggle, onClose, onOpenSett
 };
 
 const SonarDashboard = () => {
+  const restrictDemo = useDemoRestriction();
   const { isPhone, isCompact } = useDashboardViewport();
   const { session: authSession, profile, refreshProfile, workforce } = useAuth();
   const [currentRoute, setCurrentRoute] = useState(getInitialDashboardRoute);
@@ -2092,13 +2094,13 @@ const SonarDashboard = () => {
   }, []);
 
   useEffect(() => {
-    if (!SHOW_AUTOMATIC_DASHBOARD_POPUPS) {
+    if (!SHOW_AUTOMATIC_DASHBOARD_POPUPS || workforce?.tenant?.is_demo) {
       setShowPlanChangePopup(false);
       return;
     }
     const welcomePopupDismissed = profile?.popups?.plan_change_popup?.shown === true;
     setShowPlanChangePopup(Boolean(profile?.plan) && !welcomePopupDismissed);
-  }, [profile?.plan, profile?.popups]);
+  }, [profile?.plan, profile?.popups, workforce?.tenant?.is_demo]);
 
   const handleClosePlanChangePopup = useCallback(async () => {
     setShowPlanChangePopup(false);
@@ -2740,7 +2742,7 @@ const SonarDashboard = () => {
                                 setTeamActionError('Could not save the receptionist role. Please try again.');
                               });
                             }}
-                            onTerminate={(agent) => { setTeamActionError(''); setTerminateAgent(agent); }}
+                            onTerminate={(agent) => { if (restrictDemo()) return; setTeamActionError(''); setTerminateAgent(agent); }}
                             slim
                           />
                         </motion.div>
@@ -2895,7 +2897,7 @@ const SonarDashboard = () => {
       case 'live-monitoring':
         return <BusinessIntelligenceReport />;
       case 'settings':
-        return <SettingsPage mobileUsage={businessUsage} onMobileUpgrade={() => { window.location.href = '/pricing'; }} />;
+        return <SettingsPage mobileUsage={businessUsage} onMobileUpgrade={() => { if (!restrictDemo()) window.location.href = '/pricing'; }} />;
       case 'calendar':
         return <CalendarPage onToolbarMetaChange={setCalendarToolbarMeta} />;
       case 'tasks':
@@ -2992,7 +2994,7 @@ const SonarDashboard = () => {
                 type="button"
                 onClick={() => {
                   setAccountMenuOpen(false);
-                  setReportProblemOpen(true);
+                  if (!restrictDemo()) setReportProblemOpen(true);
                 }}
                 className="no-drag mr-2 hidden items-center gap-1.5 rounded-lg px-2.5 py-2 text-[10px] font-semibold tracking-[-0.01em] text-zinc-600 transition-all duration-300 hover:bg-white/[0.04] hover:text-zinc-300 lg:inline-flex"
               >
@@ -3012,6 +3014,7 @@ const SonarDashboard = () => {
               }}
               onUpgrade={() => {
                 setAccountMenuOpen(false);
+                if (restrictDemo()) return;
                 requestStudioExit(() => { studioDirty.current = false; window.location.href = '/pricing'; });
               }}
             />
@@ -3054,7 +3057,7 @@ const SonarDashboard = () => {
               type="button"
               onClick={() => {
                 setSidebarCollapsed(true);
-                setReportProblemOpen(true);
+                if (!restrictDemo()) setReportProblemOpen(true);
               }}
               title="Report a problem"
               className="no-drag group mb-1 flex w-full items-center gap-3.5 rounded-xl px-3 py-2.5 text-[13px] text-zinc-500 transition-colors hover:bg-white/5 hover:text-white lg:hidden"
@@ -3113,7 +3116,7 @@ const SonarDashboard = () => {
           </div>
         </main>
       </div>
-      {isPhone && responsiveEnabled && teamExperience === 'team' && <MobileNavigation currentRoute={currentRoute} profile={profile} usage={businessUsage} business={mobileBusiness} onNavigate={navigateDashboard} onReportProblem={() => setReportProblemOpen(true)} onAccount={() => { navigateDashboard('settings'); window.dispatchEvent(new CustomEvent('sonar:settings-section', { detail: 'account' })); }} onUsage={() => { navigateDashboard('settings'); window.dispatchEvent(new CustomEvent('sonar:settings-section', { detail: 'billing' })); }} />}
+      {isPhone && responsiveEnabled && teamExperience === 'team' && <MobileNavigation currentRoute={currentRoute} profile={profile} usage={businessUsage} business={mobileBusiness} onNavigate={navigateDashboard} onReportProblem={() => { if (!restrictDemo()) setReportProblemOpen(true); }} onAccount={() => { navigateDashboard('settings'); window.dispatchEvent(new CustomEvent('sonar:settings-section', { detail: 'account' })); }} onUsage={() => { navigateDashboard('settings'); window.dispatchEvent(new CustomEvent('sonar:settings-section', { detail: 'billing' })); }} />}
       {showStudioExit && <Suspense fallback={null}><StudioExitDialog onCancel={cancelStudioExit} onDiscard={() => {
         const action = pendingStudioExit.current;
         pendingStudioExit.current = null;

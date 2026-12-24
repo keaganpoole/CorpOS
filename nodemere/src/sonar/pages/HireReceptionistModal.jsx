@@ -1,3 +1,4 @@
+import { useDemoRestriction } from '../lib/demoRestriction';
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
@@ -48,6 +49,7 @@ const HireReceptionistModal = ({
   portalDetail = false,
   showPersonalityTypePill = false,
 }) => {
+  const restrictDemo = useDemoRestriction();
   const [receptionists, setReceptionists] = useState([]);
   const [loading, setLoading] = useState(true);
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -369,7 +371,7 @@ const HireReceptionistModal = ({
                     {person.voice && !hideVoiceButton ? <div className="ns-catalog-voice-preview"><button type="button" className="ns-take-play" aria-label={playingVoice === person.id ? 'Pause voice preview' : 'Play voice preview'} onClick={() => playVoice(person.voice, person.id)}>{playingVoice === person.id ? <Pause size={18}/> : <Play size={18}/>}</button><IntercomVoiceLine enabled={playingVoice === person.id} level={voiceLevel}/><span>{playingVoice === person.id ? 'Playing preview' : 'Preview voice'}</span></div> : !person.voice ? <span className="ns-footnote">No voice preview</span> : null}
                     <div className={`ns-catalog-hire-actions${isCreatedReceptionist(person) ? ' is-created' : ''}`}>
                     <button type="button" className="ns-primary" disabled={Boolean(hiringId) || archiving} onClick={() => handleSelect(person)}>{hiringId === (person.created_receptionist_id ?? person.custom_voice_id ?? person.catalog_id ?? person.id) ? <><Loader2 size={16} className="animate-spin"/> Hiring…</> : <>Hire {person.first_name || person.full_name || 'receptionist'}</>}</button>
-                    {person.created_receptionist_id != null && <button type="button" className="ns-catalog-archive-action" disabled={Boolean(hiringId) || archiving} onClick={() => { setHireError(''); setArchiveTarget(person); }}>{archiving ? 'Archiving…' : 'Archive'}</button>}
+                    {person.created_receptionist_id != null && <button type="button" className="ns-catalog-archive-action" disabled={Boolean(hiringId) || archiving} onClick={() => { if (restrictDemo()) return; setHireError(''); setArchiveTarget(person); }}>{archiving ? 'Archiving…' : 'Archive'}</button>}
                     </div>
                   </div>
                 </div>

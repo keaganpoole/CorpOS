@@ -1,3 +1,4 @@
+import { useDemoRestriction } from '../lib/demoRestriction';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
@@ -236,6 +237,7 @@ function ResearchSources({ sources = [], checks = [] }) {
 }
 
 export default function ProjectIntelligenceReport({ publicView = false }) {
+  const restrictDemo = useDemoRestriction();
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
   const [showSplash, setShowSplash] = useState(publicView);
@@ -303,6 +305,7 @@ export default function ProjectIntelligenceReport({ publicView = false }) {
     }
   };
   const exportPdf = async () => {
+    if (restrictDemo()) return;
     const element = document.getElementById('report-top');
     if (!element) return;
     setBusy('pdf');

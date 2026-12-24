@@ -115,6 +115,15 @@ async function strictGetJSON(endpoint, timeoutMs = API_TIMEOUT_MS) {
 }
 
 export const api = {
+  demoTeam: () => strictGetJSON('/api/demo/team'),
+  demoTeamCreateWorkspace: () => postJSON('/api/demo/team/workspace', {}, 60000),
+  demoTeamInvite: (input) => postJSON('/api/demo/team/invitations', input),
+  demoTeamRevoke: (id) => postJSON(`/api/demo/team/invitations/${encodeURIComponent(id)}/revoke`, {}),
+  demoTeamAccess: (id, enabled) => postJSON(`/api/demo/team/reps/${encodeURIComponent(id)}/access/${enabled ? 'enable' : 'disable'}`, {}),
+  demoTeamPassword: (id, password) => postJSON(`/api/demo/team/reps/${encodeURIComponent(id)}/password`, {password}),
+  demoTeamPresence: () => postJSON('/api/demo/team/presence', {}),
+  demoTeamPreview: (token) => postJSON('/api/demo/team/preview', {token}),
+  demoTeamJoin: (input) => postJSON('/api/demo/team/join', input, 60000),
   demoStatus: (locker = false) => strictGetJSON('/api/demo/status' + (locker ? '?locker=true' : '')),
   demoControl: (command) => postJSON('/api/demo/control', command, 60000),
   demoSnapshots: () => strictGetJSON('/api/demo/snapshots'),
