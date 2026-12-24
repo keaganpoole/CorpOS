@@ -2742,7 +2742,7 @@ const SonarDashboard = () => {
                                 setTeamActionError('Could not save the receptionist role. Please try again.');
                               });
                             }}
-                            onTerminate={(agent) => { if (restrictDemo()) return; setTeamActionError(''); setTerminateAgent(agent); }}
+                            onTerminate={(agent) => { setTeamActionError(''); setTerminateAgent(agent); }}
                             slim
                           />
                         </motion.div>

@@ -12404,10 +12404,6 @@ async def update_agent_model(agent_id: str, payload: AgentModelRequest, current_
 
 @app.patch("/api/agents/{agent_id}", tags=["Sonar Controller Compat"])
 async def patch_agent(agent_id: str, payload: dict, current_user: dict = Depends(get_current_user)):
-    tenant = current_tenant.get()
-    if (tenant and tenant.is_demo and tenant.role != 'OWNER' and not tenant.service
-            and str(payload.get('status', '')).strip().lower() in {'archived', 'deleted', 'terminated', 'catalog'}):
-        raise HTTPException(403, 'Unavailable in demo')
     current_user_id = business_owner_id(current_user)
     existing_response = (
         supabase

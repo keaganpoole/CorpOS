@@ -7,7 +7,7 @@ import { receptionistHirePayload } from './receptionistHirePayload';
 
 const API_BASE = window.sonar?.apiUrl || import.meta.env.VITE_API_URL || '';
 const WS_URL = window.sonar?.wsUrl || import.meta.env.VITE_WS_URL || null;
-const API_TIMEOUT_MS = 15000;
+const API_TIMEOUT_MS = 30000;
 const CRM_READ_TIMEOUT_MS = 60000;
 const PEOPLE_WRITE_TIMEOUT_MS = 60000;
 const APPOINTMENT_WRITE_TIMEOUT_MS = 60000;
@@ -20,18 +20,9 @@ let authSessionRequest = null;
 // burst of redundant auth work. Share the in-flight lookup across callers.
 async function getAuthSession() {
   if (!authSessionRequest) {
-    let timeout = null;
     authSessionRequest = import('./supabase')
-      .then(({ supabase }) => Promise.race([
-        supabase.auth.getSession(),
-        new Promise((_, reject) => {
-          timeout = setTimeout(() => reject(new Error(`Auth session timed out after ${API_TIMEOUT_MS}ms`)), API_TIMEOUT_MS);
-        }),
-      ]))
-      .finally(() => {
-        if (timeout) clearTimeout(timeout);
-        authSessionRequest = null;
-      });
+      .then(({ supabase }) => supabase.auth.getSession())
+      .finally(() => { authSessionRequest = null; });
   }
   return authSessionRequest;
 }
@@ -68,6 +59,7 @@ async function parseApiError(response) {
 }
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = API_TIMEOUT_MS) {
+  if (timeoutMs == null) return fetch(url, options);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -165,14 +157,14 @@ export const api = {
   reorderDropIns: (order) => putJSON('/api/sonar/drop-ins/order', order),
   moveDropIn: (id, move) => putJSON(`/api/sonar/drop-ins/${encodeURIComponent(id)}/move`, move),
   runDropIn: (appointmentId, id, requestId) => postJSON(`/api/sonar/appointments/${encodeURIComponent(appointmentId)}/drop-ins/${encodeURIComponent(id)}/run`, { run_id: requestId }),
-  getAgents: (options = {}) => fetchJSON(`/api/agents${options.includeArchived ? '?include_archived=true' : ''}`),
+  getAgents: (options = {}) => fetchJSON(`/api/agents${options.includeArchived ? '?include_archived=true' : ''}`, null),
   getSystemSummary: () => fetchJSON('/api/system/summary'),
   getLivePulse: (limit = 30) => fetchJSON(`/api/events/live-pulse?limit=${limit}`),
   getLogs: (limit = 50) => fetchJSON(`/api/logs?limit=${limit}`),
   getControlState: () => fetchJSON('/api/control-state'),
   getSession: () => fetchJSON('/api/session'),
   getPipeline: () => fetchJSON('/api/pipeline'),
-  getReceptionistCatalog: () => fetchJSON('/api/sonar/receptionists/catalog'),
+  getReceptionistCatalog: () => fetchJSON('/api/sonar/receptionists/catalog', null),
   getCatalogVideoCandidates: () => fetchJSON('/api/sonar/receptionists/catalog/video-candidates'),
   checkReceptionistVoiceHealth: () => strictGetJSON('/api/sonar/receptionists/voice-health'),
   getVoiceCatalog: ({ includeUnavailable = false, recheck = false } = {}) => strictGetJSON(`/api/voice-catalog?include_unavailable=${includeUnavailable ? 'true' : 'false'}&recheck=${recheck ? 'true' : 'false'}`),
@@ -193,7 +185,7 @@ export const api = {
   getPerson: (id) => fetchJSON(`/api/sonar/people/${encodeURIComponent(id)}`),
   getBusinessProfile: () => fetchJSON('/api/sonar/business/profile', BUSINESS_PROFILE_TIMEOUT_MS),
   updateBusinessProfile: (business) => putJSON('/api/sonar/business/profile', business),
-  getStaff: (activeOnly = true) => fetchJSON(`/api/sonar/staff?active_only=${activeOnly ? 'true' : 'false'}`),
+  getStaff: (activeOnly = true) => fetchJSON(`/api/sonar/staff?active_only=${activeOnly ? 'true' : 'false'}`, null),
   createStaff: (staff) => postJSON('/api/sonar/staff', staff),
   updateStaff: (id, staff) => putJSON(`/api/sonar/staff/${encodeURIComponent(id)}`, staff),
   deleteStaff: (id) => deleteJSON(`/api/sonar/staff/${encodeURIComponent(id)}`),
@@ -260,7 +252,7 @@ export const api = {
   updateAgentModel: (agentId, model) => postJSON(`/api/agents/${agentId}/model`, { model }),
   patchAgent: (agentId, data) => patchJSON(`/api/agents/${agentId}`, data),
   deleteAgent: (agentId) => deleteJSON(`/api/agents/${agentId}`),
-  getArchivedCreations: () => fetchJSON('/api/sonar/receptionists/created/archived'),
+  getArchivedCreations: () => fetchJSON('/api/sonar/receptionists/created/archived', null),
   archiveCreation: (id) => postJSON(`/api/sonar/receptionists/created/${encodeURIComponent(id)}/archive`, {}),
   restoreCreation: (id) => postJSON(`/api/sonar/receptionists/created/${encodeURIComponent(id)}/restore`, {}),
   restoreAgent: (agentId) => postJSON(`/api/agents/${agentId}/restore`, {}),

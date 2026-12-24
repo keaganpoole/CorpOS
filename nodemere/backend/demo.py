@@ -71,8 +71,6 @@ def guard_route(tenant, path, method):
                 or path.startswith("/api/sonar/bugs")
                 or (path.startswith("/api/demo/reports/") and path.endswith("/pdf"))
                 or (not read and path.startswith("/api/cron"))
-                or (method == "DELETE" and path.startswith("/api/agents/"))
-                or (not read and path.startswith("/api/sonar/receptionists/created/") and path.endswith("/archive"))
                 or "export" in path.split("/")):
             raise HTTPException(403, "Unavailable in demo")
     if (path.startswith(("/users/me/integrations/", "/create-checkout-session",

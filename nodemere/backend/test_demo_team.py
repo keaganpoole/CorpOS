@@ -90,7 +90,6 @@ def test_rep_restrictions_preserve_owner_and_presentation_actions():
     owner = Tenant(OWNER, 7, OWNER, is_demo=True)
     restricted = [
         ('POST', '/api/sonar/bugs'),
-        ('DELETE', '/api/agents/123'),
         ('POST', '/api/sonar/receptionists/created/123/archive'),
         ('GET', '/api/demo/reports/123/pdf'),
         ('GET', '/api/sonar/people/export'),
@@ -100,6 +99,14 @@ def test_rep_restrictions_preserve_owner_and_presentation_actions():
         with pytest.raises(HTTPException) as error:
             guard_route(rep, path, method)
         assert error.value.status_code == 403
+        guard_route(ordinary, path, method)
+        guard_route(owner, path, method)
+
+    for method, path in [
+        ('DELETE', '/api/agents/123'),
+        ('POST', '/api/sonar/receptionists/created/123/archive'),
+    ]:
+        guard_route(rep, path, method)
         guard_route(ordinary, path, method)
         guard_route(owner, path, method)
 
