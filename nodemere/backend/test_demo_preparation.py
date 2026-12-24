@@ -10,11 +10,28 @@ from pydantic import ValidationError
 from backend.test_phase1_security import main, OWNER
 from backend.authorization import Tenant, tenant_scope
 from backend.demo_catalog import Review, build_catalog, window
-from backend.demo_preparation import build_router
+from backend.demo_preparation import build_router, encode_salon_rows
 from backend.demo_research_facts import Evidence, SuppliedFact
 
 BASE = "/api/demo/preparation/"
 TARGET = dict(name="Judy's Salon", website="https://judy.example", city="Portland", state="ME")
+
+
+def test_salon_rows_encrypt_required_json_defaults_before_atomic_load():
+    store = MagicMock()
+    store.encode.side_effect = lambda table, row, **kwargs: dict(row)
+    engine = object()
+    plan = {"staff": [{"id": "staff"}], "appointments": [{"id": "appt"},
+            {"id": "existing", "custom_fields": {"goal": "color"}}],
+            "call_logs": [], "drop_ins": []}
+
+    encode_salon_rows(store, plan, engine)
+
+    assert plan["staff"][0]["acknowledgements"] == {}
+    assert plan["appointments"][0]["custom_fields"] == {}
+    assert plan["appointments"][1]["custom_fields"] == {"goal": "color"}
+    store.encode.assert_any_call("staff", {"id": "staff", "acknowledgements": {}}, engine=engine)
+    store.encode.assert_any_call("appointments", {"id": "appt", "custom_fields": {}}, engine=engine)
 
 
 def sample_report():

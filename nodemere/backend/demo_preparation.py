@@ -185,9 +185,18 @@ def encode_plan(store, user, job, catalog):
     plan["services"] = list(services.values())
     plan["staff"] = list(staff.values())
     plan["people"] = {ref: store.encode("people", row, engine=engine) for ref, row in plan["people"].items()}
+    encode_salon_rows(store, plan, engine)
+    return plan
+
+
+def encode_salon_rows(store, plan, engine):
+    # The atomic SQL loader cannot rely on plaintext JSON defaults for protected fields.
+    for row in plan["staff"]:
+        row.setdefault("acknowledgements", {})
+    for row in plan["appointments"]:
+        row.setdefault("custom_fields", {})
     for table in ("staff", "appointments", "call_logs", "drop_ins"):
         plan[table] = [store.encode(table, row, engine=engine) for row in plan[table]]
-    return plan
 
 
 def refresh_knowledge(store, user):

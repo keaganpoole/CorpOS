@@ -17,7 +17,7 @@ from .audit import StampedQuery
 from .envelope import Envelope
 from .demo_salon import VERSION, Offering, render_salon
 from .demo_receptionists import selection
-from .demo_preparation import refresh_knowledge
+from .demo_preparation import encode_salon_rows, refresh_knowledge
 
 LOG = logging.getLogger(__name__)
 
@@ -207,8 +207,7 @@ def restore_plan(store, context, snapshot, engine):
     binding = dict(id=bid,encryption_record_id=context["binding"])
     plan["profile"] = store.encode("businesses",{**binding,**catalog["profile"]},existing=binding,engine=engine)
     plan["people"] = {ref:store.encode("people",row,engine=engine) for ref,row in plan["people"].items()}
-    for table in ("staff","appointments","call_logs","drop_ins"):
-        plan[table] = [store.encode(table,row,engine=engine) for row in plan[table]]
+    encode_salon_rows(store, plan, engine)
     draft_id = str(uuid4())
     return dict(draft_id=draft_id,plan=plan,draft=seal(engine,original,bid,draft_id,"demo_preparations"),
         receivers=seal(engine,data["receptionist"],bid,draft_id,"demo_receptionists"),
