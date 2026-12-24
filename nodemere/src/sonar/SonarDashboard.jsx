@@ -1952,6 +1952,83 @@ const AccountDropdown = ({ profile, usage, isOpen, onToggle, onClose, onOpenSett
   );
 };
 
+const DemoOutboundDestinationModal = ({ tenant }) => {
+  const [status, setStatus] = useState('checking');
+  const [phone, setPhone] = useState('');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const generation = tenant?.demo_generation;
+
+  const check = useCallback(async () => {
+    setStatus('checking');
+    setError('');
+    try {
+      const result = await api.getDemoOutboundDestination();
+      setStatus(result?.enabled && !result?.complete ? 'required' : 'closed');
+    } catch (e) {
+      setError(e?.message || 'Could not verify this demo workspace. Try again.');
+      setStatus('error');
+    }
+  }, [generation]);
+
+  useEffect(() => {
+    if (!tenant?.is_demo) { setStatus('closed'); return undefined; }
+    void check();
+    return undefined;
+  }, [tenant?.is_demo, generation, check]);
+
+  const submit = async (event) => {
+    event.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      await api.saveDemoOutboundDestination(phone);
+      setStatus('closed');
+    } catch (e) {
+      setError(e?.message || 'Could not save this number. Check it and try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (status === 'closed' || !tenant?.is_demo) return null;
+  return createPortal(
+    <div className="fixed inset-0 z-[1800] flex items-center justify-center bg-black/70 p-5 backdrop-blur-sm" role="presentation">
+      <motion.section initial={{ opacity: 0, y: 16, scale: 0.985 }} animate={{ opacity: 1, y: 0, scale: 1 }}
+        className="relative w-full max-w-[480px] overflow-hidden rounded-[28px] border border-white/[0.09] bg-[#090909] shadow-[0_28px_90px_rgba(0,0,0,0.65)]"
+        role="dialog" aria-modal="true" aria-labelledby="demo-outbound-title">
+        <ModalSpectrumLine variant="general" />
+        <div className="p-7 sm:p-9">
+          {status === 'checking' ? <>
+            <h2 className="text-xl font-semibold text-white">Checking demo readiness</h2>
+            <p className="mt-3 text-sm text-zinc-400">Verifying the prepared demo before it can be used.</p>
+          </> : status === 'error' ? <>
+            <h2 className="text-xl font-semibold text-white">Demo destination required</h2>
+            <p className="mt-3 text-sm text-zinc-400">We couldn’t verify this prepared demo yet. Retry to continue safely.</p>
+            {error && <p className="mt-4 text-sm text-rose-300" role="alert">{error}</p>}
+            <button type="button" onClick={check} className="mt-6 h-11 rounded-full bg-white px-6 text-sm font-semibold text-black">Retry</button>
+          </> : <>
+            <h2 id="demo-outbound-title" className="text-[25px] font-semibold tracking-tight text-white">Set the demo call destination</h2>
+            <p className="mt-3 text-sm leading-6 text-zinc-300">Enter a phone number you control. All contacts in this prepared demo will use it for outbound demo calls. No call will be placed when you save.</p>
+            <form className="mt-6" onSubmit={submit}>
+              <label htmlFor="demo-outbound-phone" className="mb-2 block text-xs font-medium text-zinc-400">Your phone number</label>
+              <input id="demo-outbound-phone" type="tel" autoComplete="tel" inputMode="tel" required
+                value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+1 207 555 0123"
+                aria-describedby="demo-outbound-format" className="h-12 w-full rounded-xl border border-white/10 bg-white/[0.04] px-4 text-base text-white outline-none transition focus:border-white/30" />
+              <p id="demo-outbound-format" className="mt-2 text-xs text-zinc-500">Use international format, including the country code.</p>
+              {error && <p className="mt-3 text-sm text-rose-300" role="alert">{error}</p>}
+              <button type="submit" disabled={saving || !phone.trim()} className="mt-6 h-12 w-full rounded-full bg-white text-sm font-semibold text-black transition hover:bg-zinc-200 disabled:cursor-not-allowed disabled:opacity-50">
+                {saving ? 'Saving destination…' : 'Save and continue'}
+              </button>
+            </form>
+          </>}
+        </div>
+      </motion.section>
+    </div>, document.body,
+  );
+};
+
 const SonarDashboard = () => {
   const restrictDemo = useDemoRestriction();
   const { isPhone, isCompact } = useDashboardViewport();
@@ -3135,6 +3212,7 @@ const SonarDashboard = () => {
         plan={profile?.plan || 'Free'}
       />
       <PlanLimitModal detail={planLimitDetail} onClose={() => setPlanLimitDetail(null)} />
+      <DemoOutboundDestinationModal tenant={workforce?.tenant} />
       {showSetupGuide && (
         <TasklistWidget
           tasklistState={backendTasklistState || profile?.tasklist}

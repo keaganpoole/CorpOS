@@ -75,6 +75,36 @@ class PageResponse:
     content_type: str
 
 
+def _decode_page_bytes(body, content_type):
+    charset = re.search(r"charset=([\w-]+)", content_type, re.I)
+    if not charset:
+        meta = re.search(rb"<meta\b[^>]*\bcharset\s*=\s*['\"]?\s*([\w-]+)", body[:8192], re.I)
+        if not meta:
+            meta = re.search(rb"<meta\b[^>]*\bcontent\s*=\s*['\"][^'\"]*charset\s*=\s*([\w-]+)", body[:8192], re.I)
+        if meta:
+            try:
+                declared = meta.group(1).decode("ascii")
+                if declared.lower() in {"iso-8859-1", "latin-1", "latin1"}:
+                    declared = "windows-1252"
+                return body.decode(declared, errors="replace")
+            except (LookupError, UnicodeDecodeError):
+                pass
+        try:
+            return body.decode("utf-8")
+        except UnicodeDecodeError:
+            # Legacy CMS pages sometimes emit Windows-1252 punctuation without
+            # declaring a charset. Use it only after strict UTF-8 fails.
+            return body.decode("windows-1252", errors="replace")
+    try:
+        declared = charset[1]
+        if declared.lower() in {"iso-8859-1", "latin-1", "latin1"}:
+            # HTML's ISO-8859-1 labels are defined as Windows-1252.
+            declared = "windows-1252"
+        return body.decode(declared, errors="replace")
+    except LookupError:
+        return body.decode("utf-8", errors="replace")
+
+
 def public_request(url, timeout=12):
     """Pin the connection to a validated IP. Keep original Host and TLS SNI."""
     parsed = urlsplit(canonical(url))
@@ -115,11 +145,7 @@ def public_request(url, timeout=12):
             raise SourceError("Website response exceeds retrieval limits or uses unsupported encoding")
         if headers.get("content-type", "").split(";")[0].lower().strip() == "application/pdf":
             return response.status, headers, body
-        charset = re.search(r"charset=([\w-]+)", headers.get("content-type", ""), re.I)
-        try:
-            content = body.decode(charset[1] if charset else "utf-8", errors="replace")
-        except LookupError:
-            content = body.decode("utf-8", errors="replace")
+        content = _decode_page_bytes(body, headers.get("content-type", ""))
         return response.status, headers, content
     except (OSError, http.client.HTTPException, ssl.SSLError):
         raise SourceError("Website request failed") from None
@@ -281,14 +307,19 @@ def pdf_text(body):
 
 class Page(HTMLParser):
     """Keep short service/price lines, navigation links and JSON-LD."""
-    BLOCKS = {"p", "div", "li", "h1", "h2", "h3", "h4", "h5", "dt", "dd", "td", "tr", "br", "section", "article", "address"}
+    BLOCKS = {"p", "div", "li", "h1", "h2", "h3", "h4", "h5", "dt", "dd", "td", "tr", "br", "pre", "section", "article", "address", "header", "nav", "footer"}
 
     def __init__(self, html):
         super().__init__(convert_charrefs=True)
         self.lines, self.links, self.structured, self.parts = [], [], [], []
+        self.images = []
+        self.image_urls_seen = set()
         self.hidden = []
         self.script = None
         self.anchor = None
+        self.in_title = False
+        self.in_pre = False
+        self.title_parts = []
         self.feed(html)
         self.flush()
 
@@ -307,6 +338,29 @@ class Page(HTMLParser):
             return
         if self.hidden:
             return
+        if tag == "pre":
+            self.in_pre = True
+        if tag == "title":
+            self.in_title = True
+        if tag == "img":
+            sources = [attrs.get("src"), attrs.get("data-src"), attrs.get("data-lazy-src"),
+                       attrs.get("data-original")]
+            srcset = attrs.get("srcset", "")
+            sources.extend(part.strip().split()[0] for part in srcset.split(",") if part.strip())
+            for src in sources:
+                if src and src not in self.image_urls_seen:
+                    self.image_urls_seen.add(src)
+                    self.images.append((src, attrs.get("alt", "")))
+        if tag == "meta" and attrs.get("property", "").lower() in {"og:image", "og:image:url"}:
+            src = attrs.get("content")
+            if src and src not in self.image_urls_seen:
+                self.image_urls_seen.add(src)
+                self.images.append((src, attrs.get("alt", "")))
+        if tag == "meta" and attrs.get("name", "").lower() == "twitter:image":
+            src = attrs.get("content")
+            if src and src not in self.image_urls_seen:
+                self.image_urls_seen.add(src)
+                self.images.append((src, attrs.get("alt", "")))
         if tag in self.BLOCKS:
             self.flush()
         if tag == "a" and attrs.get("href"):
@@ -320,6 +374,14 @@ class Page(HTMLParser):
         if self.script is not None:
             self.script.append(data)
         elif not self.hidden:
+            if self.in_title:
+                self.title_parts.append(data)
+            if self.in_pre and "\n" in data:
+                self.flush()
+                for line in data.splitlines():
+                    self.parts.append(line)
+                    self.flush()
+                return
             self.parts.append(data)
             if self.anchor:
                 self.anchor[1].append(data)
@@ -335,6 +397,10 @@ class Page(HTMLParser):
                         pass
                     self.script = None
             return
+        if tag == "pre":
+            self.in_pre = False
+        if tag == "title":
+            self.in_title = False
         if tag in self.BLOCKS:
             self.flush()
         if tag == "a" and self.anchor:
@@ -342,8 +408,23 @@ class Page(HTMLParser):
             self.anchor = None
 
     @property
+    def full_text(self):
+        """Visible text in source order, before duplicate-layout cleanup."""
+        return "\n".join(line for line in self.lines if line.strip())
+
+    @property
     def text(self):
-        return "\n".join(self.lines)
+        # Shared navigation and footer fragments can be repeated in DOM markup.
+        # Exact-line dedupe retains every distinct fact and short catalog line.
+        return "\n".join(dict.fromkeys(line for line in self.lines if line.strip()))
+
+    @property
+    def title(self):
+        return " ".join(" ".join(self.title_parts).split())
+
+    @property
+    def excerpt(self):
+        return " ".join(self.text.split())[:420]
 
 
 def sitemap_links(body):

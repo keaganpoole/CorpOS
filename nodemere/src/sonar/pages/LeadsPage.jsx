@@ -1,8 +1,15 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { useLeads } from '../hooks/useLeads';
 import LeadsTable from './LeadsTable';
+import { useAuth } from '../../contexts/AuthContext';
+
+const SALON_DEMO_ZONES = [
+  { id: 'salon_demo_contact', startColumnId: 'first_name', endColumnId: 'email', color: '#3b82f6' },
+  { id: 'salon_demo_preferences', startColumnId: 'custom_product_sensitivities', endColumnId: 'custom_last_keratin_treatment', color: '#14b8a6' },
+];
 
 const PeoplePage = ({ hideTitle = false, onToolbarMetaChange = null }) => {
+  const { workforce } = useAuth();
   const {
     leads, allLeads, loading, error,
     justAddedLeadIds,
@@ -77,6 +84,7 @@ const PeoplePage = ({ hideTitle = false, onToolbarMetaChange = null }) => {
         onSchemaChange={setTableSchema}
         hideTitle={hideTitle}
         onRefresh={refresh}
+        demoDefaultZones={workforce?.tenant?.is_demo ? SALON_DEMO_ZONES : undefined}
       />
     </div>
   );

@@ -4,6 +4,7 @@ The production entry point accepts only a claimed demo generation. The research
 result is data for subsequent phases, and never writes business records.
 """
 from collections import deque
+from collections import Counter
 import hashlib
 import json
 import re
@@ -92,7 +93,26 @@ def slices(text, size=10000):
         start = max(start + 1, end - 900)
 
 
-def grounded(fact, text, allow_uncertain, target_anchored=False):
+def _focused_excerpt(text, pattern, *, max_chars):
+    """Keep matching evidence lines with one line of context under a strict cap."""
+    lines = text.splitlines()
+    chosen = set()
+    for index, line in enumerate(lines):
+        if pattern.search(line):
+            chosen.update(range(max(0, index - 1), min(len(lines), index + 2)))
+    parts, used = [], 0
+    for index in sorted(chosen):
+        line = lines[index].strip()
+        if not line:
+            continue
+        if used + len(line) + 1 > max_chars:
+            break
+        parts.append(line)
+        used += len(line) + 1
+    return "\n".join(parts)
+
+
+def grounding_rejection(fact, text, allow_uncertain, target_anchored=False):
     def normalize(value):
         return " ".join(value.split()).casefold()
     def verbatim(value, excerpt):
@@ -108,28 +128,34 @@ def grounded(fact, text, allow_uncertain, target_anchored=False):
     quote = normalize(fact.quote)
     value_match = verbatim(fact.value, quote)
     if not quote or quote not in normalize(text) or not value_match:
-        return False
-    if fact.field not in FIELDS[fact.area] or fact.scope == "other":
-        return False
+        return "quote_or_value_not_verbatim"
+    if fact.field not in FIELDS[fact.area]:
+        return "field_not_allowed"
+    if fact.scope == "other":
+        return "other_location_scope"
     if not (allow_uncertain or (target_anchored and fact.scope == "target")
             or (fact.scope == "shared" and re.search(
                 r"\b(?:all|every|both|each) (?:of our )?(?:locations|salons|branches)\b", quote))):
-        return False
+        return "branch_scope_unverified"
     # Values may be repeated on unrelated menu rows. Require entity/variant
     # attribution in the supporting excerpt rather than validating price alone.
     if fact.area in {"services", "staff", "faqs"}:
         if not verbatim(fact.entity, quote):
-            return False
+            return "entity_not_attributed"
     if fact.variant and not verbatim(fact.variant, quote):
-        return False
+        return "variant_not_attributed"
     if fact.area == "services" and fact.field == "price":
         before, after = quote[:value_match.start()], quote[value_match.end():]
         # A bare number inside a published range or starting price is not a
         # fixed price. Retain the whole qualifying phrase or leave for review.
         if (re.search(r"(?:\bfrom|\bstarting(?: at)?|\bto|\d\s*[-–—]|[$€£])\s*$", before)
                 or re.match(r"\s*(?:\+|and up\b|[-–—]\s*[$€£]?\d|to\s*[$€£]?\d)", after)):
-            return False
-    return True
+            return "price_context_incomplete"
+    return None
+
+
+def grounded(fact, text, allow_uncertain, target_anchored=False):
+    return grounding_rejection(fact, text, allow_uncertain, target_anchored) is None
 
 
 class ResearchEngine:
@@ -149,6 +175,9 @@ class ResearchEngine:
         self.start = time.monotonic()
         self.attempts, self.receipts, self.questions, self.booking_links = [], [], [], []
         self.unvisited = []
+        self.interior_image_candidates = []
+        self.seen_interior_image_urls = set()
+        self.interior_image_direction = None
         self.facts = Evidence()
         self.chunk_count = 0
         self.web.requests = 0
@@ -284,11 +313,8 @@ class ResearchEngine:
                     if not allowed(link):
                         continue
                     if kind == "sitemapindex":
-                        if "page-sitemap" in urlsplit(link).path or RELEVANT.search(urlsplit(link).path):
-                            queue.appendleft(link)
-                        else:
-                            queue.append(link)
-                    elif eligible(link) and RELEVANT.search(urlsplit(link).path):
+                        queue.append(link)
+                    elif eligible(link):
                         pages.append(link)
             except SourceError as error:
                 self.attempts.append({"url": url, "kind": "sitemap", "status": "unavailable", "reason": str(error)})
@@ -306,6 +332,7 @@ class ResearchEngine:
         except SourceError as error:
             self.cutoff.append(str(error))
         seen, bodies, booking = set(), {}, {}
+        pages = []
         while (queue or sitemap_queue) and len(seen) < self.max_pages:
             self.check()
             url, hub = (queue if queue else sitemap_queue).popleft()
@@ -322,6 +349,11 @@ class ResearchEngine:
                 seen.add(response.url)
                 page = Page(response.body) if response.content_type != "text/plain" else None
                 text = page_text(page) if page else response.body
+                # Location checks use every extracted visible line before exact
+                # duplicate-layout cleanup and before any focused excerpt/chunk.
+                branch_check_text = ("\n".join([page.full_text, *(
+                    json.dumps(selected_json(item), ensure_ascii=False) for item in page.structured
+                )]) if page else response.body)
                 digest = hashlib.sha256(text.encode()).hexdigest()
                 self.attempts.append({"url": url, "final_url": response.url, "kind": "website",
                                       "status": "duplicate" if digest in bodies else "retrieved",
@@ -340,15 +372,40 @@ class ResearchEngine:
                         relevant = bool(RELEVANT.search(urlsplit(link).path + " " + label))
                         # Crawl child detail pages even when slugs are only a
                         # stylist's name or an opaque service ID.
-                        if relevant or (hub and urlsplit(response.url).path != "/" and label.strip()):
+                        is_home = urlsplit(response.url).path.rstrip("/") == ""
+                        if relevant or (hub and not is_home and label.strip()) or (is_home and label.strip()):
                             queue.append((link, relevant))
                 if digest not in bodies:
                     bodies[digest] = response.url
-                    other_branch = any(r.get("street") and street_key(r["street"]) in street_key(text)
+                    if page:
+                        for image_url, alt in page.images:
+                            if len(self.interior_image_candidates) >= 80:
+                                break
+                            if re.search(r"portrait|headshot|face|selfie|team|staff|person|people|stylist", alt, re.I):
+                                continue
+                            try:
+                                image_url = canonical(urljoin(response.url, image_url))
+                            except SourceError:
+                                continue
+                            if domain(image_url) != official_host or urlsplit(image_url).scheme != "https":
+                                continue
+                            if image_url in self.seen_interior_image_urls:
+                                continue
+                            self.seen_interior_image_urls.add(image_url)
+                            self.interior_image_candidates.append({"image_url": image_url,
+                                "source_page": response.url, "alt": alt[:160],
+                                "status": "candidate_requires_visual_review"})
+                    other_branch = any(r.get("street") and street_key(r["street"]) in street_key(branch_check_text)
                                        for r in target.get("other_locations", []))
                     single = bool(target["single_location_confirmed"]) and not other_branch
-                    location_anchored = target_matches_page(target, text) and not other_branch
-                    self._extract(text, response, target, "website", single, target_anchored=location_anchored)
+                    location_anchored = target_matches_page(target, branch_check_text) and not other_branch
+                    self.attempts.append({"url": response.url, "kind": "branch_check",
+                                          "status": "target_anchored" if location_anchored else "unanchored",
+                                          "full_visible_text": True, "other_branch_present": other_branch})
+                    pages.append({"url": response.url, "title": page.title if page else "",
+                                  "excerpt": page.excerpt if page else " ".join(text.split())[:420],
+                                  "text": text, "response": response, "single": single,
+                                  "target_anchored": location_anchored})
             except SourceError as error:
                 self.attempts.append({"url": url, "kind": "website", "status": "unavailable", "reason": str(error)})
                 self.cutoff.append("Official website coverage is incomplete")
@@ -356,6 +413,74 @@ class ResearchEngine:
         if any(url not in seen for url, _ in remaining):
             self.cutoff.append("Website page budget reached; relevant URLs remain")
             self.unvisited.extend(dict.fromkeys(url for url, _ in remaining if url not in seen))
+        self._review_interior_images()
+        # Small sites are fully extracted. Larger sites use a bounded page
+        # inventory, model ranking, and an unconditional set of operational pages.
+        if len(pages) <= 48:
+            selected_pages = pages
+        else:
+            mandatory = re.compile(r"service|hair|menu|price|policy|hour|staff|team|stylist|about|contact|location", re.I)
+            inventory = [{k: page[k] for k in ("url", "title", "excerpt")} for page in pages[:100]]
+            must_keep = [page for page in pages if mandatory.search(page["url"] + " " + page["title"])]
+            ranked_urls = []
+            prioritize = getattr(self.extractor, "prioritize", None)
+            if prioritize:
+                try:
+                    ranked_urls, receipt = prioritize(target, inventory, self.check)
+                    self.receipts.append(receipt)
+                except SourceError as error:
+                    if isinstance(error, ProviderFailure):
+                        self.receipts.append(error.receipt)
+                    self.cutoff.append("AI page prioritization failed; bounded local ranking used")
+            rank = {url: i for i, url in enumerate(ranked_urls or [])}
+            pages_by_url = {page["url"]: page for page in pages}
+            local = sorted((page for page in pages if page not in must_keep),
+                           key=lambda page: (rank.get(page["url"], 10_000),
+                                             -len(page["excerpt"]), page["url"]))
+            chosen = list(must_keep)
+            chosen.extend(page for page in local if page["url"] not in {p["url"] for p in chosen}
+                          and len(chosen) < max(48, len(must_keep) + 24))
+            selected_pages = [pages_by_url[page["url"]] for page in chosen]
+            self.attempts.append({"url": website, "kind": "inventory", "status": "prioritized",
+                                  "eligible_unique_pages": len(pages), "pages_selected": len(selected_pages),
+                                  "mandatory_operational_pages": len(must_keep)})
+        for page in selected_pages:
+            self._extract(page["text"], page["response"], target, "website", page["single"],
+                          target_anchored=page["target_anchored"])
+        gaps = self._targeted_gaps()
+        if gaps:
+            keyword_sets = {
+                "services.price": re.compile(r"service|price|menu|\$|keratin|haircut|blowout|color|highlight", re.I),
+                "policies.cancellation": re.compile(r"cancel|deposit|no.?show|late|emergency|rebook|refund|appointment", re.I),
+                "policies.booking_terms": re.compile(r"deposit|no.?show|late|emergency|rebook|refund|payment|consult|appointment|cancel", re.I),
+                "policies.emergency": re.compile(r"emergenc|unforeseen|accommodat", re.I),
+                "policies.repeat_cancellation": re.compile(r"repeat cancellations?|frequent(?:ly)? cancels?|repeated cancellations?", re.I),
+                "operations.weekly_hours": re.compile(r"hour|open|closed|monday|tuesday|wednesday|thursday|friday|saturday|sunday", re.I),
+                "staff.name": re.compile(r"team|staff|stylist|owner|about|our people", re.I),
+            }
+            targeted_urls = set()
+            for gap in gaps:
+                pattern = (keyword_sets.get(gap) or keyword_sets["policies.booking_terms"] if gap.startswith("policies:")
+                           else keyword_sets.get(gap))
+                promising = sorted(selected_pages, key=lambda page: (
+                    not bool(pattern and pattern.search(page["url"] + " " + page["title"])),
+                    -sum(1 for line in page["text"].splitlines() if pattern and pattern.search(line)),
+                    page["url"]))
+                for page in promising:
+                    if page["url"] in targeted_urls:
+                        continue
+                    if not (pattern and pattern.search(page["url"] + " " + page["title"] + " " + page["text"])):
+                        break
+                    targeted_urls.add(page["url"])
+                    focus_text = _focused_excerpt(page["text"], pattern, max_chars=9000)
+                    self._extract(focus_text, page["response"], target, "website", page["single"],
+                                  target_anchored=page["target_anchored"], focus=gap)
+                    self.attempts.append({"url": page["url"], "kind": "targeted_extraction",
+                                          "status": "retried", "missing_key": gap})
+                    break
+                else:
+                    self.attempts.append({"url": website, "kind": "targeted_extraction",
+                                          "status": "no_promising_source", "missing_key": gap})
         for link, linked_from in booking.items():
             self.booking_links.append({"url": link, "linked_from": linked_from, "platform": booking_platform(link) or "external",
                                        "status": "pending"})
@@ -444,7 +569,59 @@ class ResearchEngine:
         if any(r["status"] != "verified" for r in self.booking_links):
             self.cutoff.append("Booking sources require review; no specialized actor is approved")
 
-    def _extract(self, text, response, target, provider, allow_uncertain, target_anchored=False):
+    def _review_interior_images(self):
+        if not self.interior_image_candidates:
+            self.attempts.append({"kind": "interior_image_review", "status": "no_candidates"})
+            return
+        reviewer = getattr(self.extractor, "review_interior_images", None)
+        if not reviewer:
+            self.attempts.append({"kind": "interior_image_review", "status": "unavailable"})
+            self.cutoff.append("Public interior images could not be visually reviewed")
+            return
+        try:
+            interior_words = re.compile(r"interior|salon|studio|reception|atmosphere|space|lobby|spa|room|shampoo", re.I)
+            excluded_words = re.compile(r"logo|award|magazine|icon|avatar|profile|headshot|face|review|instagram|portrait|favicon|social", re.I)
+            def image_rank(candidate):
+                text = candidate["alt"] + " " + urlsplit(candidate["image_url"]).path.rsplit("/", 1)[-1]
+                score = 3 * len(interior_words.findall(text)) - 8 * len(excluded_words.findall(text))
+                if re.search(r"-\d{2,4}x\d{2,4}(?=\.)", text):
+                    score -= 1
+                return (-score, candidate["source_page"], candidate["image_url"])
+            review_candidates = sorted(self.interior_image_candidates, key=image_rank)[:6]
+            rows, receipt = reviewer(review_candidates, self.check)
+            self.receipts.append(receipt)
+        except SourceError as error:
+            if isinstance(error, ProviderFailure):
+                self.receipts.append(error.receipt)
+            self.attempts.append({"kind": "interior_image_review", "status": "unavailable"})
+            self.cutoff.append("Public interior images could not be visually reviewed")
+            return
+        approved = []
+        review_ids = {item["image_url"] for item in review_candidates}
+        for candidate, row in zip(review_candidates, rows):
+            if not isinstance(row, dict):
+                continue
+            visible_interior = row.get("interior") is True and row.get("people_visible") is False
+            distinctive = row.get("distinctive") is True
+            item = {**candidate, "status": "approved" if visible_interior and distinctive else "not_distinctive_interior"}
+            self.attempts.append({"kind": "interior_image_candidate", "status": item["status"],
+                                  "source_page": candidate["source_page"]})
+            if visible_interior and distinctive:
+                theme = " ".join(str(row.get(key, "")).strip()[:100]
+                                  for key in ("theme", "colors", "ambience") if row.get(key))
+                if theme:
+                    item["direction"] = theme[:260]
+                    approved.append(item)
+            else:
+                item.pop("image_url", None)
+            candidate.update(item)
+        if approved:
+            self.interior_image_direction = approved[0]["direction"]
+        self.attempts.append({"kind": "interior_image_review", "status": "completed",
+                "candidate_count": len(review_candidates),
+                              "approved_count": len(approved)})
+
+    def _extract(self, text, response, target, provider, allow_uncertain, target_anchored=False, focus=None):
         if not text.strip():
             self.cutoff.append(f"No visible content at {response.url}")
             return
@@ -456,8 +633,21 @@ class ResearchEngine:
                 raise BudgetExceeded("Extraction budget reached; some retrieved content was not analyzed")
             self.chunk_count += 1
             try:
-                facts, receipt = self.extractor.extract(target, chunk, self.check)
+                if focus and hasattr(self.extractor, "extract_focused"):
+                    extraction_target = dict(target)
+                    if target_anchored:
+                        extraction_target["_verified_source_branch_anchor"] = True
+                    facts, receipt = self.extractor.extract_focused(extraction_target, chunk, focus, self.check)
+                else:
+                    extraction_target = dict(target)
+                    if target_anchored:
+                        extraction_target["_verified_source_branch_anchor"] = True
+                    facts, receipt = self.extractor.extract(extraction_target, chunk, self.check)
                 self.receipts.append(receipt)
+                if focus:
+                    self.attempts.append({"url": response.url, "kind": "targeted_extraction",
+                                          "status": "extracted", "missing_key": focus,
+                                          "cached": bool(receipt.get("cached"))})
             except SourceError as error:
                 if isinstance(error, ProviderFailure):
                     self.receipts.append(error.receipt)
@@ -470,16 +660,46 @@ class ResearchEngine:
                 else:
                     self.cutoff.append("Extraction provider returned incomplete structured output")
                 continue
-            rejected = 0
+            rejected, accepted = 0, 0
+            rejection_reasons = Counter()
             for fact in facts:
-                if grounded(fact, chunk, allow_uncertain, target_anchored):
+                rejection = grounding_rejection(fact, chunk, allow_uncertain, target_anchored)
+                if rejection is None:
                     self.facts.add(fact, source("researched", response.url, response.observed_at, fact.quote, provider=provider))
-                elif fact.scope != "other":
+                    accepted += 1
+                else:
                     rejected += 1
+                    rejection_reasons[f"{rejection}:{fact.area}.{fact.field}"] += 1
+            self.attempts.append({"url": response.url, "kind": "extraction",
+                                  "status": "accepted" if accepted else "no_facts",
+                                  "accepted_facts": accepted, "focus": focus})
             if rejected:
                 self.attempts.append({"url": response.url, "kind": "extraction", "status": "unverified",
-                                      "rejected_facts": rejected})
+                                      "rejected_facts": rejected,
+                                      "rejection_reasons": dict(rejection_reasons)})
                 self.cutoff.append("Some extracted facts lacked adequate source or location evidence")
+
+    def _targeted_gaps(self):
+        facts = self.facts.result()
+        def found(area, field):
+            return any(row["area"] == area and row["field"] == field and row["status"] != "conflict" for row in facts)
+        missing = []
+        service_names = {folded(row["entity"]) for row in facts
+                         if row["area"] == "services" and row["field"] == "name" and row["status"] != "conflict"}
+        priced_services = {folded(row["entity"]) for row in facts
+                           if row["area"] == "services" and row["field"] == "price" and row["status"] != "conflict"}
+        if not found("services", "price") or (service_names and not service_names.issubset(priced_services)):
+            missing.append("services.price")
+        missing_policies = [field for field in ("cancellation", "deposit", "no_show", "lateness",
+                                                 "emergency", "repeat_cancellation")
+                            if not found("policies", field)]
+        if missing_policies:
+            missing.append("policies:" + ",".join(missing_policies))
+        if not found("operations", "weekly_hours"):
+            missing.append("operations.weekly_hours")
+        if not found("staff", "name"):
+            missing.append("staff.name")
+        return missing
 
     def finish(self, target, candidates, status):
         facts = self.facts.result()
@@ -491,7 +711,8 @@ class ResearchEngine:
         missing = []
         for area, field in [("identity", "phone"), ("identity", "email"), ("identity", "timezone"),
                             ("operations", "weekly_hours"), ("services", "name"), ("services", "price"),
-                            ("staff", "name"), ("policies", "cancellation")]:
+                            ("staff", "name"), ("policies", "cancellation"), ("policies", "deposit"),
+                            ("policies", "no_show"), ("policies", "lateness")]:
             if not any(r["area"] == area and r["field"] == field and r["status"] != "conflict" for r in facts):
                 missing.append(f"{area}.{field}")
         service_keys = {(folded(r["entity"]), folded(r["variant"])): (r["entity"], r["variant"])
@@ -531,7 +752,9 @@ class ResearchEngine:
                 "target": target, "candidates": candidates, "facts": facts, "questions": self.questions,
                 "missing": missing, "coverage": {"attempts": self.attempts, "limitations": list(dict.fromkeys(self.cutoff)),
                 "booking_links": self.booking_links, "unvisited_urls": self.unvisited, "website_requests": self.web.requests,
-                "extraction_chunks": self.chunk_count, "elapsed_seconds": round(time.monotonic() - self.start, 2)},
+                "extraction_chunks": self.chunk_count, "elapsed_seconds": round(time.monotonic() - self.start, 2),
+                "interior_image_candidates": self.interior_image_candidates,
+                "interior_image_direction": self.interior_image_direction},
                 "provider_receipts": self.receipts, "provider_usage": usage}
 
 

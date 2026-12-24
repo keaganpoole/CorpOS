@@ -29,7 +29,7 @@ FIELDS = {
     "staff": {"name", "role", "specialties", "bio", "services", "guidance", "working_hours", "escalation_hours"},
     "about": {"history", "specialties", "operations", "experience"},
     "policies": {"cancellation", "rescheduling", "deposit", "refund", "lateness", "no_show", "payment",
-                 "consultation", "restrictions", "other"},
+                 "consultation", "restrictions", "emergency", "repeat_cancellation", "other"},
     "faqs": {"answer"},
 }
 

@@ -89,6 +89,23 @@ def test_read_only_deterministic_plan_and_intake():
     assert plan["warnings"] == []
     assert len(plan["people"]) == 200 and 1500 <= len(plan["appointments"]) <= 2000
     assert len(plan["call_logs"]) == 400
+    assert len({row["notes"] for row in plan["people"].values()}) == 200
+    assert all(len(row["notes"].strip()) >= 40 for row in plan["people"].values())
+    expected_demo_fields = {
+        "custom_product_sensitivities": "multi_select",
+        "custom_hair_density": "select",
+        "custom_products_last_visit": "multi_select",
+        "custom_last_keratin_treatment": "date",
+    }
+    schema = {row["field_key"]: row for row in plan["people_schema"]}
+    assert {key: schema[key]["field_type"] for key in expected_demo_fields} == expected_demo_fields
+    assert {key for key in schema if key in expected_demo_fields} == set(expected_demo_fields)
+    assert [schema["custom_hair_density"]["config"]["options"]] == [["Low", "Medium", "High"]]
+    assert all(row["custom_fields"]["custom_hair_density"] in {"Low", "Medium", "High"}
+               for row in plan["people"].values())
+    assert all(isinstance(row["custom_fields"]["custom_product_sensitivities"], list)
+               and isinstance(row["custom_fields"]["custom_products_last_visit"], list)
+               for row in plan["people"].values())
     assert plan["origins"] == {k: "fictional" if k in ("people", "appointments", "call_logs")
                                else "industry preset" for k in ("people", "appointments", "call_logs",
                                                                "people_schema", "people_field_config", "drop_ins")}

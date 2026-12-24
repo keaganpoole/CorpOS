@@ -107,6 +107,8 @@ async function strictGetJSON(endpoint, timeoutMs = API_TIMEOUT_MS) {
 }
 
 export const api = {
+  getDemoOutboundDestination: () => strictGetJSON('/api/demo/preparation/outbound-destination'),
+  saveDemoOutboundDestination: (phone) => postJSON('/api/demo/preparation/outbound-destination', { phone }),
   demoTeam: () => strictGetJSON('/api/demo/team'),
   demoTeamCreateWorkspace: () => postJSON('/api/demo/team/workspace', {}, 60000),
   demoTeamInvite: (input) => postJSON('/api/demo/team/invitations', input),

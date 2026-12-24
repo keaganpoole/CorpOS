@@ -27,6 +27,7 @@ class Design(BaseModel):
     gender: Literal["Female", "Male"]
     traits: list[Annotated[str, Field(min_length=1, max_length=40)]] = Field(min_length=2, max_length=6)
     appearance: str = Field(min_length=20, max_length=350)
+    interior_direction: str = Field(default="", max_length=300)
     personality: str = Field(min_length=20, max_length=350)
     voice_description: str = Field(min_length=100, max_length=818)
     audition_text: str = Field(min_length=100, max_length=1000)
@@ -151,9 +152,13 @@ def execute_stage(store, user, draft, job, data):
                     audio=candidate["audio_base_64"], provider_description=result["voice_description"])
     elif stage == "portrait":
         verify_ticket(data["ticket"], owner, secret)
+        appearance_direction = design.appearance
+        if design.interior_direction:
+            appearance_direction = f"{appearance_direction}. Verified public interior art direction: {design.interior_direction}"[:600]
         result = generate_portraits(PortraitGenerationRequest(generation_ticket=data["ticket"],
             gender=design.gender, age=design.age, voice_traits=design.traits,
-            voice_description=f"{design.appearance}. {design.personality}. {design.voice_description}"[:1000]),
+            voice_description=f"{design.appearance}. {design.personality}. {design.voice_description}"[:1000],
+            appearance_description=appearance_direction),
             db=store, api_key=main.openrouter_api_key, owner_id=owner)
         data.update(portrait=result["images"][0]["data_url"], portrait_model=result["model"])
     elif stage == "save":

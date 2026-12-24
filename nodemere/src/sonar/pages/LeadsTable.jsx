@@ -54,6 +54,7 @@ const FIELD_TYPE_ICONS = {
 
 const LOCKED_SYSTEM_COLUMNS = new Set(['do_not_call']);
 const ZONE_META_KEY = '__zones';
+const EMPTY_DEFAULT_ZONES = [];
 const ZONE_SWATCHES = ['var(--brandGradientStart)', '#3b82f6', '#6366f1', '#8b5cf6', '#d946ef', '#f43f5e', '#f97316', '#f59e0b', '#10b981', '#14b8a6'];
 const isZoneEligibleColumn = (col) => Boolean(col?.label) && col.id !== 'select' && col.id !== 'avatar';
 const isColumnLocked = (column, fieldConfig = {}) => Boolean(column?.locked || LOCKED_SYSTEM_COLUMNS.has(column?.id) || fieldConfig[column?.id]?.locked);
@@ -190,6 +191,40 @@ const InlineText = ({ value, onSave, placeholder = '', className = '' }) => {
       )}
     </span>
   );
+};
+
+const InlineNotes = ({ value, onSave }) => {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState(value || '');
+  useEffect(() => { if (!open) setDraft(value || ''); }, [value, open]);
+  const close = () => { setOpen(false); setDraft(value || ''); };
+  const save = () => {
+    setOpen(false);
+    const next = draft.trim() || null;
+    if (next !== (value || null)) onSave(next);
+  };
+  return <>
+    <button type="button" onClick={(event) => { event.stopPropagation(); setOpen(true); }}
+      title={value || 'Add notes'}
+      className="block w-full whitespace-pre-wrap text-left text-[11px] leading-4 text-zinc-400 line-clamp-2 hover:text-zinc-200">
+      {value || <span className="text-zinc-700">Add notes</span>}
+    </button>
+    {open && createPortal(
+      <div className="fixed inset-0 z-[320] flex items-center justify-center bg-black/70 p-4" onClick={close}>
+        <section role="dialog" aria-modal="true" aria-labelledby="people-notes-title"
+          className="w-full max-w-xl rounded-2xl border border-white/10 bg-[#101012] p-5 shadow-2xl"
+          onClick={(event) => event.stopPropagation()}>
+          <h2 id="people-notes-title" className="mb-3 text-sm font-semibold text-white">Notes</h2>
+          <textarea autoFocus rows={8} value={draft} onChange={(event) => setDraft(event.target.value)}
+            className="w-full resize-y rounded-xl border border-white/10 bg-white/[0.035] p-3 text-sm leading-6 text-zinc-200 outline-none focus:border-white/20" />
+          <div className="mt-4 flex justify-end gap-2">
+            <button type="button" onClick={close} className="rounded-lg px-3 py-2 text-xs text-zinc-400 hover:text-white">Cancel</button>
+            <button type="button" onClick={save} className="rounded-lg border border-white/10 bg-white/[0.08] px-3 py-2 text-xs font-semibold text-white hover:bg-white/[0.12]">Save notes</button>
+          </div>
+        </section>
+      </div>, document.body,
+    )}
+  </>;
 };
 
 const InlineCurrency = ({ value, onSave }) => {
@@ -711,6 +746,7 @@ const LeadCell = ({ colId, lead, dc, autoSave, onSelect, fieldConfig = {}, custo
     case 'callback_due_at': return <InlineDate value={lead.callback_due_at} onSave={(v) => autoSave(lead.id, 'callback_due_at', v)} />;
     case 'payment_status': return <InlineSelect value={lead.payment_status} options={getConfiguredOptions('payment_status', PAYMENT_STATUS_OPTIONS)} onSave={(v) => autoSave(lead.id, 'payment_status', v)} optionColors={fieldConfig.payment_status?.optionColors || {}} />;
     case 'balance_due': return <InlineCurrency value={lead.balance_due} onSave={(v) => autoSave(lead.id, 'balance_due', v)} />;
+    case 'notes': return <InlineNotes value={lead.notes} onSave={(v) => autoSave(lead.id, 'notes', v)} />;
     default: {
       const field = getFieldDef(colId);
       if (!field) return null;
@@ -1212,6 +1248,7 @@ const LeadsTable = ({
   demoInitialFieldConfig = null,
   demoInitialColorbarRules = [],
   demoInitialViewSettings = null,
+  demoDefaultZones = EMPTY_DEFAULT_ZONES,
   demoEntrance = false,
   hideTitle = false,
   searchPlaceholder = 'Search people...',
@@ -1351,6 +1388,9 @@ const LeadsTable = ({
           fetchCustomFields(nextBusinessId),
         ]);
         const nextFieldConfig = await migrateLegacyFieldConfig(nextBusinessId, rawConfig);
+        if (demoDefaultZones.length && !Object.prototype.hasOwnProperty.call(rawConfig || {}, ZONE_META_KEY)) {
+          nextFieldConfig[ZONE_META_KEY] = demoDefaultZones;
+        }
         if (!active) return;
         setBusinessId(nextBusinessId);
         setFieldConfig(nextFieldConfig);
@@ -1361,7 +1401,7 @@ const LeadsTable = ({
     };
     load();
     return () => { active = false; };
-  }, [demoMode]);
+  }, [demoMode, demoDefaultZones]);
 
   useEffect(() => {
     setColumns((prev) => {

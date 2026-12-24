@@ -7,6 +7,10 @@ from random import Random
 DAY = timedelta(days=1)
 UTC = timezone.utc
 POPULATION = 200
+DEMO_PRODUCTS = (
+    "Demo Hydration Mask", "Demo Curl Cream", "Demo Heat Shield", "Demo Gloss Serum",
+    "Demo Lightweight Mousse", "Demo Smoothing Balm", "Demo Scalp Cleanser",
+)
 
 FIRST = """Ada Aisha Alina Amari Andre Anika Anton Ari Bea Ben Bianca Caleb Cam Carmen
 Casey Celeste Chase Chloe Chris Cody Dani Daphne Devon Drew Elena Emilia Evan Ezra Fatima Finn
@@ -78,6 +82,11 @@ def profiles(core):
     for first, last in names:
         goal, note = rng.choice(GOALS)
         yield f"{first} {last}", rng.choice(("Straight", "Wavy", "Curly", "Coily")), goal, note
+
+
+def profile_rng(ref):
+    """Stable independent random stream for fictional per-person details."""
+    return Random("salon-v3:profile:" + str(ref))
 
 
 def since(today):
@@ -411,12 +420,23 @@ def annotate(calendar, people, calls, add):
     for ref, person in people.items():
         visits = visits_by_ref[ref]
         logs = calls_by_ref[ref]
+        completed = sorted((r for r in visits if r["status"] == "completed"), key=lambda r: (r["date"], r["time"]))
+        fields = person.setdefault("custom_fields", {})
+        if completed:
+            field_rng = profile_rng(ref)
+            field_rng.choice((None, "light", "light", "full"))
+            fields["custom_products_last_visit"] = field_rng.sample(DEMO_PRODUCTS, field_rng.choice((1, 1, 2)))
+            keratin = [r for r in completed if "keratin" in calendar.services[r["service_id"]]["name"].casefold()]
+            if keratin:
+                fields["custom_last_keratin_treatment"] = keratin[-1]["date"]
         dates = [datetime.fromisoformat(r["created_at"]) for r in visits]
         dates.extend(datetime.fromisoformat(c["started_at"]) for c in logs)
         first = min(dates, default=calendar.now)
         lead = rng.randint(60, 1100) if len(visits) >= 12 else rng.randint(0, 6)
         person["created_at"] = (first - lead * DAY).astimezone(UTC).isoformat()
         person["notes"] = _notes(calendar, person, visits, logs, Random("salon-v2:notes:" + ref))
+        if fields.get("custom_last_keratin_treatment"):
+            person["notes"] += f"\nLast recorded keratin service: {fields['custom_last_keratin_treatment']}."
 
 
 def _notes(calendar, person, visits, logs, rng):

@@ -281,6 +281,7 @@ export const LEAD_FIELDS = [
   { key: 'payment_created_at', label: 'Payment Date', type: 'timestamp', required: false, table: false, section: 'financial', editable: false },
 
   // Notes
+  { key: 'notes', label: 'Notes', type: 'textarea', required: false, table: true, tableWidth: '320px', section: 'notes', editable: true },
   { key: 'special_instructions', label: 'Special Instructions', type: 'textarea', required: false, table: false, tableWidth: '280px', section: 'notes', editable: true },
   { key: 'stripe_customer_id', label: 'Stripe Customer ID', type: 'text', required: false, table: false, tableWidth: '190px', section: 'financial', editable: true },
   { key: 'stripe_payment_method_id', label: 'Stripe Payment Method ID', type: 'text', required: false, table: false, tableWidth: '220px', section: 'financial', editable: true },

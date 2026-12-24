@@ -1,5 +1,6 @@
 """Private ChatGPT preparation tools. Every operation is scoped by workforce auth and SQL."""
 import logging
+import re
 from typing import Literal
 from uuid import UUID
 
@@ -42,6 +43,54 @@ class Preview(Cursor):
 
 class Apply(Cursor):
     confirm: Literal[True]
+
+
+class DemoContactPhone(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    phone: str = Field(min_length=8, max_length=32)
+
+
+def normalize_demo_phone(value):
+    phone = re.sub(r"[\s().-]", "", str(value or ""))
+    if not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
+        raise HTTPException(422, "Enter a valid phone number in international format, such as +12075550123.")
+    return phone
+
+
+def prepared_demo_people(store, user):
+    """Resolve the current prepared generation and return only its People IDs."""
+    if not user.is_demo or user.demo_generation is None:
+        return None, []
+    try:
+        job = transition(store, user, "check")
+    except PreparationStopped:
+        return None, []
+    if job.get("stage") != "prepared":
+        return None, []
+    business = (store.table("businesses").select("id,is_demo,demo_generation,demo_state")
+                .eq("id", user.business_id).limit(1).execute().data or [])
+    if (len(business) != 1 or business[0].get("is_demo") is not True
+            or int(business[0].get("demo_generation") or -1) != int(user.demo_generation)
+            or business[0].get("demo_state") != "active"):
+        return None, []
+    people = (store.table("people").select("id,phone").eq("business_id", user.business_id)
+              .limit(201).execute().data or [])
+    if len(people) != 200 or any(row.get("id") is None for row in people):
+        raise HTTPException(409, "The prepared demo People list changed. Check demo readiness before retrying.")
+    return job, people
+
+
+def demo_destination_state(store, user, op):
+    try:
+        result = StampedQuery(store.rpc("nodemere_demo_outbound_destination", {
+            "actor_id": user.actor_id, "workspace": user.business_id,
+            "epoch": user.demo_generation, "op": op,
+        })).execute().data
+    except Exception:
+        raise HTTPException(503, "Demo destination status is unavailable. Check readiness before retrying.") from None
+    if not result or result.get("enabled") is not True:
+        raise HTTPException(409, "The prepared demo stage changed. Check readiness before continuing.")
+    return result
 
 
 def session():
@@ -222,6 +271,34 @@ def build_router(store):
             return state(transition(store, session(), "check"))
         except PreparationStopped:
             return {"stage": "blocked", "message": BLOCKED}
+
+    @router.get("/outbound-destination")
+    def outbound_destination(response: Response):
+        response.headers["Cache-Control"] = "private, no-store"
+        user = session()
+        job, people = prepared_demo_people(store, user)
+        if not job:
+            return {"enabled": False, "complete": False}
+        return demo_destination_state(store, user, "read")
+
+    @router.post("/outbound-destination")
+    def save_outbound_destination(command: DemoContactPhone, response: Response):
+        response.headers["Cache-Control"] = "private, no-store"
+        user = session()
+        phone = normalize_demo_phone(command.phone)
+        job, people = prepared_demo_people(store, user)
+        if not job:
+            raise HTTPException(409, "The prepared demo stage is unavailable. Check readiness before continuing.")
+        # ID-only target list from this generation: no phone matching, merging, or cross-tenant lookup.
+        ids = [row["id"] for row in people]
+        result = (store.table("people").update({"phone": phone})
+                  .eq("business_id", user.business_id).in_("id", ids).execute())
+        if len(result.data or []) != len(ids):
+            raise HTTPException(409, "The demo destination update was incomplete. Refresh and retry safely.")
+        marker = demo_destination_state(store, user, "save")
+        if not marker.get("complete"):
+            raise HTTPException(409, "The demo destination was updated but its generation marker could not be verified. Refresh and retry.")
+        return {"enabled": True, "complete": True, "updated": len(result.data)}
 
     @router.post("/research")
     def research(command: Start, tasks: BackgroundTasks):

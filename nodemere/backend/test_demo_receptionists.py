@@ -40,8 +40,12 @@ def test_step_checkpoints_and_reuses_saved_candidate():
         phase.execute_stage(store,REP,DRAFT,job,data)
         assert design.call_args.args[0].voice_description == DESIGN["voice_description"]
         assert finish.call_args.args[-1] is True and data["candidate_id"]=="candidate"
+        direction = "Contemporary salon, pale wood and green, bright and airy."
+        data["design"]["interior_direction"] = direction
         phase.execute_stage(store,REP,DRAFT,dict(job,stage="portrait"),data)
         assert DESIGN["appearance"] in portraits.call_args.args[0].voice_description
+        assert portraits.call_args.args[0].appearance_description == (
+            f"{DESIGN['appearance']}. Verified public interior art direction: {direction}")
         existing.return_value = {"status":"generating"}
         with pytest.raises(HTTPException,match="Voice save is uncertain"):
             phase.execute_stage(store,REP,DRAFT,dict(job,stage="save"),deepcopy(data))

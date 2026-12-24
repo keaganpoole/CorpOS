@@ -37,6 +37,18 @@ FIELDS = (
     ("custom_goal", "Styling goal", "What would the client like to achieve?"),
     ("custom_stylist", "Preferred stylist", "Who would the client like to see, if anyone?"),
     ("custom_last_service", "Last service", "Most recent completed salon visit."),
+    ("custom_product_sensitivities", "Product sensitivities", "Optional product preferences for this fictional demo profile."),
+    ("custom_hair_density", "Hair density", "Fictional demo profile estimate: low, medium, or high."),
+    ("custom_products_last_visit", "Products used last visit", "Fictional demo product options; not a real salon product inventory."),
+    ("custom_last_keratin_treatment", "Last keratin treatment", "Most recent recorded keratin service in this demo history."),
+)
+
+PRODUCT_OPTIONS = (
+    "Demo Hydration Mask", "Demo Curl Cream", "Demo Heat Shield", "Demo Gloss Serum",
+    "Demo Lightweight Mousse", "Demo Smoothing Balm", "Demo Scalp Cleanser",
+)
+SENSITIVITY_OPTIONS = (
+    "Fragrance-free preferred", "Avoid heavy oils", "Avoid silicones", "Gentle cleanser preferred",
 )
 
 
@@ -57,19 +69,32 @@ def _people(business):
     schema = []
     config = {key: {"intakeEnabled": True} for key in ("first_name", "last_name", "phone")}
     for position, (key, label, description) in enumerate(FIELDS):
-        schema.append(dict(business_id=business["id"], field_key=key, field_type="text",
+        field_type = {"custom_product_sensitivities": "multi_select",
+                      "custom_hair_density": "select",
+                      "custom_products_last_visit": "multi_select",
+                      "custom_last_keratin_treatment": "date"}.get(key, "text")
+        options = (list(SENSITIVITY_OPTIONS) if key == "custom_product_sensitivities" else
+                   ["Low", "Medium", "High"] if key == "custom_hair_density" else
+                   list(PRODUCT_OPTIONS) if key == "custom_products_last_visit" else [])
+        schema.append(dict(business_id=business["id"], field_key=key, field_type=field_type,
                            label=label, position=position, is_active=True,
-                           config={"description": description, "options": []}))
+                           config={"description": description, "options": options}))
         config[key] = {"intakeEnabled": key == "custom_stylist", "description": description}
     people = {}
     for i, (name, texture, goal, note) in enumerate(history.profiles(CLIENTS)):
         first, last = name.split()
         ref = f"client-{i+1}"
         area = "202" if i < 100 else "212"
+        rng = history.profile_rng(ref)
+        sensitivities = [item for item in SENSITIVITY_OPTIONS if rng.random() < 0.16]
         people[ref] = dict(business_id=business["id"], user_id=business["user_id"],
                            first_name=first, last_name=last, phone=f"+1{area}55501{i%100:02d}",
                            email=f"{first}.{last}@example.invalid".lower(),
-                           notes=note, custom_fields={"custom_texture": texture, "custom_goal": goal})
+                           notes=note, custom_fields={"custom_texture": texture, "custom_goal": goal,
+                               "custom_product_sensitivities": sensitivities,
+                               "custom_hair_density": rng.choice(("Low", "Medium", "Medium", "High")),
+                               "custom_products_last_visit": [],
+                               "custom_last_keratin_treatment": None})
     return schema, config, people
 
 

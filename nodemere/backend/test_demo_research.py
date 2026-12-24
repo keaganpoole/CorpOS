@@ -4,11 +4,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 import pytest
 
-from backend.demo_research import ResearchEngine, ResearchStopped, grounded, research_demo
+from backend.demo_research import ResearchEngine, ResearchStopped, grounded, grounding_rejection, research_demo
 from backend.demo_research_facts import Fact, ResearchTarget, SuppliedFact, Evidence, match_listing, listing, price_value, duration_value
 from backend.demo_research_providers import MapsProvider, OpenRouterExtractor, RESEARCH_PRESET, RESEARCH_WORKSPACE, ResearchCache
 from backend.demo_research_web import (PublicWeb, RobotsPolicy, Page, SourceError, canonical,
-                                       domain, public_addresses, pdf_text)
+                                       domain, public_addresses, pdf_text, _decode_page_bytes)
 
 SITE = "https://salon.example.org"
 BOOKING = "https://www.fresha.com/a/salon-example"
@@ -116,6 +116,185 @@ def test_deep_site_booking_conflict_provenance_and_coverage():
     next_report = engine.research(target)
     assert calls.count(SITE + "/details/12") == before
     assert any(r.get("cached") for r in next_report["coverage"]["attempts"])
+
+
+def test_small_site_extracts_all_unique_eligible_pages_and_dedupes_repeated_layout_text():
+    pages, _, web = fixture()
+    pages[SITE + "/"] += '<a href="/unusual-details">Details</a>'
+    pages[SITE + "/unusual-details"] = '<title>Useful Detail</title><nav>Book Services</nav><p>Distinctive published fact.</p><footer>Book Services</footer>'
+    result = ResearchEngine(maps=Maps(), extractor=Extractor(), web=web,
+                            cache=ResearchCache()).research(TARGET)
+    assert any(row["url"] == SITE + "/unusual-details" and row["status"] == "retrieved"
+               for row in result["coverage"]["attempts"])
+    detail = __import__("backend.demo_research_web", fromlist=["Page"]).Page(pages[SITE + "/unusual-details"])
+    assert detail.title == "Useful Detail"
+    assert detail.text.count("Book Services") == 1
+    assert detail.full_text.count("Book Services") == 2
+    assert "Distinctive published fact." in detail.text
+
+
+def test_legacy_windows_1252_page_punctuation_is_decoded_without_replacement():
+    assert _decode_page_bytes(b"24 hours\x92 notice", "text/html") == "24 hours\u2019 notice"
+    assert _decode_page_bytes(b"24 hours\x92 notice", "text/html; charset=ISO-8859-1") == "24 hours\u2019 notice"
+
+
+def test_full_page_footer_anchor_reaches_policy_extractor_before_layout_dedupe():
+    pages, _, web = fixture()
+    pages[SITE + "/policies"] = (
+        "<p>Cancel at least 24 hours in advance.</p>"
+        "<footer><b>Example Salon</b> 12 Main Street Portland ME 04101</footer>"
+    )
+
+    class AnchorAwareExtractor:
+        def extract(self, target, text, guard):
+            guard()
+            if "Cancel at least 24 hours" in text:
+                assert target.get("_verified_source_branch_anchor") is True
+                quote = "Cancel at least 24 hours in advance."
+                return [observed_fact("policies", "", "cancellation", quote, quote)], {
+                    "provider": "fixture", "status": "stop", "usage": {}}
+            return [], {"provider": "fixture", "status": "stop", "usage": {}}
+
+    target = TARGET.model_copy(update={"single_location_confirmed": False})
+    report = ResearchEngine(maps=Maps(), extractor=AnchorAwareExtractor(), web=web,
+                            cache=ResearchCache()).research(target)
+    assert any(item["field"] == "cancellation" for item in report["facts"])
+    branch_check = next(item for item in report["coverage"]["attempts"]
+                        if item.get("kind") == "branch_check" and item.get("url") == SITE + "/policies")
+    assert branch_check["status"] == "target_anchored"
+    assert branch_check["full_visible_text"] is True
+
+
+def test_policy_fact_without_branch_evidence_is_rejected_with_specific_reason():
+    fact = observed_fact("policies", "", "cancellation", "Cancel at least 24 hours ahead.",
+                         "Cancel at least 24 hours ahead.")
+    assert grounding_rejection(fact, fact.quote, allow_uncertain=False, target_anchored=False) == "branch_scope_unverified"
+    assert not grounded(fact, fact.quote, allow_uncertain=False, target_anchored=False)
+    assert grounding_rejection(fact, fact.quote, allow_uncertain=False, target_anchored=True) is None
+
+
+def test_large_site_uses_ai_inventory_and_keeps_obvious_menu_and_policy_pages():
+    pages, _, web = fixture()
+    pages[SITE + "/"] += '<a href="/hair">Hair</a><a href="/salon-policies/">Policies</a>'
+    pages[SITE + "/hair"] = "<title>Hair Services and Prices</title><p>Hair services published.</p>"
+    pages[SITE + "/salon-policies/"] = "<title>Salon Policies</title><p>Cancellation terms published.</p>"
+    for i in range(60):
+        pages[SITE + f"/extra/{i}"] = f"<title>Extra {i}</title><p>Extra catalog {i}</p>"
+        pages[SITE + "/"] += f'<a href="/extra/{i}">Page {i}</a>'
+
+    class RankingExtractor(Extractor):
+        def __init__(self):
+            self.prioritized = False
+            self.seen = []
+
+        def prioritize(self, target, inventory, guard):
+            self.prioritized = True
+            assert len(inventory) <= 100
+            return [SITE + "/extra/42"], {"provider": "openrouter", "status": "stop", "usage": {}}
+
+        def extract(self, target, text, guard):
+            self.seen.append(text)
+            return super().extract(target, text, guard)
+
+    extractor = RankingExtractor()
+    result = ResearchEngine(maps=Maps(), extractor=extractor, web=web, cache=ResearchCache(),
+                            max_pages=130).research(TARGET)
+    assert extractor.prioritized
+    joined = "\n".join(extractor.seen)
+    assert "Hair services published." in joined
+    assert "Cancellation terms published." in joined
+    assert "Extra catalog 42" in joined
+    assert "Extra catalog 59" not in joined
+    inventory = next(row for row in result["coverage"]["attempts"] if row.get("kind") == "inventory")
+    assert inventory["eligible_unique_pages"] > 48 and inventory["pages_selected"] < inventory["eligible_unique_pages"]
+
+
+def test_bei_capelli_fixture_research_covers_exact_menu_and_policy_sources():
+    from backend.demo_research_facts import ResearchTarget
+
+    website = "https://bei-capelli.example"
+    services = [
+        ("Signature Blowout", "$45–$105"), ("Head Spa", "$240"), ("Haircut", "$60–$195"),
+        ("Retouch Color", "$140–$220"), ("All Over Color", "$160–$280"), ("Flash Highlight", "$120–$210"),
+        ("Retouch Color & Cut", "$185–$280"), ("All Over Color & Cut", "$205–$340"),
+        ("Flash Highlight & Cut", "$165–$275"), ("Partial Highlight", "$170–$305"),
+        ("Full Highlight", "$225–$365"), ("Express Keratin", "$160–$235"),
+        ("Partial Highlight & Cut", "$230–$390"), ("Full Highlight & Cut", "$285–$450"),
+        ("Keratin Treatment", "$315–$475"),
+    ]
+    policy_lines = [
+        "Cancel at least 24 hours before your appointment.",
+        "Blow dries are $25.", "Haircuts are $25 for level 1 and $50 for level 2.",
+        "Color is $50 for level 1 and $100 for level 2.",
+        "No-show rebooking deposits are $50 for level 1 and $100 for level 2.",
+        "Ana requires 50% payment and 48 hours notice.",
+        "Arrivals more than 15 minutes late may need to be rescheduled.",
+        "Keratin services or appointments over 3 hours may require a $100 deposit.",
+        "Repeat cancellations may limit future booking; emergencies are reviewed individually.",
+    ]
+    service_text = "\n".join(f"{name} | {price}" for name, price in services)
+    pages = {
+        website + "/": '<h1>Bei Capelli</h1><p>300 Roundwood Drive, Scarborough, ME 04074</p>'
+                         '<a href="/hair">Hair</a><a href="/salon-policies/">Salon Policies</a>',
+        website + "/hair": f"<h1>Bei Capelli Hair services</h1><p>300 Roundwood Drive, Scarborough, ME 04074</p><pre>{service_text}</pre>"
+                             "<p>Blow dries are $25.</p><p>Haircuts are $25 for level 1 and $50 for level 2.</p>"
+                             "<p>Color is $50 for level 1 and $100 for level 2.</p>",
+        website + "/salon-policies/": "<h1>Bei Capelli Salon Policies</h1><p>300 Roundwood Drive, Scarborough, ME 04074</p>"
+                                      + "".join(f"<p>{line}</p>" for line in policy_lines),
+        website + "/sitemap.xml": ("<urlset><url><loc>" + website + "/hair</loc></url><url><loc>"
+                                   + website + "/salon-policies/</loc></url></urlset>"),
+    }
+    listing_row = {"placeId": "bei-capelli-fixture", "title": "Bei Capelli", "street": "300 Roundwood Drive",
+                   "city": "Scarborough", "state": "Maine", "postalCode": "04074", "website": website,
+                   "phone": "2075550100", "categoryName": "Hair salon"}
+
+    class BeiCapelliMaps(Maps):
+        def __init__(self):
+            super().__init__([listing_row])
+
+    class BeiCapelliExtractor(Extractor):
+        def extract(self, target, text, guard):
+            guard()
+            facts = []
+            for line in text.splitlines():
+                for name, price in services:
+                    if line.strip() == f"{name} | {price}":
+                        facts.extend([observed_fact("services", name, "name", name, line),
+                                      observed_fact("services", name, "price", price, line)])
+                if line.strip() in policy_lines or line.strip() in {
+                    "Blow dries are $25.", "Haircuts are $25 for level 1 and $50 for level 2.",
+                    "Color is $50 for level 1 and $100 for level 2.",
+                }:
+                    field = ("cancellation" if "24 hours" in line else "deposit" if "deposit" in line
+                             or "Ana" in line or "Keratin" in line else "lateness" if "late" in line
+                             else "other")
+                    facts.append(observed_fact("policies", "", field, line.strip(), line))
+            return facts, {"provider": "fixture", "status": "stop", "usage": {}}
+
+    def request(url):
+        if url.endswith("/robots.txt"):
+            return 404, {}, ""
+        return (200, {"content-type": "text/xml" if url.endswith(".xml") else "text/html"}, pages[url]) if url in pages else (404, {}, "")
+
+    target = ResearchTarget(name="Bei Capelli", website=website, street="300 Roundwood Drive",
+        city="Scarborough", state="ME", zip="04074", website_confirmed=True)
+    result = ResearchEngine(maps=BeiCapelliMaps(), extractor=BeiCapelliExtractor(),
+        web=PublicWeb(request, pause=lambda _: None), cache=ResearchCache()).research(target)
+    extracted = {(fact["entity"], option["value"])
+                 for fact in result["facts"] if fact["area"] == "services" and fact["field"] == "price"
+                 for option in fact["options"]}
+    assert extracted == set(services), extracted
+    assert any(row["url"] == website + "/hair" for row in result["coverage"]["attempts"])
+    assert any(row["url"] == website + "/salon-policies/" for row in result["coverage"]["attempts"])
+    policy_values = {option["value"] for fact in result["facts"] if fact["area"] == "policies"
+                     for option in fact["options"]}
+    assert set(policy_lines) <= policy_values
+    assert "Blow dries are $25." in policy_values
+    assert "Haircuts are $25 for level 1 and $50 for level 2." in policy_values
+    assert "Color is $50 for level 1 and $100 for level 2." in policy_values
+    assert any(row.get("kind") == "targeted_extraction" and row.get("status") == "retried"
+               and row.get("missing_key", "").startswith("policies:")
+               for row in result["coverage"]["attempts"])
 
 
 def test_live_navigation_is_prioritized_over_sitemap_and_archive_posts():
@@ -270,17 +449,38 @@ def test_extraction_provider_contract_and_duplicate_cache():
     http.get.return_value = SimpleNamespace(status_code=200, json=lambda: {"data": {"workspace_id": RESEARCH_WORKSPACE}})
     http.post.return_value = SimpleNamespace(status_code=200, json=lambda: message)
     provider = OpenRouterExtractor(token="synthetic", http=http, cache=ResearchCache())
-    values, receipt = provider.extract(TARGET.model_dump(), "Haircut $50", lambda: None)
+    target_with_anchor = {**TARGET.model_dump(), "_verified_source_branch_anchor": True}
+    values, receipt = provider.extract(target_with_anchor, "Haircut $50", lambda: None)
     assert values == [fact] and receipt["usage"]["input_tokens"] == 20
     assert receipt["usage"]["output_tokens"] == 10 and receipt["model"] == "test/routed-model"
     request = http.post.call_args.kwargs["json"]
     assert request["model"] == RESEARCH_PRESET
     assert request["response_format"]["json_schema"]["strict"] is True
     assert request["messages"][0]["role"] == "system" and "source text only" in request["messages"][0]["content"]
+    assert '"source_text_branch_anchor_verified": true' in request["messages"][1]["content"]
+    assert "_verified_source_branch_anchor" not in request["messages"][1]["content"]
     assert http.post.call_args.args[0] == "https://openrouter.ai/api/v1/chat/completions"
-    assert provider.extract(TARGET.model_dump(), "Haircut $50", lambda: None)[1]["cached"]
+    assert provider.extract(target_with_anchor, "Haircut $50", lambda: None)[1]["cached"]
     http.post.assert_called_once()
     http.get.assert_called_once()
+
+
+def test_interior_image_review_uses_only_public_url_input_and_returns_broad_direction():
+    http = Mock()
+    http.get.return_value = SimpleNamespace(status_code=200, json=lambda: {"data": {"workspace_id": RESEARCH_WORKSPACE}})
+    content = json.dumps({"results": [{"interior": True, "distinctive": True, "people_visible": False,
+        "theme": "nature-inspired salon", "colors": "cream and pale wood", "ambience": "bright and airy"}]})
+    http.post.return_value = SimpleNamespace(status_code=200, json=lambda: {
+        "id": "image-review", "model": "test/vision-model", "usage": {"prompt_tokens": 12, "completion_tokens": 8},
+        "choices": [{"finish_reason": "stop", "message": {"content": content}}]})
+    provider = OpenRouterExtractor(token="synthetic", http=http, cache=ResearchCache())
+    images, receipt = provider.review_interior_images([
+        {"image_url": SITE + "/interior.jpg", "alt": "Salon interior"}], lambda: None)
+    assert images[0]["distinctive"] is True and images[0]["people_visible"] is False
+    assert receipt["image_review"] is True and receipt["cached"] is False
+    payload = http.post.call_args.kwargs["json"]
+    assert payload["messages"][0]["content"][1] == {
+        "type": "image_url", "image_url": {"url": SITE + "/interior.jpg"}}
 
 
 def test_extraction_requires_dedicated_workspace_key(monkeypatch):
