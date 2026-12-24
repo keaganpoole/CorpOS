@@ -127,9 +127,10 @@ export function DemoLifecycle({ children }) {
           <p className={'mt-2 ' + muted}>{pending ? 'Demo reset requested.' : 'View the shared demo and reset history.'}</p>
         </div>
         <Link className={button} to="/locker">Open Locker</Link>
+        {data.in_demo && data.business?.demo_state === 'active' && <Link className={button} to="/demo-report">Preparation report</Link>}
       </div>
     </section>
-    {children}
+    {!data.in_demo && children}
   </>;
   if (data.role !== 'rep') return children;
   return (

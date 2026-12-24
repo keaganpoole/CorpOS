@@ -71,7 +71,7 @@ def build_router(store):
 
     def owner():
         tenant = current_tenant.get()
-        if not tenant or tenant.service or tenant.is_demo:
+        if not tenant or tenant.service:
             raise HTTPException(403, 'Locker owner access required.')
         config = store.table('demo_locker').select('owner_id').limit(1).execute().data or []
         if not config or str(config[0]['owner_id']) != tenant.actor_id:

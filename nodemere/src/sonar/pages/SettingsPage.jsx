@@ -4221,7 +4221,7 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
           <AccountLifecycleSection
             businessName={settings.business_name}
             profile={profile}
-            allowBusinessDeletion={workforce?.tenant?.role === 'OWNER'}
+            allowBusinessDeletion={workforce?.tenant?.role === 'OWNER' && !workforce?.tenant?.is_demo}
             onManageBilling={() => setActiveSection('billing')}
           />
         );
