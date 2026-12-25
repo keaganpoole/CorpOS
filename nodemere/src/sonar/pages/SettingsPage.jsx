@@ -2375,6 +2375,7 @@ const ServicesManager = ({ businessId, ensureBusinessRecord, onBusinessLinked, i
 export const StaffManager = ({ businessId, ensureBusinessRecord, onBusinessLinked, onLoadingChange = null, animateCards = false, isVisible = true, defaultHours, hideIntro = false, hideToolbar = false, cardGridClassName = '', compactCards = false, loaderClassName = '', loadingFallback = null }) => {
   const [staffMembers, setStaffMembers] = useState([]);
   const [businessHours, setBusinessHours] = useState(null);
+  const [salonDemo, setSalonDemo] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -2424,6 +2425,7 @@ export const StaffManager = ({ businessId, ensureBusinessRecord, onBusinessLinke
         api.getStaff(false),
       ]);
       setBusinessHours(businessProfile?.business_hours || null);
+      setSalonDemo(businessProfile?.is_demo === true && /salon/i.test(JSON.stringify(businessProfile.industry)));
       setStaffMembers(staffRows || []);
     } catch (err) {
       console.error("SettingsPage.jsx:event_2096");
@@ -2438,7 +2440,20 @@ export const StaffManager = ({ businessId, ensureBusinessRecord, onBusinessLinke
     && member.is_active !== false
     && hasEnabledScheduleHours(member.escalation_hours)
   ));
-  const escalationLockedByAnotherStaff = Boolean(escalationOwner);
+  const escalationLockedByAnotherStaff = !salonDemo && Boolean(escalationOwner);
+
+  const selectEscalationContact = async (id) => {
+    setSaving(true);
+    setError('');
+    try {
+      await api.updateStaff(id, { escalations: true });
+      await loadStaff();
+    } catch (err) {
+      setError(err.message || 'Could not change the escalation contact.');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const openCreateModal = () => {
     setEditingStaffId(null);
@@ -2592,6 +2607,11 @@ export const StaffManager = ({ businessId, ensureBusinessRecord, onBusinessLinke
 
       const payload = normalizeStaffPayload({ ...form, full_name: fullName }, resolvedBusinessId);
 
+      if (salonDemo) {
+        delete payload.escalation_hours;
+        if (editingStaffId) delete payload.escalations;
+        else payload.escalations = false;
+      }
       if (!editingStaffId) {
         const data = await api.createStaff(payload);
         setStaffMembers((prev) => [data, ...prev]);
@@ -2719,7 +2739,7 @@ export const StaffManager = ({ businessId, ensureBusinessRecord, onBusinessLinke
       return (
         <StaffScheduleBuilder
           value={form.working_hours}
-          escalationsValue={form.escalation_hours}
+          escalationsValue={salonDemo ? null : form.escalation_hours}
           businessHours={businessHours}
           acknowledgements={form.acknowledgements}
           onAcknowledge={acknowledgeStaffWarning}
@@ -2789,6 +2809,22 @@ export const StaffManager = ({ businessId, ensureBusinessRecord, onBusinessLinke
             Add Staff
           </button>
         </div>}
+
+        {salonDemo && !loading && staffMembers.length > 0 && (
+          <label className="flex items-center gap-3 text-sm text-zinc-300">
+            Escalation contact
+            <select
+              className="rounded-xl border border-white/10 bg-zinc-950 px-3 py-2 text-white"
+              value={staffMembers.find((member) => member.escalations === true)?.id || ''}
+              onChange={(event) => selectEscalationContact(event.target.value)}
+              disabled={saving}
+            >
+              <option value="" disabled>Select staff member</option>
+              {staffMembers.filter((member) => member.is_active !== false && hasEnabledScheduleHours(member.working_hours))
+                .map((member) => <option key={member.id} value={member.id}>{member.full_name}</option>)}
+            </select>
+          </label>
+        )}
 
         {loading ? (
           <div className={loaderClassName || 'flex min-h-[260px] items-center justify-center pb-20'}>
@@ -3016,7 +3052,7 @@ export const StaffManager = ({ businessId, ensureBusinessRecord, onBusinessLinke
                   dense
                   maxWidthClass="max-w-[660px]"
                   title="Staff schedule help"
-                  intro="Set this staff member's appointment availability and escalation hours. These can differ from the business-wide schedule."
+                  intro={salonDemo ? 'The selected escalation contact follows their working hours.' : "Set this staff member's appointment availability and escalation hours. These can differ from the business-wide schedule."}
                   points={[
                     { title: 'Staff Availability.', body: 'Use this track to set when this staff member is available for appointments. Your receptionist will only offer times within these hours.', color: getStaffScheduleLayerTypes(staffScheduleColorblindMode).find((layer) => layer.id === 'staff')?.color },
                     { title: 'Escalations.', body: 'Sets when you’re available to take over calls that need human assistance or can’t be handled by the AI.', color: getStaffScheduleLayerTypes(staffScheduleColorblindMode).find((layer) => layer.id === 'escalations')?.color },

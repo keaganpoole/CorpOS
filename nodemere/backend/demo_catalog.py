@@ -158,7 +158,7 @@ def build_catalog(report, review, previous_fiction=()):
         if field in profile:
             profile[field] = display(profile[field], state=field == "state")
     profile.update(address=display(identity.get("street")),
-                   industry=dict(industry="Beauty & Wellness", sub_industry=identity.get("subindustry") or identity.get("industry"),
+                   industry=dict(industry="Beauty & Wellness", sub_industry=identity.get("subindustry") or identity.get("industry") or "Salon",
                                  appointment_settings={}),
                    business_timezone=identity.get("timezone") or fallback("timezone", "America/New_York", "identity", "timezone"),
                    about_us=text("about"), policies=text("policies"), faq=text("faqs"))

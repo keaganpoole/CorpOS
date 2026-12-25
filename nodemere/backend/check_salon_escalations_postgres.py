@@ -3,8 +3,6 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from uuid import uuid4
 
-from psycopg2.errors import UniqueViolation
-
 from .check_demo_postgres import run
 
 
@@ -28,13 +26,16 @@ def exercise(cur, scalar, rejected, act, owner, rep, viewer, connect):
             with db, db.cursor() as tx:
                 tx.execute("update staff set escalations=true where id=%s", (member,))
             return True
-        except UniqueViolation:
-            return False
         finally:
             db.close()
 
+    enable(ids[0])
+    enable(ids[1])
+    assert scalar("select escalations from staff where id=%s", (ids[1],))
+    assert not scalar("select escalations from staff where id=%s", (ids[0],))
+    assert scalar("select escalation_hours='{}'::jsonb from staff where id=%s", (ids[0],))
     with ThreadPoolExecutor(4) as pool:
-        assert sum(pool.map(enable, ids)) == 1
+        assert sum(pool.map(enable, ids)) == 4
     assert scalar("select count(*) from staff where business_id=1 and escalations") == 1
     cur.execute("""update staff set working_hours='{"Tuesday":{"enabled":true}}'
                    where business_id=1 and escalations""")
@@ -44,7 +45,7 @@ def exercise(cur, scalar, rejected, act, owner, rep, viewer, connect):
     cur.execute("""insert into staff(business_id,escalations,escalation_hours)
                    values (2,true,'{}'),(2,true,'{}')""")
     assert scalar("select count(*) from staff where business_id=2 and escalations") == 2
-    print("PASS: concurrent salon edits, schedule mirroring, inactive owner and regular tenant isolation")
+    print("PASS: single-choice switching, concurrent salon edits, schedule mirroring, inactive owner and regular tenant isolation")
 
 
 if __name__ == "__main__":

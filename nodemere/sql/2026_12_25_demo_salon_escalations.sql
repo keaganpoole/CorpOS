@@ -1,56 +1,20 @@
 begin;
--- The generation-scoped owner row serializes conflicting writes across API workers.
-create table if not exists nodemere_private.salon_escalations (
-  business_id bigint primary key references public.businesses(id) on delete cascade,
-  generation bigint not null,
-  staff_id uuid references public.staff(id) on delete set null deferrable initially deferred
-);
-revoke all on nodemere_private.salon_escalations from public,anon,authenticated,service_role;
-
--- Register previously prepared salon demos with a single explicit owner.
-insert into nodemere_private.salon_escalations(business_id,generation,staff_id)
-select b.id,b.demo_generation,
-       (array_agg(s.id) filter (where s.is_active is not false))[1]
-from public.businesses b left join public.staff s on s.business_id=b.id and s.escalations is true
-where b.is_demo and b.demo_state='active'
-  and lower(b.industry::text) like '%salon%'
-group by b.id,b.demo_generation
-on conflict (business_id) do nothing;
-
--- A conflicting legacy roster needs human review before the guard is installed.
-do $$
-begin
-  if exists (select 1 from nodemere_private.salon_escalations e
-    join public.businesses b on b.id=e.business_id and b.demo_generation=e.generation and b.is_demo
-    join public.staff s on s.business_id=b.id and s.escalations is true
-    group by e.business_id having count(*) > 1) then
-    raise exception 'Resolve conflicting salon escalation contacts before rollout';
-  end if;
-end $$;
-
+-- Serialize selections on the existing salon business, then switch the staff flags.
 create or replace function nodemere_private.guard_salon_escalations()
 returns trigger language plpgsql security definer set search_path='' as $$
-declare
-  current_generation bigint;
 begin
-  select b.demo_generation into current_generation
-    from public.businesses b join nodemere_private.salon_escalations e
-      on e.business_id=b.id and e.generation=b.demo_generation
-    where b.id=new.business_id and b.is_demo;
+  perform 1 from public.businesses
+    where id=new.business_id and is_demo and lower(industry::text) like '%salon%'
+    for no key update;
   if not found then return new; end if;
+
   if new.escalations is true and new.is_active is not false then
-    update nodemere_private.salon_escalations set staff_id=new.id
-      where business_id=new.business_id and generation=current_generation
-        and (staff_id is null or staff_id=new.id);
-    if not found then
-      raise exception using errcode='23505', message='Another salon staff member already handles escalations';
-    end if;
+    update public.staff set escalations=false, escalation_hours='{}'::jsonb
+      where business_id=new.business_id and id<>new.id and escalations is true;
     new.escalation_hours := new.working_hours;
   else
     new.escalations := false;
     new.escalation_hours := '{}'::jsonb;
-    update nodemere_private.salon_escalations set staff_id=null
-      where business_id=new.business_id and generation=current_generation and staff_id=new.id;
   end if;
   return new;
 end $$;
@@ -58,15 +22,6 @@ revoke all on function nodemere_private.guard_salon_escalations() from public,an
 drop trigger if exists salon_escalations on public.staff;
 create trigger salon_escalations before insert or update of escalations,escalation_hours,working_hours,is_active
   on public.staff for each row execute function nodemere_private.guard_salon_escalations();
-
--- Apply the guard to existing salon rows with stale schedules or implicit flags.
-update public.staff s set escalations=coalesce(s.id=e.staff_id,false)
-from nodemere_private.salon_escalations e join public.businesses b
-  on b.id=e.business_id and b.demo_generation=e.generation and b.is_demo
-where s.business_id=e.business_id and (
-  s.escalations is distinct from coalesce(s.id=e.staff_id,false) or
-  s.escalation_hours is distinct from case when s.id=e.staff_id then s.working_hours else '{}'::jsonb end
-);
 
 create or replace function nodemere_private.load_salon(b public.businesses, plan jsonb) returns void
 language plpgsql security invoker set search_path='' as $$
@@ -93,9 +48,6 @@ begin
       where escalations is true) <> 1 then
     raise exception 'Choose exactly one salon escalation contact';
   end if;
-  insert into nodemere_private.salon_escalations(business_id,generation)
-    values (b.id,b.demo_generation)
-    on conflict (business_id) do update set generation=excluded.generation,staff_id=null;
   insert into public.staff(id,business_id,full_name,first_name,last_name,role,staff_type,knowledge,working_hours,escalation_hours,acknowledgements,is_active,escalations)
     select id,b.id,full_name,first_name,last_name,role,'team_member',knowledge,working_hours,escalation_hours,acknowledgements,true,coalesce(escalations,false)
     from jsonb_populate_recordset(null::public.staff,plan->'staff');
