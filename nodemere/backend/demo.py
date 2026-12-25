@@ -60,6 +60,31 @@ def destination(channel):
     return value
 
 
+def contact_destination(store, business_id, generation, channel):
+    """Only use the encrypted confirmation from this prepared generation."""
+    from .audit import StampedQuery
+    from .envelope import Envelope, is_encrypted
+    from .authorization import ScopedClient
+
+    tenant = current_tenant.get()
+    if tenant and (not tenant.is_demo or str(tenant.business_id) != str(business_id)
+                   or tenant.demo_generation != generation):
+        raise HTTPException(409, "This demo session has ended.")
+    if isinstance(store, ScopedClient):
+        store = store.raw
+    try:
+        result = StampedQuery(store.rpc("nodemere_demo_contact_route", {
+            "workspace": business_id, "epoch": generation,
+        })).execute().data
+        if not result or not is_encrypted(result.get("contact_details")):
+            raise ValueError()
+        details = Envelope(store.database).decode(result["contact_details"], business_id=business_id,
+            resource="demo_preparations", record_id=result["id"], field="contact_details")
+        return details["phone" if channel == "call" else "email"]
+    except Exception:
+        raise HTTPException(503, "Confirmed demo contact details are unavailable.") from None
+
+
 def guard_route(tenant, path, method):
     if not getattr(tenant, "is_demo", False):
         return

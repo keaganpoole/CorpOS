@@ -206,20 +206,20 @@ const InlineNotes = ({ value, onSave }) => {
   return <>
     <button type="button" onClick={(event) => { event.stopPropagation(); setOpen(true); }}
       title={value || 'Add notes'}
-      className="block w-full whitespace-pre-wrap text-left text-[11px] leading-4 text-zinc-400 line-clamp-2 hover:text-zinc-200">
+      className="block h-4 w-full truncate text-left text-[11px] leading-4 text-zinc-400 hover:text-zinc-200">
       {value || <span className="text-zinc-700">Add notes</span>}
     </button>
     {open && createPortal(
       <div className="fixed inset-0 z-[320] flex items-center justify-center bg-black/70 p-4" onClick={close}>
         <section role="dialog" aria-modal="true" aria-labelledby="people-notes-title"
-          className="w-full max-w-xl rounded-2xl border border-white/10 bg-[#101012] p-5 shadow-2xl"
+          className="w-full max-w-xl rounded-2xl border border-white/[0.06] bg-[#0d0d0f] p-5 shadow-[0_40px_80px_rgba(0,0,0,0.9)]"
           onClick={(event) => event.stopPropagation()}>
           <h2 id="people-notes-title" className="mb-3 text-sm font-semibold text-white">Notes</h2>
           <textarea autoFocus rows={8} value={draft} onChange={(event) => setDraft(event.target.value)}
-            className="w-full resize-y rounded-xl border border-white/10 bg-white/[0.035] p-3 text-sm leading-6 text-zinc-200 outline-none focus:border-white/20" />
+            className="w-full resize-y rounded-xl border border-white/[0.06] bg-black/40 p-3 text-sm leading-[22px] text-white outline-none focus:border-white/[0.18]" />
           <div className="mt-4 flex justify-end gap-2">
-            <button type="button" onClick={close} className="rounded-lg px-3 py-2 text-xs text-zinc-400 hover:text-white">Cancel</button>
-            <button type="button" onClick={save} className="rounded-lg border border-white/10 bg-white/[0.08] px-3 py-2 text-xs font-semibold text-white hover:bg-white/[0.12]">Save notes</button>
+            <button type="button" onClick={close} className="rounded-lg border border-white/[0.06] bg-white/[0.03] px-3 py-2 text-xs text-zinc-500 hover:text-white">Cancel</button>
+            <button type="button" onClick={save} className="rounded-lg bg-white px-3 py-2 text-xs font-semibold text-black hover:bg-zinc-200">Save notes</button>
           </div>
         </section>
       </div>, document.body,

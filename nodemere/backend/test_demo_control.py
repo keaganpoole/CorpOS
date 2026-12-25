@@ -132,6 +132,7 @@ def test_context_claim_and_knowledge_generation_fence():
 @pytest.mark.parametrize("address", ["", "x@example.org,y@example.org", "demo@example.org"])
 def test_document_envelope(monkeypatch, address, kind):
     monkeypatch.setenv("NODEMERE_DEMO_EMAIL", address)
+    monkeypatch.setattr(demo, "contact_destination", lambda *args: demo.destination("email"))
     with tenant_scope(REP), patch.object(main, "_business_name_for_secure_link", return_value="Salon"), patch.object(
         main, "_customer_email_for_secure_link", return_value="customer@example.org"
     ), patch.object(main, "send_secure_link_email", return_value={"sent": True}) as send:
@@ -156,6 +157,7 @@ def test_outbound_envelope(monkeypatch, origin, mode):
     monkeypatch.setenv("ELEVENLABS_AGENT_ID_OUTBOUND", "synthetic-agent")
     monkeypatch.setenv("ELEVENLABS_API_KEY", "synthetic-key")
     monkeypatch.setenv("NODEMERE_DEMO_LINE", "" if mode == "missing" else "+16125550144")
+    monkeypatch.setattr(demo, "contact_destination", lambda *args: demo.destination("call"))
     monkeypatch.setattr(executor, "_find_elevenlabs_phone_number_id_for_business", lambda _: "caller")
     monkeypatch.setattr(executor, "_add_person_custom_dynamic_variables", lambda *_: None)
     monkeypatch.setattr(executor, "_get_receptionist_personality_type", lambda _: "")
@@ -250,7 +252,7 @@ def test_account_rows_are_scoped_and_stamped():
 
 
 def test_provider_error_is_not_reported_as_sent():
-    with tenant_scope(REP), patch.dict("os.environ", NODEMERE_DEMO_EMAIL="demo@example.org"), patch.object(
+    with tenant_scope(REP), patch.object(demo, "contact_destination", return_value="demo@example.org"), patch.object(
         main, "_business_name_for_secure_link", return_value="Salon"
     ), patch.object(main, "_customer_email_for_secure_link", return_value="customer@example.org"), patch.object(
         main, "send_secure_link_email", side_effect=main.requests.Timeout
@@ -343,3 +345,11 @@ def test_demo_inbound_override_never_inherits_shared_attachments(snapshot):
         assert override["agent"]["prompt"]["knowledge_base"] == (snapshot[1] if snapshot else [])
         token = result["dynamic_variables"]["secret__nodemere_context"]
         assert verify_internal_context(main.internal_tool_secret, token)["demo_generation"] == 7
+
+
+def test_shared_demo_phone_cannot_match_an_arbitrary_person():
+    db = FakeDatabase()
+    db.rows["people"] = [dict(id=i, business_id=1, phone="+12075550199") for i in (1, 2)]
+    with patch.object(main, "supabase", db), tenant_scope(REP):
+        assert main.lookup_person_record(business_id="1", phone_number="2075550199") is None
+        assert main.lookup_person_record(business_id="1", person_id="2", phone_number="2075550199")["id"] == 2

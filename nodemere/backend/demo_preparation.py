@@ -5,7 +5,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from .audit import StampedQuery
 from .authorization import current_tenant, tenant_scope
@@ -45,15 +45,19 @@ class Apply(Cursor):
     confirm: Literal[True]
 
 
-class DemoContactPhone(BaseModel):
+class DemoContactDetails(BaseModel):
     model_config = ConfigDict(extra="forbid")
     phone: str = Field(min_length=8, max_length=32)
+    email: EmailStr
+    generation: int = Field(gt=0)
 
 
 def normalize_demo_phone(value):
     phone = re.sub(r"[\s().-]", "", str(value or ""))
+    if re.fullmatch(r"[0-9]{10}", phone):
+        return "+1" + phone
     if not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
-        raise HTTPException(422, "Enter a valid phone number in international format, such as +12075550123.")
+        raise HTTPException(422, "Enter a 10-digit phone number, such as (207) 555-0123.")
     return phone
 
 
@@ -73,23 +77,54 @@ def prepared_demo_people(store, user):
             or int(business[0].get("demo_generation") or -1) != int(user.demo_generation)
             or business[0].get("demo_state") != "active"):
         return None, []
-    people = (store.table("people").select("id,phone").eq("business_id", user.business_id)
+    # Read only the binding and concurrency metadata, without decrypting People.
+    people = (store.database.table("people").select("id,business_id,encryption_record_id,security_revision")
+              .eq("business_id", user.business_id)
               .limit(201).execute().data or [])
     if len(people) != 200 or any(row.get("id") is None for row in people):
         raise HTTPException(409, "The prepared demo People list changed. Check demo readiness before retrying.")
     return job, people
 
 
-def demo_destination_state(store, user, op):
+def assigned_demo_line(store, user):
+    rows = (store.table("purchased_numbers").select("phone_number")
+            .eq("business_id", user.business_id).eq("kind", "assigned_line")
+            .eq("is_active", True).eq("status", "active").limit(2).execute().data or [])
+    return rows[0]["phone_number"] if len(rows) == 1 else None
+
+
+def save_demo_contacts(store, user, job, people, details):
+    """One transaction for the complete roster and the generation's encrypted confirmation."""
+    if "contact_details" not in job:
+        raise HTTPException(409, "Demo contact details require the database update before saving.")
+    engine = Envelope(store.database)
+    context = dict(business_id=user.business_id, resource="demo_preparations",
+                   record_id=job["id"], field="contact_details")
+    if job.get("contact_details"):
+        if not is_encrypted(job["contact_details"]) or engine.decode(job["contact_details"], **context) != details:
+            raise HTTPException(409, "Demo contact details are already confirmed. Refresh the dashboard.")
+        return 0
+    changes = []
+    for row in people:
+        if row["business_id"] != user.business_id or not row.get("encryption_record_id"):
+            raise HTTPException(409, "The prepared demo People list changed.")
+        encoded = store.encode("people", details, existing=row, engine=engine)
+        changes.append(dict(id=row["id"], binding=row["encryption_record_id"],
+                            revision=row["security_revision"], **encoded))
+    args = dict(actor_id=user.actor_id, workspace=user.business_id, epoch=user.demo_generation,
+                preparation=job["id"], contacts=changes, sealed=engine.encode(details, json_column=True, **context))
     try:
-        result = StampedQuery(store.rpc("nodemere_demo_outbound_destination", {
-            "actor_id": user.actor_id, "workspace": user.business_id,
-            "epoch": user.demo_generation, "op": op,
-        })).execute().data
-    except Exception:
-        raise HTTPException(503, "Demo destination status is unavailable. Check readiness before retrying.") from None
-    if not result or result.get("enabled") is not True:
-        raise HTTPException(409, "The prepared demo stage changed. Check readiness before continuing.")
+        result = StampedQuery(store.rpc("nodemere_save_demo_contacts", args)).execute().data
+    except Exception as exc:
+        code = getattr(exc, "code", None)
+        if code == "42P10":
+            raise HTTPException(409, "The demo contact update needs a database correction. No contacts were changed.") from None
+        if code == "P0001":
+            raise HTTPException(409, "The demo or its People list changed. Refresh before saving again.") from None
+        logging.warning("Demo contact batch failed (%s)", code if re.fullmatch(r"[A-Z0-9]{5}", str(code)) else "unconfirmed")
+        raise HTTPException(503, "Could not confirm the save. Check demo contact details before retrying.") from None
+    if result != len(people):
+        raise HTTPException(409, "The demo changed. Refresh contact details before retrying.")
     return result
 
 
@@ -282,26 +317,21 @@ def build_router(store):
         job, people = prepared_demo_people(store, user)
         if not job:
             return {"enabled": False, "complete": False}
-        return demo_destination_state(store, user, "read")
+        return {"enabled": True, "complete": is_encrypted(job.get("contact_details")),
+                "generation": user.demo_generation, "inbound_phone": assigned_demo_line(store, user)}
 
     @router.post("/outbound-destination")
-    def save_outbound_destination(command: DemoContactPhone, response: Response):
+    def save_outbound_destination(command: DemoContactDetails, response: Response):
         response.headers["Cache-Control"] = "private, no-store"
         user = session()
-        phone = normalize_demo_phone(command.phone)
+        if command.generation != user.demo_generation:
+            raise HTTPException(409, "This demo session has changed. Refresh before saving.")
+        details = {"phone": normalize_demo_phone(command.phone), "email": str(command.email)}
         job, people = prepared_demo_people(store, user)
         if not job:
             raise HTTPException(409, "The prepared demo stage is unavailable. Check readiness before continuing.")
-        # ID-only target list from this generation: no phone matching, merging, or cross-tenant lookup.
-        ids = [row["id"] for row in people]
-        result = (store.table("people").update({"phone": phone})
-                  .eq("business_id", user.business_id).in_("id", ids).execute())
-        if len(result.data or []) != len(ids):
-            raise HTTPException(409, "The demo destination update was incomplete. Refresh and retry safely.")
-        marker = demo_destination_state(store, user, "save")
-        if not marker.get("complete"):
-            raise HTTPException(409, "The demo destination was updated but its generation marker could not be verified. Refresh and retry.")
-        return {"enabled": True, "complete": True, "updated": len(result.data)}
+        updated = save_demo_contacts(store, user, job, people, details)
+        return {"enabled": True, "complete": True, "updated": updated}
 
     @router.post("/research")
     def research(command: Start, tasks: BackgroundTasks):

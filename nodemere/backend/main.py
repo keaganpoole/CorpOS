@@ -4563,9 +4563,9 @@ def lookup_person_record(
         elif user_id:
             query = query.eq("user_id", str(user_id))
         rows = query.limit(500).execute().data or []
-        for row in rows:
-            if set(build_phone_match_values(row.get("phone"))) & match_values:
-                return row
+        matches = [row for row in rows if set(build_phone_match_values(row.get("phone"))) & match_values]
+        if matches and (not demo.in_demo() or len(matches) == 1):
+            return matches[0]
     except Exception as exc:
         logging.warning('main.lookup_person_record.event_3710')
     return None
@@ -7494,7 +7494,9 @@ def deliver_existing_secure_link_by_email(
     recipient_email = _customer_email_for_secure_link(context)
     if demo.in_demo():
         try:
-            recipient_email = demo.destination("email")
+            tenant = current_tenant.get()
+            recipient_email = demo.contact_destination(
+                supabase_admin, context.get("business_id"), tenant.demo_generation, "email")
         except HTTPException:
             return _secure_link_delivery_failure(request_result=request_result,
                 code="demo_email_unavailable", message="The demo inbox is not configured.")

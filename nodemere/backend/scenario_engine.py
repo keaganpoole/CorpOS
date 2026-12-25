@@ -2117,7 +2117,8 @@ class ScenarioActionExecutor:
                 knowledge_snapshot = cached_business_knowledge(demo.knowledge_key(business), agent_id)
                 if not knowledge_snapshot or not knowledge_snapshot[1]:
                     return {"success": False, "error": "Demo knowledge is not ready."}
-                to_number = demo.destination("call")
+                to_number = demo.contact_destination(
+                    self.supabase, business["id"], business["demo_generation"], "call")
             if knowledge_snapshot:
                 _knowledge_branch_id, knowledge_override = knowledge_snapshot
                 override = conversation_initiation_client_data.setdefault("conversation_config_override", {})
