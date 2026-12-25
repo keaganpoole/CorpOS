@@ -35,7 +35,8 @@ def prepared(monkeypatch):
     store.lost_response = False
 
     def rpc(name, args):
-        assert name == "nodemere_save_demo_contacts"
+        assert name == "nodemere_update_demo_contacts"
+        assert args["expected"] == job["contact_details"]
         assert args["workspace"] == 22 and args["epoch"] == 3 and args["preparation"] == job["id"]
         assert len(args["contacts"]) == 200
         store.calls += 1
@@ -66,7 +67,10 @@ def test_contact_details_save_once_for_all_people(prepared, phone):
     assert all(row["phone"].endswith(":+12075550199") and row["email"].endswith(":rep@example.org")
                and row["notes"] == "preserve" for row in people)
     assert len({row["phone"] for row in people}) == 200
-    assert client.get(PATH).json()["complete"]
+    saved = client.get(PATH)
+    assert saved.headers["Cache-Control"] == "private, no-store"
+    assert saved.json()["complete"]
+    assert saved.json()["phone"] == "+12075550199" and saved.json()["email"] == DETAILS["email"]
     assert client.post(PATH, json=DETAILS).json()["updated"] == 0
     assert store.calls == 1
 
@@ -84,7 +88,10 @@ def test_retry_after_lost_response_does_not_repeat_writes(prepared):
     client, store, job, people = prepared
     store.lost_response = True
     assert client.post(PATH, json=DETAILS).status_code == 503
-    assert client.get(PATH).json()["complete"]
+    saved = client.get(PATH)
+    assert saved.headers["Cache-Control"] == "private, no-store"
+    assert saved.json()["complete"]
+    assert saved.json()["phone"] == "+12075550199" and saved.json()["email"] == DETAILS["email"]
     assert client.post(PATH, json=DETAILS).json()["updated"] == 0
     assert client.post(PATH, json=dict(DETAILS, email="other@example.org")).status_code == 409
     assert store.calls == 1
@@ -112,3 +119,35 @@ def test_missing_database_update_fails_before_any_write(prepared):
     assert client.get(PATH).json()["complete"] is False
     assert client.post(PATH, json=DETAILS).status_code == 409
     assert store.calls == 0
+
+
+def test_unauthorized_rep_cannot_view_prepared_destinations(prepared, monkeypatch):
+    client, store, job, people = prepared
+    monkeypatch.setattr(demo_preparation, "prepared_demo_people", lambda *_: (None, []))
+    assert client.get(PATH).json() == {"enabled": False, "complete": False}
+    assert client.post(PATH, json=DETAILS).status_code == 409
+    assert store.calls == 0
+
+
+def test_private_contact_validation_does_not_echo_values(prepared):
+    client, store, job, people = prepared
+    response = client.post("/api/demo/preparation/contacts", json={
+        "revision": str(uuid4()), "phone": "2075550199", "email": "invalid-private-address"})
+    assert response.status_code == 422
+    assert "invalid-private-address" not in response.text and "2075550199" not in response.text
+
+
+def test_second_save_uses_encrypted_version_and_rejects_stale_edits(prepared):
+    client, store, job, people = prepared
+    assert client.post(PATH, json=DETAILS).status_code == 200
+    version = client.get(PATH).json()["contact_version"]
+    replacement = dict(DETAILS, phone="2075550123", email="next@example.org", contact_version=version)
+    assert client.post(PATH, json=replacement).json()["updated"] == 200
+    saved = client.get(PATH).json()
+    assert saved["contact_version"] != version
+    assert (saved["phone"], saved["email"]) == ("+12075550123", "next@example.org")
+    assert all(row["phone"].endswith(":+12075550123") and row["email"].endswith(":next@example.org")
+               for row in people)
+    assert client.post(PATH, json=replacement).json()["updated"] == 0
+    assert client.post(PATH, json=dict(DETAILS, contact_version=version)).status_code == 409
+    assert store.calls == 2

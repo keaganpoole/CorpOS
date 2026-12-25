@@ -55,6 +55,10 @@ def extend(cur):
 
 def exercise(cur, scalar, rejected, act, owner, rep, viewer, connect):
     extend(cur)
+    root = Path(__file__).parents[1] / "sql"
+    for name in ("2026_12_24_demo_outbound_destination", "2026_12_25_demo_contact_details",
+                 "2026_12_25_demo_contact_argument", "2026_12_25_demo_preparation_contacts"):
+        cur.execute((root / (name + ".sql")).read_text(encoding="utf8"))
     for role in ("anon", "authenticated"):
         rejected(role, f"select nodemere_prepare_demo('{rep}',1,2,'check')")
         rejected(role, "select * from nodemere_private.demo_preparations")
@@ -82,6 +86,15 @@ def exercise(cur, scalar, rejected, act, owner, rep, viewer, connect):
                 key = dict(args["candidate"], active=True)
                 self.rows["business_data_keys"].append(key)
                 return SimpleNamespace(execute=lambda: SimpleNamespace(data=key))
+            if name == "nodemere_set_demo_contacts":
+                def confirm():
+                    with connect() as db, db.cursor() as cursor:
+                        cursor.execute("set role service_role")
+                        cursor.execute("select nodemere_set_demo_contacts(%s,%s,%s,%s,%s)",
+                                       (args["actor_id"], args["workspace"], args["epoch"],
+                                        args["token"], Json(args["sealed"])))
+                        return SimpleNamespace(data=cursor.fetchone()[0])
+                return SimpleNamespace(execute=confirm)
             assert name == "nodemere_prepare_demo"
 
             def execute():
@@ -121,6 +134,14 @@ def exercise(cur, scalar, rejected, act, owner, rep, viewer, connect):
         assert response.status_code == status, response.text[:350]
         return response.json()
 
+    def confirm_contacts(job):
+        details = dict(phone="(207) 555-0123", email="rep@example.org")
+        confirmed = post("contacts", job, **details)
+        assert confirmed["contact_details_ready"] and confirmed["revision"] == job["revision"]
+        assert not any(value in str(confirmed) for value in details.values())
+        assert post("contacts", job, **details) == confirmed
+        return confirmed
+
     report = sample_report()
     with patch.dict(os.environ, NODEMERE_KEK_RING=json.dumps({"test": b64(secrets.token_bytes(32))}),
                     NODEMERE_ACTIVE_KEK="test"), patch("backend.demo_preparation.ResearchEngine") as engine, \
@@ -135,6 +156,10 @@ def exercise(cur, scalar, rejected, act, owner, rep, viewer, connect):
         post("research", competing, 409, target=TARGET)
         post("apply", ready, 409, confirm=True)
         assert not lookup.called
+        post("research", ready, 409, target=TARGET)
+        post("contacts", ready, 422, phone="2075550123")
+        assert not lookup.called
+        ready = confirm_contacts(ready)
         running = post("research", ready, target=TARGET)
         assert running["stage"] == "researching"
         assert not scalar("select nodemere_prepare_demo(%s,1,2,'check')", (viewer,))
@@ -192,7 +217,14 @@ def exercise(cur, scalar, rejected, act, owner, rep, viewer, connect):
         assert not scalar("select count(*) from call_logs where business_id=1 and (has_audio or demo_generation<>2 or source<>'demo')")
         assert not scalar("select count(*) from call_logs c join appointments a on c.appointment_id=a.id where c.person_id<>a.person_id")
         person = scalar("select to_jsonb(p) from people p where business_id=1 limit 1")
-        assert person["first_name"].startswith("ndmenc:") and store.decode("people", person)["email"].endswith(".invalid")
+        assert person["first_name"].startswith("ndmenc:")
+        assert scalar("select count(*) from people where business_id=1 and left(phone,10)='ndmenc:v1:' and left(email,10)='ndmenc:v1:'") == 200
+        cur.execute("select to_jsonb(p) from people p where business_id=1")
+        for (row,) in cur.fetchall():
+            decoded = store.decode("people", row)
+            assert (decoded["phone"], decoded["email"]) == ("+12075550123", "rep@example.org")
+        assert not any("rep@example.org" in str(call) or "2075550123" in str(call) for call in lookup.call_args_list)
+        assert scalar("select contact_details is not null from nodemere_private.demo_preparations where business_id=1")
         call = scalar("select to_jsonb(c) from call_logs c where business_id=1 limit 1")
         assert store.decode("call_logs", call)["transcript_jsonb"][0]["role"] == "agent"
         assert act(owner, "reset", 2) == "completed"
@@ -203,7 +235,7 @@ def exercise(cur, scalar, rejected, act, owner, rep, viewer, connect):
         # Simulate a process loss between claim and research completion.
         tenant = Tenant(rep, 1, rep, is_demo=True, demo_generation=3)
         with patch("backend.demo_preparation.research_worker"):
-            abandoned = post("research", post("readiness"), target=TARGET)
+            abandoned = post("research", confirm_contacts(post("readiness")), target=TARGET)
             post("research", abandoned, 409, target=TARGET)
             cur.execute("update nodemere_private.demo_preparations set changed_at=now()-interval '21 minutes'")
             assert post("readiness")["retryable"]
@@ -216,7 +248,7 @@ def exercise(cur, scalar, rejected, act, owner, rep, viewer, connect):
         raw.rows["businesses"][0]["demo_generation"] = 4
         lookup.side_effect = [dict(report, status="partial", candidates=[{"match": "verified"}],
                                    questions=[{"kind": "identity", "message": "Official website?"}])]
-        post("research", post("readiness"), target=TARGET)
+        post("research", confirm_contacts(post("readiness")), target=TARGET)
         identity = post("readiness")
         assert post("inspect", identity)["can_use_listing"]
         before = lookup.call_count

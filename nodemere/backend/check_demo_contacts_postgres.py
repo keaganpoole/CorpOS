@@ -58,7 +58,26 @@ def exercise(cur, scalar, rejected, act, owner, rep, viewer, connect):
         pass
     else:
         raise AssertionError("Replay rewrote data")
-    print("PASS: stale generation, duplicate IDs, revision conflict, rollback, confirmation and replay")
+    cur.execute((root / "2026_12_25_demo_contact_edits.sql").read_text())
+    replacement = [dict(record, phone="ndmenc:v1:new-phone", email="ndmenc:v1:new-email") for record in batch]
+    updated = Json({"_nodemere_envelope": {"test": "second"}})
+    def edit(rows, expected):
+        return scalar("select nodemere_update_demo_contacts(%s,1,2,%s,%s,%s,%s)",
+                      (rep, prep, Json(rows), updated, expected))
+
+    for rows, expected in ((replacement, None), (replacement[:-1] + [dict(replacement[-1], revision=1)], sealed)):
+        try:
+            edit(rows, expected)
+        except Error:
+            pass
+        else:
+            raise AssertionError("Stale or partial edit succeeded")
+        assert scalar("select count(*) from people where business_id=1 and phone='ndmenc:v1:phone' and email='ndmenc:v1:email'") == 200
+        assert scalar("select nodemere_demo_contact_route(1,2)")["contact_details"] == sealed.adapted
+    assert edit(replacement, sealed) == 200
+    assert scalar("select count(*) from people where business_id=1 and phone='ndmenc:v1:new-phone' and email='ndmenc:v1:new-email'") == 200
+    assert scalar("select nodemere_demo_contact_route(1,2)")["contact_details"] == updated.adapted
+    print("PASS: stale generation, duplicate IDs, revision conflict, rollback, confirmation, replay and second save")
 
 
 if __name__ == "__main__":

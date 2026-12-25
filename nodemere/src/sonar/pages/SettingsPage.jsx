@@ -1,5 +1,5 @@
 import { useDemoRestriction } from '../lib/demoRestriction';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import useDashboardViewport from '../hooks/useDashboardViewport';
 import ResponsiveDialog from '../components/ResponsiveDialog';
 import MobileSchedule from '../components/MobileSchedule';
@@ -3753,6 +3753,101 @@ const BillingSettings = ({ profile }) => {
   );
 };
 
+const DemoContactSettings = ({ generation }) => {
+  const [details, setDetails] = useState(null);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState('');
+
+  const load = useCallback(async () => {
+    setError('');
+    try {
+      const result = await api.getDemoOutboundDestination();
+      if (!result?.enabled || result.generation !== generation) {
+        setDetails(null);
+        setError('Contact details are available to the rep who prepared this demo.');
+        return;
+      }
+      setDetails(result);
+      return result;
+    } catch {
+      setDetails(null);
+      setError('Could not verify demo contact details. Refresh Settings to try again.');
+    }
+  }, [generation]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const save = async (event) => {
+    event.preventDefault();
+    if (saving) return;
+    const fields = new FormData(event.currentTarget);
+    const number = fields.get('phone').trim();
+    const email = fields.get('email').trim();
+    const normalize = (value) => value.replace(/[\s().-]/g, '').replace(/^\+1(?=\d{10}$)/, '');
+    setError('');
+    setFeedback('');
+    if (details.complete && normalize(number) === normalize(details.phone) && email === details.email) {
+      setFeedback('Contact details are already up to date.');
+      return;
+    }
+    setSaving(true);
+    try {
+      await api.saveDemoOutboundDestination({
+        phone: number, email, generation, contact_version: details.contact_version ?? null,
+      });
+      const saved = await load();
+      if (saved?.complete && normalize(saved.phone) === normalize(number) && saved.email === email) {
+        setFeedback('Demo contact details saved.');
+      } else if (saved) {
+        setError('The saved contact details changed. Review the current values before trying again.');
+      }
+    } catch (err) {
+      if (err?.status === 503 || err?.message?.includes('Request timed out')) {
+        const saved = await load();
+        if (saved?.complete && normalize(saved.phone) === normalize(number) && saved.email === email) {
+          setFeedback('Demo contact details saved.');
+        } else if (saved) {
+          setError('The save was not confirmed. Review the current values before trying again.');
+        }
+      } else {
+        setError(err?.status === 422 ? 'Check the phone number and email address.'
+          : err?.status === 409 ? err.message : 'Could not save demo contact details. Try again.');
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!details) return <p role="status" className="text-sm text-zinc-400">{error || 'Checking demo contact details…'}</p>;
+  const phone = details.phone?.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, '($1) $2-$3');
+  const fieldClass = 'w-full rounded-2xl border border-white/[0.08] bg-white/[0.035] px-4 py-3 text-sm text-white placeholder:text-zinc-700';
+  return (
+    <form key={details.contact_version || 'missing'} onSubmit={save}
+      onChange={() => { setError(''); setFeedback(''); }} className="max-w-xl space-y-4">
+      <label className="block space-y-2 text-sm text-zinc-400">
+        <span>Inbound calls</span>
+        <input readOnly value={details.inbound_phone || 'No assigned number'} className={fieldClass} />
+      </label>
+      <label className="block space-y-2 text-sm text-zinc-400">
+        <span>Outbound calls</span>
+        <input type="tel" name="phone" disabled={saving} required placeholder="(207) 555-0123"
+          defaultValue={phone || ''} className={fieldClass} />
+      </label>
+      <label className="block space-y-2 text-sm text-zinc-400">
+        <span>Email</span>
+        <input type="email" name="email" disabled={saving} required placeholder="you@example.com"
+          defaultValue={details.email || ''} className={fieldClass} />
+      </label>
+      {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
+      {feedback && <p role="status" className="text-sm text-emerald-300">{feedback}</p>}
+      <button type="submit" disabled={saving} className="rounded-xl bg-white px-4 py-2 text-sm text-black disabled:opacity-50">
+        {saving ? 'Saving…' : 'Save demo contact details'}
+      </button>
+    </form>
+  );
+};
+
 const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
   const { session: authSession, profile, refreshProfile, workforce } = useAuth();
   const { previewNotification } = useNest();
@@ -3766,7 +3861,7 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
   const [lateHoursTermsSaving, setLateHoursTermsSaving] = useState(false);
   const [scheduleHelpOpen, setScheduleHelpOpen] = useState(false);
   const [openNestNotificationGroups, setOpenNestNotificationGroups] = useState({});
-  const [activeSection, setActiveSection] = useState('business');
+  const [activeSection, setActiveSection] = useState(workforce?.tenant?.is_demo ? 'demo-contacts' : 'business');
   const [integrationProvider, setIntegrationProvider] = useState(null);
   const { isPhone } = useDashboardViewport();
   const mobileSectionRef = useRef(null);
@@ -4227,6 +4322,8 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
   };
 
   const settingsSections = [
+    ...(workforce?.tenant?.is_demo ? [{ id: 'demo-contacts', title: 'Demo contact details', icon: Phone,
+      iconClass: 'settings-icon', hint: 'Inbound calls, outbound calls and email' }] : []),
     { id: 'security', title: 'Workforce & Security', icon: Shield, iconClass: 'settings-icon', hint: 'Members and authenticators' },
     { id: 'business', title: 'Business Info', icon: Building2, iconClass: 'settings-icon', hint: 'Name, contact, and location' },
     { id: 'forwarding', title: 'Activation', icon: PhoneCall, iconClass: 'settings-icon', hint: 'Call routing' },
@@ -4244,6 +4341,11 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
 
   const renderSectionContent = () => {
     switch (activeSectionConfig.id) {
+      case 'demo-contacts':
+        return <DemoContactSettings
+          key={`${workforce.tenant.actor_id}:${workforce.tenant.business_id}:${workforce.tenant.demo_generation}`}
+          generation={workforce.tenant.demo_generation}
+        />;
       case 'security':
         return <WorkforceSecurity />;
       case 'forwarding':
@@ -4437,7 +4539,7 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
     }
   };
 
-  if (loading) {
+  if (loading && activeSectionConfig.id !== 'demo-contacts') {
     return (
       <div className="dashboard-mobile-viewport-loader h-full flex items-center justify-center bg-[#020202]">
         <CubePreloader size={22} />
@@ -4445,7 +4547,7 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
     );
   }
 
-  if (loadError) {
+  if (loadError && activeSectionConfig.id !== 'demo-contacts') {
     return (
       <div className="settings-page-scope flex h-full flex-col items-center justify-center gap-4 bg-[#020202] px-6 text-center text-zinc-300" role="alert">
         <p>Business settings could not be loaded. Please try again.</p>
@@ -4460,7 +4562,7 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
       {/* ─── Header ─────────────────────────────────────────────────────── */}
       <header className="shrink-0 flex items-center justify-end px-8 pb-2 pt-8">
         {isPhone && <label className="settings-mobile-section"><span className="sr-only">Settings section</span><select aria-label="Settings section" value={activeSection} onChange={(event) => setActiveSection(event.target.value)}>{settingsSections.map((section) => <option value={section.id} key={section.id}>{section.title}</option>)}</select></label>}
-        {!isPhone && <button
+        {!isPhone && activeSectionConfig.id !== 'demo-contacts' && <button
           onClick={handleSave}
           disabled={saving}
           className="settings-neutral-button relative flex min-w-[72px] items-center justify-center px-5 py-2.5 rounded-xl text-[11px] font-bold uppercase tracking-wider transition-all active:scale-95"
@@ -4502,7 +4604,7 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
 
       {/* ─── Content ────────────────────────────────────────────────────── */}
       {isPhone && pendingMobileNavigation && <MobileSheet title="Unsaved changes" onClose={() => setPendingMobileNavigation(null)} footer={<><button type="button" className="dashboard-mobile-outline" onClick={() => setPendingMobileNavigation(null)}>Keep editing</button><button type="button" className="dashboard-mobile-primary" onClick={() => { setSettings(current => ({ ...current, ...JSON.parse(savedSnapshot) })); setPendingMobileNavigation(null); pendingMobileNavigation(); }}>Discard changes</button></>}><p className="text-sm text-zinc-400">Leave without saving your settings?</p></MobileSheet>}
-      {isPhone && <AnimatePresence>{mobileDirty && <motion.div className="mobile-settings-save" style={{ order: 3 }} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }} transition={{ duration: .18 }}>
+      {isPhone && activeSectionConfig.id !== 'demo-contacts' && <AnimatePresence>{mobileDirty && <motion.div className="mobile-settings-save" style={{ order: 3 }} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }} transition={{ duration: .18 }}>
         {error && <p role="alert">{error}</p>}
         <button type="button" className="dashboard-mobile-primary" disabled={saving} onClick={handleSave}>{saving ? 'Saving…' : 'Save changes'}</button>
       </motion.div>}</AnimatePresence>}

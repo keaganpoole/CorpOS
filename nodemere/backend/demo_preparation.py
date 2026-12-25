@@ -1,11 +1,13 @@
 """Private ChatGPT preparation tools. Every operation is scoped by workforce auth and SQL."""
 import logging
+from hashlib import sha256
+import json
 import re
 from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Response
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, ValidationError
 
 from .audit import StampedQuery
 from .authorization import current_tenant, tenant_scope
@@ -50,6 +52,20 @@ class DemoContactDetails(BaseModel):
     phone: str = Field(min_length=8, max_length=32)
     email: EmailStr
     generation: int = Field(gt=0)
+    contact_version: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
+class PreparationContacts(Cursor):
+    phone: str = Field(min_length=8, max_length=32)
+    email: EmailStr
+
+
+def contact_input(model, body):
+    # Avoid echoing private input in framework validation errors.
+    try:
+        return model.model_validate(body)
+    except ValidationError:
+        raise HTTPException(422, "Enter a valid outbound phone number and email address.") from None
 
 
 def normalize_demo_phone(value):
@@ -93,17 +109,58 @@ def assigned_demo_line(store, user):
     return rows[0]["phone_number"] if len(rows) == 1 else None
 
 
-def save_demo_contacts(store, user, job, people, details):
+def contact_context(user, job):
+    return dict(business_id=user.business_id, resource="demo_preparations",
+                record_id=job["id"], field="contact_details")
+
+
+def read_contacts(store, user, job, engine=None):
+    if not is_encrypted(job.get("contact_details")):
+        raise HTTPException(409, "Set your demo contact details before continuing.")
+    try:
+        details = (engine or Envelope(store.database)).decode(job["contact_details"], **contact_context(user, job))
+        if not details.get("phone") or not details.get("email"):
+            raise ValueError()
+        return details
+    except Exception:
+        raise HTTPException(503, "Demo contact details could not be verified.") from None
+
+
+def set_preparation_contacts(store, user, job, details):
+    if "contact_details" not in job:
+        raise HTTPException(409, "Demo contact details require the database update before saving.")
+    if job.get("contact_details"):
+        if read_contacts(store, user, job) != details:
+            raise HTTPException(409, "This preparation already has confirmed contact details.")
+        return
+    sealed = Envelope(store.database).encode(details, json_column=True, **contact_context(user, job))
+    try:
+        saved = StampedQuery(store.rpc("nodemere_set_demo_contacts", {
+            "actor_id": user.actor_id, "workspace": user.business_id, "epoch": user.demo_generation,
+            "token": str(job["revision"]), "sealed": sealed,
+        })).execute().data
+    except Exception:
+        raise HTTPException(503, "Check demo readiness before retrying contact details.") from None
+    if saved is not True:
+        raise HTTPException(409, "The preparation changed. Check readiness before retrying.")
+
+
+def contact_version(job):
+    # The version identifies the randomized encrypted confirmation, never the plaintext.
+    sealed = job.get("contact_details")
+    return sha256(json.dumps(sealed, sort_keys=True).encode()).hexdigest() if sealed else None
+
+
+def save_demo_contacts(store, user, job, people, details, version):
     """One transaction for the complete roster and the generation's encrypted confirmation."""
     if "contact_details" not in job:
         raise HTTPException(409, "Demo contact details require the database update before saving.")
     engine = Envelope(store.database)
-    context = dict(business_id=user.business_id, resource="demo_preparations",
-                   record_id=job["id"], field="contact_details")
-    if job.get("contact_details"):
-        if not is_encrypted(job["contact_details"]) or engine.decode(job["contact_details"], **context) != details:
-            raise HTTPException(409, "Demo contact details are already confirmed. Refresh the dashboard.")
+    context = contact_context(user, job)
+    if job.get("contact_details") and read_contacts(store, user, job, engine) == details:
         return 0
+    if version != contact_version(job):
+        raise HTTPException(409, "Demo contact details changed. Refresh Settings before saving again.")
     changes = []
     for row in people:
         if row["business_id"] != user.business_id or not row.get("encryption_record_id"):
@@ -112,11 +169,14 @@ def save_demo_contacts(store, user, job, people, details):
         changes.append(dict(id=row["id"], binding=row["encryption_record_id"],
                             revision=row["security_revision"], **encoded))
     args = dict(actor_id=user.actor_id, workspace=user.business_id, epoch=user.demo_generation,
-                preparation=job["id"], contacts=changes, sealed=engine.encode(details, json_column=True, **context))
+                preparation=job["id"], contacts=changes, expected=job.get("contact_details"),
+                sealed=engine.encode(details, json_column=True, **context))
     try:
-        result = StampedQuery(store.rpc("nodemere_save_demo_contacts", args)).execute().data
+        result = StampedQuery(store.rpc("nodemere_update_demo_contacts", args)).execute().data
     except Exception as exc:
         code = getattr(exc, "code", None)
+        if code in ("PGRST202", "42883"):
+            raise HTTPException(409, "Saving demo contact changes requires the database update.") from None
         if code == "42P10":
             raise HTTPException(409, "The demo contact update needs a database correction. No contacts were changed.") from None
         if code == "P0001":
@@ -177,7 +237,8 @@ def advance(store, user, job, op, data, plan=None):
 
 
 def state(job):
-    return {key: job[key] for key in ("revision", "stage", "retryable")}
+    return {**{key: job[key] for key in ("revision", "stage", "retryable")},
+            "contact_details_ready": is_encrypted(job.get("contact_details"))}
 
 
 def research_worker(store, user, job, data):
@@ -271,7 +332,9 @@ def encode_plan(store, user, job, catalog):
     plan["profile"] = store.encode("businesses", {**binding, **catalog["profile"]}, existing=binding, engine=engine)
     plan["services"] = list(services.values())
     plan["staff"] = list(staff.values())
-    plan["people"] = {ref: store.encode("people", row, engine=engine) for ref, row in plan["people"].items()}
+    details = read_contacts(store, user, job, engine)
+    plan["people"] = {ref: store.encode("people", {**row, **details}, engine=engine)
+                      for ref, row in plan["people"].items()}
     encode_salon_rows(store, plan, engine)
     return plan
 
@@ -310,6 +373,16 @@ def build_router(store):
         except PreparationStopped:
             return {"stage": "blocked", "message": BLOCKED}
 
+    @router.post("/contacts")
+    def contacts(body: dict, response: Response):
+        response.headers["Cache-Control"] = "private, no-store"
+        user = session()
+        command = contact_input(PreparationContacts, body)
+        job, _ = read(store, user, command, "ready", "identity", "failed", "review", "preview")
+        details = {"phone": normalize_demo_phone(command.phone), "email": str(command.email)}
+        set_preparation_contacts(store, user, job, details)
+        return {**state(job), "contact_details_ready": True}
+
     @router.get("/outbound-destination")
     def outbound_destination(response: Response):
         response.headers["Cache-Control"] = "private, no-store"
@@ -317,26 +390,32 @@ def build_router(store):
         job, people = prepared_demo_people(store, user)
         if not job:
             return {"enabled": False, "complete": False}
-        return {"enabled": True, "complete": is_encrypted(job.get("contact_details")),
-                "generation": user.demo_generation, "inbound_phone": assigned_demo_line(store, user)}
+        complete = is_encrypted(job.get("contact_details"))
+        result = {"enabled": True, "complete": complete, "generation": user.demo_generation,
+                  "inbound_phone": assigned_demo_line(store, user)}
+        if complete:
+            result.update(read_contacts(store, user, job), contact_version=contact_version(job))
+        return result
 
     @router.post("/outbound-destination")
-    def save_outbound_destination(command: DemoContactDetails, response: Response):
+    def save_outbound_destination(body: dict, response: Response):
         response.headers["Cache-Control"] = "private, no-store"
         user = session()
+        command = contact_input(DemoContactDetails, body)
         if command.generation != user.demo_generation:
             raise HTTPException(409, "This demo session has changed. Refresh before saving.")
         details = {"phone": normalize_demo_phone(command.phone), "email": str(command.email)}
         job, people = prepared_demo_people(store, user)
         if not job:
             raise HTTPException(409, "The prepared demo stage is unavailable. Check readiness before continuing.")
-        updated = save_demo_contacts(store, user, job, people, details)
+        updated = save_demo_contacts(store, user, job, people, details, command.contact_version)
         return {"enabled": True, "complete": True, "updated": updated}
 
     @router.post("/research")
     def research(command: Start, tasks: BackgroundTasks):
         user = session()
         job, previous = read(store, user, command, "ready", "identity", "researching", "failed")
+        read_contacts(store, user, job)
         for fact in command.target.supplied:
             if fact.field not in FIELDS[fact.area] or (fact.area in {"staff", "services", "faqs"} and not fact.entity):
                 raise HTTPException(422, "Check the supplied fields and entity names before research.")
@@ -390,6 +469,8 @@ def build_router(store):
     def apply(command: Apply):
         user = session()
         job, data = read(store, user, command, "preview")
+        if not is_encrypted(job.get("contact_details")):
+            raise HTTPException(409, "Set your demo contact details before applying.")
         if not data["catalog"].get("escalation_contact"):
             raise HTTPException(422, "Choose an available escalation contact in the preview before applying.")
         try:

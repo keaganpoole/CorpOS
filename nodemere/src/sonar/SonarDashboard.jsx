@@ -1952,109 +1952,6 @@ const AccountDropdown = ({ profile, usage, isOpen, onToggle, onClose, onOpenSett
   );
 };
 
-const DemoOutboundDestinationModal = ({ tenant }) => {
-  const [status, setStatus] = useState('checking');
-  const [phone, setPhone] = useState('');
-  const [email, setEmail] = useState('');
-  const [inboundPhone, setInboundPhone] = useState(null);
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
-  const generation = tenant?.demo_generation;
-
-  const check = useCallback(async (saveError = null) => {
-    setStatus('checking');
-    setError('');
-    try {
-      const result = await api.getDemoOutboundDestination();
-      if (result?.enabled && result.generation !== generation) {
-        setStatus('error');
-        setError('This demo session has changed. Refresh the dashboard.');
-        return;
-      }
-      setInboundPhone(result?.inbound_phone || null);
-      const required = result?.enabled && !result?.complete;
-      setStatus(required ? 'required' : 'closed');
-      if (required && saveError) setError(saveError);
-    } catch (e) {
-      setError(e?.message || 'Could not verify this demo workspace. Try again.');
-      setStatus('error');
-    }
-  }, [generation]);
-
-  useEffect(() => {
-    setPhone('');
-    setEmail('');
-    if (!tenant?.is_demo) { setStatus('closed'); return undefined; }
-    void check();
-    return undefined;
-  }, [tenant?.is_demo, generation, check]);
-
-  const submit = async (event) => {
-    event.preventDefault();
-    if (saving) return;
-    setSaving(true);
-    setError('');
-    try {
-      await api.saveDemoOutboundDestination({ phone, email: email.trim(), generation });
-      setStatus('closed');
-    } catch (e) {
-      if (e?.status === 503 || e?.message?.includes('Request timed out')) {
-        await check('Contact details were not confirmed. Check your entries and try again.');
-      } else {
-        setError(e?.message || 'Could not save contact details. Check them and try again.');
-      }
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  if (status === 'closed' || !tenant?.is_demo) return null;
-  return createPortal(
-    <div className="fixed inset-0 z-[1800] flex items-center justify-center bg-black/70 p-5 backdrop-blur-sm" role="presentation">
-      <motion.section initial={{ opacity: 0, y: 16, scale: 0.985 }} animate={{ opacity: 1, y: 0, scale: 1 }}
-        className="relative w-full max-w-[480px] overflow-hidden rounded-[28px] border border-white/[0.09] bg-[#090909] shadow-[0_28px_90px_rgba(0,0,0,0.65)]"
-        role="dialog" aria-modal="true" aria-labelledby="demo-outbound-title">
-        <ModalSpectrumLine variant="general" />
-        <div className="p-7 sm:p-9">
-          {status === 'checking' ? <>
-            <h2 className="text-xl font-semibold text-white">Checking demo readiness</h2>
-            <p className="mt-3 text-sm text-zinc-400">Verifying the prepared demo before it can be used.</p>
-          </> : status === 'error' ? <>
-            <h2 className="text-xl font-semibold text-white">Demo destination required</h2>
-            <p className="mt-3 text-sm text-zinc-400">We couldn’t verify this prepared demo yet. Retry to continue safely.</p>
-            {error && <p className="mt-4 text-sm text-rose-300" role="alert">{error}</p>}
-            <button type="button" onClick={() => check()} className="mt-6 h-11 rounded-full bg-white px-6 text-sm font-semibold text-black">Retry</button>
-          </> : <>
-            <h2 id="demo-outbound-title" className="text-[25px] font-semibold tracking-tight text-white">Demo contact details</h2>
-            <p className="mt-3 text-sm leading-6 text-zinc-300">Use a phone number and email address you control. All demo contacts will use these details for outbound calls and emails.</p>
-            <form className="mt-6" onSubmit={submit}>
-              <label htmlFor="demo-inbound-phone" className="mb-2 block text-xs font-medium text-zinc-400">Inbound calls</label>
-              <div className="mb-4 flex items-center gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4">
-                <input id="demo-inbound-phone" readOnly value={inboundPhone || 'No assigned number'}
-                  className="h-12 min-w-0 flex-1 bg-transparent text-white outline-none" />
-                {inboundPhone && <Check size={18} className="text-emerald-400" aria-label="Assigned" />}
-              </div>
-              <label htmlFor="demo-outbound-phone" className="mb-2 block text-xs font-medium text-zinc-400">Outbound calls</label>
-              <input id="demo-outbound-phone" type="tel" autoComplete="tel" inputMode="tel" required
-                value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="(207) 555-0123"
-                aria-describedby="demo-outbound-format" className="h-12 w-full rounded-xl border border-white/10 bg-white/[0.04] px-4 text-base text-white outline-none transition placeholder:text-zinc-700 focus:border-white/30" />
-              <p id="demo-outbound-format" className="mt-2 text-xs text-zinc-500">Enter 10 digits, including the area code.</p>
-              <label htmlFor="demo-contact-email" className="mb-2 mt-4 block text-xs font-medium text-zinc-400">Email</label>
-              <input id="demo-contact-email" type="email" autoComplete="email" required
-                value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com"
-                className="h-12 w-full rounded-xl border border-white/10 bg-white/[0.04] px-4 text-base text-white outline-none transition placeholder:text-zinc-700 focus:border-white/30" />
-              {error && <p className="mt-3 text-sm text-rose-300" role="alert">{error}</p>}
-              <button type="submit" disabled={saving || !phone.trim() || !email.trim()} className="mt-6 h-12 w-full rounded-full bg-white text-sm font-semibold text-black transition hover:bg-zinc-200 disabled:cursor-not-allowed disabled:opacity-50">
-                {saving ? 'Saving destination…' : 'Save and continue'}
-              </button>
-            </form>
-          </>}
-        </div>
-      </motion.section>
-    </div>, document.body,
-  );
-};
-
 const SonarDashboard = () => {
   const restrictDemo = useDemoRestriction();
   const { isPhone, isCompact } = useDashboardViewport();
@@ -3238,7 +3135,6 @@ const SonarDashboard = () => {
         plan={profile?.plan || 'Free'}
       />
       <PlanLimitModal detail={planLimitDetail} onClose={() => setPlanLimitDetail(null)} />
-      <DemoOutboundDestinationModal tenant={workforce?.tenant} />
       {showSetupGuide && (
         <TasklistWidget
           tasklistState={backendTasklistState || profile?.tasklist}

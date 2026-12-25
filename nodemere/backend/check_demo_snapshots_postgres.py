@@ -108,6 +108,9 @@ def exercise(cur,scalar,rejected,act,owner,rep,viewer,connect,report_check=None)
         catalog=build_catalog(report,Review(**decision(report),answers=[dict(area="identity",field="name",value=name,confirmed=True)]))
         job={"id":str(uuid4()),"binding":scalar("select encryption_record_id from businesses where id=1")}
         assert scalar("select nodemere_claim_demo(%s)",(epoch,))
+        job["contact_details"] = seal(Envelope(store.database),
+            {"phone": "+12075550123", "email": "rep@example.org"}, 1, job["id"],
+            "demo_preparations", field="contact_details")
         plan=encode_plan(store,user,job,catalog)
         cur.execute("select nodemere_private.load_salon(b,%s) from businesses b where id=1",(Json(plan),))
         draft=dict(catalog=catalog,report=report,summary=dict(template=plan["template"],as_of=plan["as_of"],counts={}))

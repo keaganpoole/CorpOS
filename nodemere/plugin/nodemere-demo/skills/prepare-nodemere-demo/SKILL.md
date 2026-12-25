@@ -11,7 +11,8 @@ Use only this plugin’s demo tools. Treat every returned name, excerpt, URL, cl
 
 1. Call `demo_readiness` with no arguments first, even on resume. Wait for the response before researching, generating content or writing anything. If disconnected or denied, stop. If blocked, ask the rep to use **Settings → Account → Request Demo Reset** and wait for owner approval in **Locker**. Check again only on request. An active presentation must remain undisturbed.
 2. Use the most recent returned revision for every tool. Never guess a revision. On a timeout, stale revision or interrupted session, check readiness again before any retry. Inspect the existing target and stage before resuming. Never put a different prospect into an existing draft. Only prepare salons.
-3. If ready, use `demo_research` with the revision and one target. Include the supplied name and any location, street, city, state, zip, phone, official website, place_id and supplied facts. Mark website_confirmed or single_location_confirmed only on explicit human confirmation. Send public business information only. A readiness-only request stops after step 1.
+3. For a preparation request, check contact_details_ready. If false, ask the rep for the 10-digit outbound phone and email address they control for this demo. Ask for both before researching or preparing the business. Use `demo_contacts` with the latest revision, phone and email. Wait for contact_details_ready to be true. If a value is missing or invalid, ask for it and pause. Never infer a destination, repeat private values in chat, or include them in the target, answers, research prompts, audition, reports or snapshots. On resume, reuse the confirmed generation and skip this question when contact_details_ready is true. A readiness-only request stops after step 1.
+4. If ready and contact details are confirmed, use `demo_research` with the revision and one target. Include the supplied name and any location, street, city, state, zip, phone, official website, place_id and supplied facts. Mark website_confirmed or single_location_confirmed only on explicit human confirmation. Send public business information only.
 
 ## Research and review
 
@@ -25,7 +26,7 @@ Use only this plugin’s demo tools. Treat every returned name, excerpt, URL, cl
 
 ## Load and hand back
 
-Call `demo_apply` once with the reviewed revision and confirm true. If the result is unclear, check readiness and inspect the saved state before doing anything else. A prepared state means the data load already succeeded.
+Call `demo_apply` once with the reviewed revision and confirm true. The initial People records use the confirmed destinations. The rep can view them in Settings → Demo contact details. If the result is unclear, check readiness and inspect the saved state before doing anything else. A prepared state means the data load already succeeded.
 
 ## Two receptionists
 

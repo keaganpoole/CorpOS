@@ -48,8 +48,17 @@ const tools = [
     z.strictObject({}),
   ],
   [
+    'contacts',
+    'After readiness, ask the preparing rep for their outbound phone and email. Save both privately before research. Never include these values in the prospect target.',
+    z.strictObject({
+      revision,
+      phone: value.max(32).refine((s) => /^\d{10}$/.test(s.replace(/[\s().-]/g, ''))),
+      email: z.email(),
+    }),
+  ],
+  [
     'research',
-    'Research one salon after readiness. Starts paid public-source research. Never retry or change a location silently.',
+    'Research one salon after readiness and private contact confirmation. Starts paid public-source research. Never retry or change a location silently.',
     z.strictObject({ revision, target, listing_only: z.boolean().optional() }),
   ],
   [
@@ -143,7 +152,7 @@ export async function handle(request: Request, send: typeof fetch = fetch) {
   }
   if (!['POST', 'GET'].includes(request.method)) return new Response(null, { status: 405 })
   const handler = createMcpHandler(() => {
-    const server = new McpServer({ name: 'nodemere-demo', version: '0.2.0' })
+    const server = new McpServer({ name: 'nodemere-demo', version: '0.2.3' })
     for (const [op, description, inputSchema] of tools) {
       server.registerTool('demo_' + op, {
         description,
