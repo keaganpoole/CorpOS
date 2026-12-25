@@ -393,6 +393,16 @@ const hasEnabledScheduleHours = (hours) => (
   DAYS.some((day) => createDefaultHours(hours)[day]?.enabled)
 );
 
+const hasExplicitlyEnabledScheduleHours = (hours) => (
+  DAYS.some((day) => hours?.[day]?.enabled === true)
+);
+
+const isStaffEscalationEnabled = (staff) => (
+  staff?.is_active !== false
+  && staff?.escalations !== false
+  && hasExplicitlyEnabledScheduleHours(staff?.escalation_hours)
+);
+
 const timeToDecimalHour = (value, fallback = 9) => {
   const match = String(value || '').match(/^(\d{1,2}):(\d{2})$/);
   if (!match) return fallback;
@@ -533,7 +543,7 @@ const staffInputClass = 'h-12 w-full rounded-2xl border border-white/[0.08] bg-w
 
 const createStaffFormState = (staff, baseHours = null) => {
   const rawEscalationHours = staff?.escalation_hours || baseHours;
-  const escalationHours = staff && staff.escalations === false
+  const escalationHours = staff && (staff.is_active === false || staff.escalations === false || !hasExplicitlyEnabledScheduleHours(rawEscalationHours))
     ? disableScheduleHours(rawEscalationHours)
     : createDefaultHours(rawEscalationHours);
 
@@ -1814,7 +1824,7 @@ const StaffCard = ({ staff, isSelected = false, onSelect, onEdit, onDelete, onTo
           </div>
           <div className="min-w-0">
             <p className="mb-1.5 text-[8px] font-bold uppercase tracking-widest text-zinc-700">Escalations</p>
-            <p className="text-[11px] font-bold leading-none tracking-tight text-zinc-300">{hasEnabledScheduleHours(staff.escalation_hours) ? 'Active' : 'Inactive'}</p>
+            <p className="text-[11px] font-bold leading-none tracking-tight text-zinc-300">{isStaffEscalationEnabled(staff) ? 'Active' : 'Inactive'}</p>
           </div>
           {detailsExpanded ? <ChevronUp size={13} className="text-zinc-600" /> : <ChevronDown size={13} className="text-zinc-600" />}
         </button>
@@ -2437,18 +2447,15 @@ export const StaffManager = ({ businessId, ensureBusinessRecord, onBusinessLinke
   };
 
   const escalationOwner = staffMembers.find((member) => (
-    member.id !== editingStaffId
-    && member.is_active !== false
-    && hasEnabledScheduleHours(member.escalation_hours)
+    member.id !== editingStaffId && isStaffEscalationEnabled(member)
   ));
-  const escalationLockedByAnotherStaff = !salonDemo && Boolean(escalationOwner);
 
   const openCreateModal = () => {
     setEditingStaffId(null);
     const nextForm = createStaffFormState(null, defaultHours);
     setForm({
       ...nextForm,
-      escalation_hours: staffMembers.some((member) => member.is_active !== false && hasEnabledScheduleHours(member.escalation_hours))
+      escalation_hours: staffMembers.some(isStaffEscalationEnabled)
         ? disableScheduleHours(nextForm.escalation_hours)
         : nextForm.escalation_hours,
       acknowledgements: readStaffAcknowledgements('new'),
@@ -2468,7 +2475,8 @@ export const StaffManager = ({ businessId, ensureBusinessRecord, onBusinessLinke
     setEditingStaffId(staff.id);
     setForm({
       ...createStaffFormState(salonDemo ? {
-        ...staff, escalations: staff.escalations === true, escalation_hours: staff.working_hours,
+        ...staff, escalations: staff.escalations === true,
+        escalation_hours: staff.escalations === true ? staff.working_hours : staff.escalation_hours,
         phone: staff.phone?.replace(/^\+1(?=\d{10}$)/, ''),
       } : staff, defaultHours),
       acknowledgements: { ...(staff.acknowledgements || {}), ...readStaffAcknowledgements(staff.id) },
@@ -2504,11 +2512,6 @@ export const StaffManager = ({ businessId, ensureBusinessRecord, onBusinessLinke
 
   const validateStaffSlide = () => {
     if (staffSlide === 1) {
-      if (escalationLockedByAnotherStaff && hasEnabledScheduleHours(form.escalation_hours)) {
-        setShowEscalationLimitWarning(true);
-        setError('Disable escalations before continuing. Only one staff member can receive escalation calls.');
-        return false;
-      }
       return true;
     }
     if (staffSlide !== 0) return true;
@@ -2610,12 +2613,21 @@ export const StaffManager = ({ businessId, ensureBusinessRecord, onBusinessLinke
           return;
         }
       }
+      if (payload.escalations) {
+        const staffToDisable = staffMembers.filter((member) => (
+          member.id !== editingStaffId
+          && (isStaffEscalationEnabled(member) || (salonDemo && member.is_active !== false && member.escalations === true))
+        ));
+        for (const member of staffToDisable) {
+          const disablePayload = { escalations: false };
+          if (!salonDemo) disablePayload.escalation_hours = disableScheduleHours(member.escalation_hours);
+          const updatedMember = await api.updateStaff(member.id, disablePayload);
+          setStaffMembers((prev) => prev.map((row) => row.id === member.id ? updatedMember : row));
+        }
+      }
       if (!editingStaffId) {
         const data = await api.createStaff(payload);
-        setStaffMembers((prev) => [data, ...prev.map((member) => (
-          salonDemo && data.escalations && member.escalations
-            ? { ...member, escalations: false, escalation_hours: {} } : member
-        ))]);
+        setStaffMembers((prev) => [data, ...prev]);
         api.claimNestMilestone('first_staff_member_added', {
           source_id: data?.id,
           message: data?.full_name || fullName,
@@ -2624,13 +2636,7 @@ export const StaffManager = ({ businessId, ensureBusinessRecord, onBusinessLinke
         });
       } else {
         const data = await api.updateStaff(editingStaffId, payload);
-        setStaffMembers((prev) => prev.map((member) => {
-          if (member.id === data.id) return data;
-          if (salonDemo && data.escalations && member.escalations) {
-            return { ...member, escalations: false, escalation_hours: {} };
-          }
-          return member;
-        }));
+        setStaffMembers((prev) => prev.map((member) => member.id === data.id ? data : member));
       }
       closeModal();
     } catch (err) {
@@ -2759,7 +2765,7 @@ export const StaffManager = ({ businessId, ensureBusinessRecord, onBusinessLinke
             ...prev,
             escalation_hours: salonDemo && hasEnabledScheduleHours(nextHours) ? prev.working_hours : nextHours,
           }))}
-          escalationLocked={escalationLockedByAnotherStaff}
+          escalationLocked={false}
           onEscalationBlocked={showEscalationBlockedWarning}
           colorblindMode={staffScheduleColorblindMode}
           onColorblindModeChange={setStaffScheduleColorblindMode}

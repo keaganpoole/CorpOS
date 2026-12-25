@@ -149,7 +149,7 @@ export default function CalendarPage({ onToolbarMetaChange = null }) {
         <div aria-hidden={isCompact && mobilePanel !== 'appointments' ? true : undefined} inert={isCompact && mobilePanel !== 'appointments' ? '' : undefined} className={`min-w-0 overflow-hidden border-b border-white/[0.04] transition-[flex-basis,opacity] duration-300 ease-out 2xl:min-h-0 2xl:min-w-[32rem] 2xl:flex-1 2xl:border-b-0 ${
           mobilePanel === 'appointments' ? 'min-h-0 flex-[1_1_auto] opacity-100' : 'flex-[0_0_0px] opacity-0 2xl:opacity-100'
         }`}>
-          <AppointmentsPage data={appointmentsData} visible={split || mobilePanel === 'appointments'} defaultAppointmentDate={selectedDate} hideTitle />
+          <AppointmentsPage data={appointmentsData} visible={split || mobilePanel === 'appointments'} defaultAppointmentDate={selectedDate} hideTitle hideAssignedReceptionist />
         </div>
 
         <div

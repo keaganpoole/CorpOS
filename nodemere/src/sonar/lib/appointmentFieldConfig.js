@@ -33,6 +33,7 @@ export const DEFAULT_FIELD_CONFIG = {
     },
   },
   notes: { name: 'Notes', icon: 'file-text' },
+  staff_id: { name: 'Assigned Staff', icon: 'users' },
   receptionist_id: { name: 'Assigned Receptionist', icon: 'users' },
   scenario_id: { name: 'Scenario', icon: 'zap' },
   created_at: { name: 'Created At', icon: 'clock' },

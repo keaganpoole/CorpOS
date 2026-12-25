@@ -1208,7 +1208,7 @@ const NavButton = ({ item, isActive, onClick, collapsed = false }) => {
     <button
       onClick={handleClick}
       aria-label={item.label}
-      className={`no-drag w-full flex items-center gap-3.5 rounded-xl px-3 py-2.5 text-[13px] relative group overflow-hidden ${isActive ? 'text-zinc-100 bg-white/5' : 'text-zinc-500 hover:bg-white/5 hover:text-white'}`}
+      className={`no-drag w-full flex items-center gap-3.5 rounded-xl px-3 py-2.5 lg:py-[9px] text-xs relative group overflow-hidden ${isActive ? 'text-zinc-100 bg-white/5' : 'text-zinc-500 hover:bg-white/5 hover:text-white'}`}
       title={collapsed ? item.label : undefined}
     >
       <span className={`relative w-5 shrink-0 ${isActive ? '' : 'text-zinc-600 group-hover:text-white'} transition-colors duration-300`}>
@@ -1229,9 +1229,10 @@ const NavButton = ({ item, isActive, onClick, collapsed = false }) => {
         </span>
       </span>
       <span
-        className={`overflow-hidden font-bold tracking-tight whitespace-nowrap transition-[max-width,opacity,transform,margin] duration-180 ease-out ${
-          collapsed ? 'ml-0 max-w-0 opacity-0 translate-x-[-4px]' : 'ml-0.5 max-w-[140px] opacity-100 translate-x-0'
+        className={`overflow-hidden font-semibold tracking-tight whitespace-nowrap transition-[max-width,opacity,transform,margin] duration-200 ease-out ${
+          collapsed ? 'ml-0 max-w-0 opacity-0 translate-x-[-4px] group-hover/sidebar:ml-0.5 group-hover/sidebar:max-w-[140px] group-hover/sidebar:translate-x-0 group-hover/sidebar:opacity-100' : 'ml-0.5 max-w-[140px] opacity-100 translate-x-0'
         }`}
+        style={{ fontFamily: 'Inter, sans-serif' }}
       >
         <span className="inline-flex items-center gap-2">
           {item.label}
@@ -3032,9 +3033,7 @@ const SonarDashboard = () => {
       {/* Layout */}
       <div className="flex flex-1 min-h-0">
         <aside
-          onMouseEnter={() => { if (!isCompact || !responsiveEnabled) setSidebarCollapsed(false); }}
-          onMouseLeave={() => setSidebarCollapsed(true)}
-          className={`sonar-dashboard-chrome ${teamExperience !== 'team' ? 'nodemere-studio-sidebar' : ''} group/sidebar flex flex-col border-r border-white/5 bg-[#020202] transition-[width] duration-200 ease-out ${railCollapsed ? 'w-[76px]' : 'w-[240px]'}`}
+          className={`sonar-dashboard-chrome ${teamExperience !== 'team' ? 'nodemere-studio-sidebar' : ''} group/sidebar flex flex-col border-r border-white/5 bg-[#020202] transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${railCollapsed ? `w-[76px] ${!isCompact || !responsiveEnabled ? 'hover:w-[240px]' : ''}` : 'w-[240px]'}`}
         >
           <div className="px-3 pt-10">
             <nav className="space-y-1">
@@ -3060,10 +3059,10 @@ const SonarDashboard = () => {
                 if (!restrictDemo()) setReportProblemOpen(true);
               }}
               title="Report a problem"
-              className="no-drag group mb-1 flex w-full items-center gap-3.5 rounded-xl px-3 py-2.5 text-[13px] text-zinc-500 transition-colors hover:bg-white/5 hover:text-white lg:hidden"
+              className="no-drag group mb-1 flex w-full items-center gap-3.5 rounded-xl px-3 py-2.5 text-xs text-zinc-500 transition-colors hover:bg-white/5 hover:text-white lg:hidden"
             >
               <CircleQuestionMark size={15} className="shrink-0 text-zinc-600 transition-colors duration-300 group-hover:text-white" />
-              <span className={`overflow-hidden font-bold tracking-tight whitespace-nowrap transition-[max-width,opacity,transform,margin] duration-180 ease-out ${railCollapsed ? 'ml-0 max-w-0 opacity-0 translate-x-[-4px]' : 'ml-0.5 max-w-[140px] opacity-100 translate-x-0'}`}>
+              <span className={`overflow-hidden font-medium tracking-tight whitespace-nowrap transition-[max-width,opacity,transform,margin] duration-200 ease-out ${railCollapsed ? 'ml-0 max-w-0 opacity-0 translate-x-[-4px] group-hover/sidebar:ml-0.5 group-hover/sidebar:max-w-[140px] group-hover/sidebar:translate-x-0 group-hover/sidebar:opacity-100' : 'ml-0.5 max-w-[140px] opacity-100 translate-x-0'}`} style={{ fontFamily: 'Inter, sans-serif' }}>
                 Report a problem
               </span>
             </button>
@@ -3074,10 +3073,10 @@ const SonarDashboard = () => {
                 navigateDashboard('settings');
               }}
               title={railCollapsed ? 'Settings' : undefined}
-              className="no-drag group flex w-full items-center gap-3.5 rounded-xl px-3 py-2.5 text-[13px] text-zinc-500 transition-colors hover:bg-white/5 hover:text-white"
+              className="no-drag group flex w-full items-center gap-3.5 rounded-xl px-3 py-2.5 text-xs text-zinc-500 transition-colors hover:bg-white/5 hover:text-white"
             >
               <Settings size={15} className="shrink-0 text-zinc-600 transition-colors duration-300 group-hover:text-white" />
-              <span className={`overflow-hidden font-bold tracking-tight whitespace-nowrap transition-[max-width,opacity,transform,margin] duration-180 ease-out ${railCollapsed ? 'ml-0 max-w-0 opacity-0 translate-x-[-4px]' : 'ml-0.5 max-w-[140px] opacity-100 translate-x-0'}`}>
+              <span className={`overflow-hidden font-medium tracking-tight whitespace-nowrap transition-[max-width,opacity,transform,margin] duration-200 ease-out ${railCollapsed ? 'ml-0 max-w-0 opacity-0 translate-x-[-4px] group-hover/sidebar:ml-0.5 group-hover/sidebar:max-w-[140px] group-hover/sidebar:translate-x-0 group-hover/sidebar:opacity-100' : 'ml-0.5 max-w-[140px] opacity-100 translate-x-0'}`} style={{ fontFamily: 'Inter, sans-serif' }}>
                 Settings
               </span>
             </button>}

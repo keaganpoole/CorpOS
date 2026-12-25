@@ -12,6 +12,9 @@ const getReceptionistBannerUrl = (bannerId) => (
 
 const SINGLE_SELECT_FIELDS = new Set(['status', 'source']);
 const TRIMMED_TEXT_FIELDS = new Set(['notes', 'time']);
+const APPOINTMENT_LOOKUP_ERROR = 'Could not load customers or services. Retry to show complete appointment records.';
+const APPOINTMENT_PEOPLE_LOOKUP_TIMEOUT_MS = 120000;
+const APPOINTMENT_SERVICES_LOOKUP_TIMEOUT_MS = 90000;
 
 const timestampMs = (value) => {
   const time = Date.parse(value || '');
@@ -68,6 +71,7 @@ const normalizePayload = (payload = {}, { isCreate = false } = {}) => {
 const decorateAppointment = (appointment, lookups) => {
   const person = lookups.peopleById.get(String(appointment.person_id || ''));
   const service = lookups.servicesById.get(String(appointment.service_id || ''));
+  const staff = lookups.staffById.get(String(appointment.staff_id || ''));
   const receptionistKey = String(appointment.receptionist_id || '');
   const receptionist =
     lookups.receptionistsById.get(receptionistKey) ||
@@ -79,6 +83,8 @@ const decorateAppointment = (appointment, lookups) => {
     ...appointment,
     _personName: person?.display_name || '',
     _serviceName: service?.name || '',
+    _staffName: staff?.full_name || [staff?.first_name, staff?.last_name].filter(Boolean).join(' ').trim() || '',
+    _staffAvatar: staff?.avatar || '',
     _receptionistName: receptionist?.first_name || receptionist?.full_name?.split(/\s+/)[0] || '',
     _receptionistAvatar: receptionist?.avatar || receptionistCatalog?.avatar || bannerUrl || '',
     _receptionistBannerUrl: bannerUrl || receptionist?.avatar || receptionistCatalog?.avatar || '',
@@ -90,8 +96,10 @@ const decorateAppointment = (appointment, lookups) => {
 export function useAppointments({ listVisible = true, calendarVisible = false } = {}) {
   const [people, setPeople] = useState([]);
   const [services, setServices] = useState([]);
+  const [staff, setStaff] = useState([]);
   const [receptionists, setReceptionists] = useState([]);
   const [receptionistCatalog, setReceptionistCatalog] = useState([]);
+  const [lookupsLoading, setLookupsLoading] = useState(true);
   const [justAddedAppointmentIds, setJustAddedAppointmentIds] = useState([]);
   const [revision, setRevision] = useState(0);
   const [sortRules, setSortRules] = useState([]);
@@ -140,13 +148,14 @@ export function useAppointments({ listVisible = true, calendarVisible = false } 
       return [String(person.id), { ...person, display_name: displayName }];
     }));
     const servicesById = new Map((services || []).map((service) => [String(service.id), service]));
+    const staffById = new Map((staff || []).map((member) => [String(member.id), member]));
     const receptionistsById = new Map((receptionists || []).map((receptionist) => [String(receptionist.id), receptionist]));
     const receptionistsByCatalogId = new Map((receptionists || [])
       .filter((receptionist) => receptionist.catalog_id != null)
       .map((receptionist) => [String(receptionist.catalog_id), receptionist]));
     const receptionistCatalogById = new Map((receptionistCatalog || []).map((entry) => [String(entry.id), entry]));
-    return { peopleById, servicesById, receptionistsById, receptionistsByCatalogId, receptionistCatalogById };
-  }, [people, services, receptionists, receptionistCatalog]);
+    return { peopleById, servicesById, staffById, receptionistsById, receptionistsByCatalogId, receptionistCatalogById };
+  }, [people, services, staff, receptionists, receptionistCatalog]);
 
   const markJustAdded = useCallback((appointmentId) => {
     if (!appointmentId) return;
@@ -193,16 +202,19 @@ export function useAppointments({ listVisible = true, calendarVisible = false } 
   }, [appointments, calendarRows, rememberConfirmed]);
 
   const fetchLookups = useCallback(async () => {
+    setLookupsLoading(true);
     try {
-      const [peopleResult, servicesResult, agentsResult] = await Promise.allSettled([
-        readAllPages(api.getPeopleForCRM, () => abortRef.current),
-        api.getServices(),
+      const [peopleResult, servicesResult, staffResult, agentsResult] = await Promise.allSettled([
+        readAllPages((limit, offset) => api.getPeopleForCRM(limit, offset, APPOINTMENT_PEOPLE_LOOKUP_TIMEOUT_MS), () => abortRef.current),
+        api.getServices(APPOINTMENT_SERVICES_LOOKUP_TIMEOUT_MS),
+        api.getStaff(false),
         api.getAgents(),
       ]);
       if (abortRef.current) return;
 
       const peopleRows = peopleResult.status === 'fulfilled' && Array.isArray(peopleResult.value) ? peopleResult.value : null;
       const serviceRows = servicesResult.status === 'fulfilled' && Array.isArray(servicesResult.value) ? servicesResult.value : null;
+      const staffRows = staffResult.status === 'fulfilled' && Array.isArray(staffResult.value) ? staffResult.value : null;
       const apiAgents = agentsResult.status === 'fulfilled' && Array.isArray(agentsResult.value) ? agentsResult.value : null;
       const receptionistRows = Array.from(
         new Map((apiAgents || [])
@@ -225,6 +237,9 @@ export function useAppointments({ listVisible = true, calendarVisible = false } 
 
       if (peopleRows) setPeople(peopleRows);
       if (serviceRows) setServices(serviceRows);
+      if (!peopleRows || !serviceRows) setError(APPOINTMENT_LOOKUP_ERROR);
+      else setError((current) => current === APPOINTMENT_LOOKUP_ERROR ? null : current);
+      if (staffRows) setStaff(staffRows);
       if (apiAgents) setReceptionists(receptionistRows);
       if (receptionistRows.length) {
         const catalogResult = await api.getReceptionistCatalog();
@@ -238,6 +253,8 @@ export function useAppointments({ listVisible = true, calendarVisible = false } 
       }
     } catch (err) {
       if (!abortRef.current) setError(err.message);
+    } finally {
+      if (!abortRef.current) setLookupsLoading(false);
     }
   }, []);
 
@@ -486,6 +503,8 @@ export function useAppointments({ listVisible = true, calendarVisible = false } 
 
   return {
     ...pages,
+    loading: pages.loading || lookupsLoading,
+    calendarLoading: pages.calendarLoading || lookupsLoading,
     appointments: filteredAppointments,
     calendarAppointments,
     setSortRules,
@@ -493,6 +512,7 @@ export function useAppointments({ listVisible = true, calendarVisible = false } 
     allAppointments,
     people,
     services,
+    staff,
     receptionists,
     lookups,
     justAddedAppointmentIds,

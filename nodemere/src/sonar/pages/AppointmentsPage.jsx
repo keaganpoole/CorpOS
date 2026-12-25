@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { X } from 'lucide-react';
 import { useAppointments } from '../hooks/useAppointments';
 import AppointmentsTable from './AppointmentsTable';
 
-const AppointmentsPageBody = ({ data, visible = true, className = '', defaultAppointmentDate = null, hideTitle = false, onToolbarMetaChange = null }) => {
+const CALENDAR_HIDDEN_APPOINTMENT_FIELDS = ['receptionist_id'];
+
+const AppointmentsPageBody = ({ data, visible = true, className = '', defaultAppointmentDate = null, hideTitle = false, hideAssignedReceptionist = false, onToolbarMetaChange = null }) => {
   const {
-    appointments, totalCount, people, services, receptionists, lookups, loading, error,
+    appointments, totalCount, people, services, staff, receptionists, lookups, loading, error,
     justAddedAppointmentIds,
     selectedId, setSelectedId,
     searchQuery, setSearchQuery,
@@ -15,6 +18,11 @@ const AppointmentsPageBody = ({ data, visible = true, className = '', defaultApp
 
   const [tableSchema, setTableSchema] = useState(null);
   const [creating, setCreating] = useState(false);
+  const [lookupErrorDismissed, setLookupErrorDismissed] = useState(false);
+
+  useEffect(() => {
+    setLookupErrorDismissed(false);
+  }, [error]);
 
   useEffect(() => {
     onToolbarMetaChange?.({ count: totalCount, loading });
@@ -55,10 +63,13 @@ const AppointmentsPageBody = ({ data, visible = true, className = '', defaultApp
 
   return (
     <div className={`relative flex h-full overflow-hidden bg-[#020202] ${className}`.trim()}>
-      {error && (
+      {error && !lookupErrorDismissed && (
         <div className="absolute top-0 left-0 right-0 z-50 bg-rose-500/10 border-b border-rose-500/20 px-8 py-2 flex items-center gap-3">
           <span className="text-[11px] text-rose-400 font-medium">{error}</span>
-          <button onClick={refresh} className="text-[10px] text-rose-400 underline hover:text-rose-300 ml-auto">Retry</button>
+          <button onClick={() => { setLookupErrorDismissed(false); refresh(); }} className="text-[10px] text-rose-400 underline hover:text-rose-300 ml-auto">Retry</button>
+          <button type="button" onClick={() => setLookupErrorDismissed(true)} aria-label="Dismiss loading warning" className="rounded p-1 text-rose-400/70 transition-colors hover:bg-rose-400/10 hover:text-rose-300">
+            <X size={13} />
+          </button>
         </div>
       )}
 
@@ -91,7 +102,9 @@ const AppointmentsPageBody = ({ data, visible = true, className = '', defaultApp
         onSchemaChange={setTableSchema}
         people={people}
         services={services}
+        staff={staff}
         receptionists={receptionists}
+        hiddenFieldIds={hideAssignedReceptionist ? CALENDAR_HIDDEN_APPOINTMENT_FIELDS : undefined}
         lookups={lookups}
         hideTitle={hideTitle}
         onRefresh={refresh}

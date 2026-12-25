@@ -64,14 +64,22 @@ const appointmentSmallFieldClass =
   'w-full rounded-xl border border-neutral-800 bg-neutral-900 px-4 py-3 text-sm text-neutral-100 placeholder:text-neutral-600 outline-none focus:outline-none focus-visible:outline-none focus:ring-0 focus:border-neutral-700 transition-all [color-scheme:dark]';
 
 const DETAIL_FIELD_SELECTION_KEY = 'SONAR_calendar_detail_fields';
-const DEFAULT_DETAIL_FIELD_IDS = ['service_id', 'notes'];
+const DEFAULT_DETAIL_FIELD_IDS = ['service_id', 'notes', 'staff_id'];
+
+const withStaffDetailField = (fieldIds) => {
+  const next = fieldIds.filter((fieldId) => fieldId !== 'staff_id' && fieldId !== 'receptionist_id');
+  const notesIndex = next.indexOf('notes');
+  const insertAt = notesIndex >= 0 ? notesIndex + 1 : next.length;
+  next.splice(insertAt, 0, 'staff_id');
+  return next;
+};
 
 const loadDetailFieldSelection = () => {
   try {
     const stored = localStorage.getItem(DETAIL_FIELD_SELECTION_KEY);
     if (stored) {
       const parsed = JSON.parse(stored);
-      if (Array.isArray(parsed)) return parsed;
+      if (Array.isArray(parsed)) return withStaffDetailField(parsed);
     }
   } catch {}
   return DEFAULT_DETAIL_FIELD_IDS;
@@ -126,7 +134,7 @@ function hasFieldValue(value) {
   return true;
 }
 
-function formatDetailValue(field, appointment, { servicesById, receptionistsById }) {
+function formatDetailValue(field, appointment, { servicesById, staffById }) {
   const fieldKey = field.key || field.id;
   const rawValue = appointment[fieldKey];
 
@@ -135,9 +143,9 @@ function formatDetailValue(field, appointment, { servicesById, receptionistsById
     return hasFieldValue(serviceName) ? serviceName : '';
   }
   if (fieldKey === 'person_id') return appointment._personName || appointment.client_name || '';
-  if (fieldKey === 'receptionist_id') {
-    const receptionist = receptionistsById.get(String(rawValue || ''));
-    return receptionist?.full_name || appointment._receptionistName || '';
+  if (fieldKey === 'staff_id') {
+    const staff = staffById.get(String(rawValue || ''));
+    return staff?.full_name || [staff?.first_name, staff?.last_name].filter(Boolean).join(' ').trim() || appointment._staffName || '';
   }
   if (field.type === 'date') return rawValue ? formatDate(rawValue) : '';
   if (field.type === 'time') return rawValue ? formatTime(rawValue) : '';
@@ -195,8 +203,8 @@ function CalendarDetailFieldsPopover({ fields, selectedFieldIds, onToggleField }
   );
 }
 
-function getAvatarLabel(appointment) {
-  const source = appointment._receptionistName || 'R';
+function getAvatarLabel(name) {
+  const source = name || 'R';
   return source
     .split(/\s+/)
     .filter(Boolean)
@@ -335,22 +343,24 @@ function CalendarMonthViewBody({ data, className = '', selectedDate: selectedDat
   );
   const receptionistCatalogById = lookups?.receptionistCatalogById || new Map();
   const receptionistsById = lookups?.receptionistsById || new Map();
-  const previewReceptionist = useMemo(() => {
+  const staffById = lookups?.staffById || new Map();
+  const availableOutboundReceptionist = useMemo(() => {
     const eligible = Array.from(receptionistsById.values()).find((row) => (
       row?.is_active !== false
       && String(row.status || '').trim().toLowerCase() !== 'archived'
       && ['outbound', 'all'].includes(String(row.direction || 'all').trim().toLowerCase())
     ));
-    if (!eligible) return MAGGIE_PREVIEW_RECEPTIONIST;
+    if (!eligible) return null;
     const catalog = eligible.catalog_id ? receptionistCatalogById.get(String(eligible.catalog_id)) : null;
     const banner = receptionistBanner(catalog?.banner_id || eligible.banner_id);
     return {
       name: eligible.full_name || eligible.first_name || 'Receptionist',
-      avatar: eligible.avatar || catalog?.avatar || banner || MAGGIE_PREVIEW_RECEPTIONIST.avatar,
-      banner: banner || eligible.avatar || catalog?.avatar || MAGGIE_PREVIEW_RECEPTIONIST.banner,
+      avatar: eligible.avatar || catalog?.avatar || banner || '',
+      banner: banner || eligible.avatar || catalog?.avatar || '',
     };
   }, [receptionistsById, receptionistCatalogById]);
-  const detailFields = useMemo(() => APPOINTMENT_FIELDS.filter((field) => field.table), []);
+  const previewReceptionist = availableOutboundReceptionist || MAGGIE_PREVIEW_RECEPTIONIST;
+  const detailFields = useMemo(() => APPOINTMENT_FIELDS.filter((field) => field.table && field.key !== 'receptionist_id'), []);
   const detailFieldsByKey = useMemo(
     () => new Map(detailFields.map((field) => [field.key, field])),
     [detailFields],
@@ -511,7 +521,7 @@ function CalendarMonthViewBody({ data, className = '', selectedDate: selectedDat
       const failed = result.status === 'failed';
       setCallFeedback(current => ({ ...current, [appointment.id]: {
         error: failed || uncertain,
-        message: failed ? result.failure_reason || 'The call could not be started.' : uncertain ? 'Call confirmation is pending. Please do not start another call.' : `${appointment._receptionistName || 'Your receptionist'} is handling this drop-in. Check Calls for progress.`,
+        message: failed ? result.failure_reason || 'The call could not be started.' : uncertain ? 'Call confirmation is pending. Please do not start another call.' : `${availableOutboundReceptionist?.name || 'Your receptionist'} is handling this drop-in. Check Calls for progress.`,
       } }));
       setActiveAppointmentPrompt(null);
     } catch (error) {
@@ -543,8 +553,11 @@ function CalendarMonthViewBody({ data, className = '', selectedDate: selectedDat
       const next = current.includes(fieldId)
         ? current.filter((id) => id !== fieldId)
         : [...current, fieldId];
-      saveDetailFieldSelection(next);
-      return next;
+      const ordered = fieldId === 'staff_id' && !current.includes(fieldId)
+        ? withStaffDetailField(next)
+        : next;
+      saveDetailFieldSelection(ordered);
+      return ordered;
     });
   };
 
@@ -681,26 +694,23 @@ function CalendarMonthViewBody({ data, className = '', selectedDate: selectedDat
                 const tagColor = getAppointmentColor(appointment, servicesById);
                 const category = getAppointmentCategory(appointment, servicesById);
                 const title = getAppointmentTitle(appointment, servicesById);
-                const receptionistRow = receptionistsById.get(String(appointment.receptionist_id || '')) || null;
-                const assignedReceptionistName = appointment._receptionistName || receptionistRow?.full_name || '';
-                const receptionistCatalogRow = receptionistRow?.catalog_id ? receptionistCatalogById.get(String(receptionistRow.catalog_id)) : null;
+                const staffRow = staffById.get(String(appointment.staff_id || '')) || null;
+                const assignedStaffName = appointment._staffName
+                  || staffRow?.full_name
+                  || [staffRow?.first_name, staffRow?.last_name].filter(Boolean).join(' ').trim();
                 const hasPerson = hasAppointmentPerson(appointment);
-                const avatarLabel = getAvatarLabel(appointment);
-                const avatarSrc = appointment._receptionistAvatar
-                  || receptionistRow?.avatar
-                  || receptionistCatalogRow?.avatar
-                  || (receptionistCatalogRow?.banner_id ? `https://grpgmhhtmfiwukncucaq.supabase.co/storage/v1/object/public/banners/${receptionistCatalogRow.banner_id}.png` : '')
-                  || '';
-                const receptionistBannerUrl = appointment._receptionistBannerUrl
-                  || (receptionistCatalogRow?.banner_id ? `https://grpgmhhtmfiwukncucaq.supabase.co/storage/v1/object/public/banners/${receptionistCatalogRow.banner_id}.png` : '')
-                  || avatarSrc;
+                const avatarLabel = getAvatarLabel(assignedStaffName || availableOutboundReceptionist?.name);
+                const receptionistAvatarSrc = availableOutboundReceptionist?.avatar || '';
+                const staffAvatarSrc = appointment._staffAvatar || staffRow?.avatar || '';
+                const avatarSrc = staffAvatarSrc || receptionistAvatarSrc;
+                const receptionistBannerUrl = availableOutboundReceptionist?.banner || receptionistAvatarSrc;
                 const isExpanded = expandedAppointmentId === appointment.id;
                 const visibleDetailFields = detailFieldIds
                   .map((fieldId) => detailFieldsByKey.get(fieldId))
                   .filter(Boolean)
                   .map((field) => ({
                     field,
-                    value: formatDetailValue(field, appointment, { servicesById, receptionistsById }),
+                    value: formatDetailValue(field, appointment, { servicesById, staffById }),
                   }))
                   .filter((item) => hasFieldValue(item.value));
                 const appointmentActions = dropIns.items.filter(x => x.is_active && x.available_on_status === String(appointment.status).toLowerCase()).sort((a,b) => a.sort_order - b.sort_order || a.id.localeCompare(b.id));
@@ -719,7 +729,13 @@ function CalendarMonthViewBody({ data, className = '', selectedDate: selectedDat
                   setActiveAppointmentPrompt(null);
                 };
                 return (
-                  <div key={appointment.id} className="space-y-1">
+                  <motion.div
+                    key={appointment.id}
+                    initial={{ opacity: 0, y: 3 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: Math.min(index * 0.012, 0.35) }}
+                    className="space-y-1"
+                  >
                     <AppointmentRecord
                       className="calendar-appointment-preview"
                       actionsOpen={showActionLane} actionable={hasAppointmentActions && hasPerson} missingPerson={!hasPerson}
@@ -728,8 +744,11 @@ function CalendarMonthViewBody({ data, className = '', selectedDate: selectedDat
                       onDetails={hasPerson ? () => setExpandedAppointmentId(current => current === appointment.id ? null : appointment.id) : undefined}
                       detailsLabel={hasPerson ? `Appointment details for ${getCustomerName(appointment)}` : undefined}
                       color={tagColor} category={category} time={formatTime(appointment.time)}
-                      style={{ animationDelay: `${index * 90}ms`, '--demo-receptionist-banner': `url(${receptionistBannerUrl || avatarSrc})` }}
-                      avatar={avatarSrc ? <img src={avatarSrc} alt="" className="h-full w-full object-cover" /> : avatarLabel}
+                      style={{ animationDelay: `${index * 90}ms`, '--demo-receptionist-banner': `url(${receptionistBannerUrl || receptionistAvatarSrc})` }}
+                      avatar={staffAvatarSrc && receptionistAvatarSrc && staffAvatarSrc !== receptionistAvatarSrc ? <span className="relative block h-full w-full">
+                        <img src={staffAvatarSrc} alt="" className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-150 ease-in-out ${showActionLane ? 'opacity-0' : 'opacity-100'}`} />
+                        <img src={receptionistAvatarSrc} alt="" className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-150 ease-in-out ${showActionLane ? 'opacity-100' : 'opacity-0'}`} />
+                      </span> : avatarSrc ? <img src={avatarSrc} alt="" className="h-full w-full object-cover" /> : avatarLabel}
                       avatarProps={{
                         'data-demo-actionable': hasAppointmentActions ? 'true' : undefined,
                         'data-appointment-id': hasAppointmentActions ? appointment.id : undefined,
@@ -738,17 +757,15 @@ function CalendarMonthViewBody({ data, className = '', selectedDate: selectedDat
                       overlay={activePromptAction ? <CallLayerBorderOverlay /> : null}
                       details={<>
                         <span className="inline-flex h-4 items-center truncate text-xs font-semibold leading-none text-zinc-200">{title}</span>
-                        <span className="inline-flex h-4 items-center text-[10px] font-medium italic leading-none text-zinc-500"><span className="calendar-with-full">with</span><span className="calendar-with-short hidden">w/</span></span>
-                        <span className="inline-flex h-4 items-center truncate text-[10px] font-medium leading-none text-zinc-400">{getCustomerName(appointment)}</span>
-                        {assignedReceptionistName && <>
-                          <span className="appointment-record-detail-via inline-flex h-4 items-center text-[10px] font-medium italic leading-none text-zinc-500">via</span>
-                          <span className="appointment-record-detail-receptionist inline-flex h-4 items-center truncate text-[10px] font-medium leading-none text-zinc-400">{assignedReceptionistName}</span>
+                        {assignedStaffName && <>
+                          <span className="inline-flex h-4 items-center text-[10px] font-medium italic leading-none text-zinc-500"><span className="calendar-with-full">with</span><span className="calendar-with-short hidden">w/</span></span>
+                          <span className="inline-flex h-4 items-center truncate text-[10px] font-medium leading-none text-zinc-400">{assignedStaffName}</span>
                         </>}
                       </>}
                       actions={<AnimatePresence mode="wait" propagate initial={false}>
                         {activePromptAction ? <motion.div key="action-prompt" initial={{ opacity: 0, x: -14, scale: .96 }} animate={{ opacity: 1, x: 0, scale: 1 }} exit={{ opacity: 0, x: -12, scale: .97 }} transition={{ duration: .28, ease: [.22, 1, .36, 1] }} style={{ willChange: 'transform, opacity' }} className="flex min-w-0 flex-1">
                           <div className="drop-in-confirm" onClick={e => e.stopPropagation()}>
-                            <span title={`${appointment._receptionistName || 'Receptionist'} will call ${getCustomerFirstName(appointment)} to ${promptPurpose}?`}>
+                            <span title={`${availableOutboundReceptionist?.name || 'Receptionist'} will call ${getCustomerFirstName(appointment)} to ${promptPurpose}?`}>
                               Call customer to {promptPurpose}?
                             </span>
                             <button type="button" disabled={callingAppointment !== null} onClick={() => runDropIn(appointment, activeAppointmentPrompt)}>
@@ -791,7 +808,7 @@ function CalendarMonthViewBody({ data, className = '', selectedDate: selectedDat
                         </motion.div>
                       )}
                     </AnimatePresence>
-                  </div>
+                  </motion.div>
                 );
               })}
             </div>

@@ -173,7 +173,7 @@ export const api = {
   getVoiceCatalogVoice: (voiceId) => strictGetJSON(`/api/voice-catalog/${encodeURIComponent(voiceId)}`),
   getPeople: (limit = 500) => fetchJSON(`/api/sonar/people?limit=${limit}`),
   getPeoplePage: (options) => postJSON('/api/sonar/people/page', options, CRM_READ_TIMEOUT_MS),
-  getPeopleForCRM: (limit = 500, offset = 0) => strictGetJSON(`/api/sonar/people?limit=${limit}&offset=${offset}`, CRM_READ_TIMEOUT_MS),
+  getPeopleForCRM: (limit = 500, offset = 0, timeoutMs = CRM_READ_TIMEOUT_MS) => strictGetJSON(`/api/sonar/people?limit=${limit}&offset=${offset}`, timeoutMs),
   previewPeopleImport: async (file) => {
     const body = new FormData();
     body.append('file', file);
@@ -195,7 +195,7 @@ export const api = {
   createStaff: (staff) => postJSON('/api/sonar/staff', staff),
   updateStaff: (id, staff) => putJSON(`/api/sonar/staff/${encodeURIComponent(id)}`, staff),
   deleteStaff: (id) => deleteJSON(`/api/sonar/staff/${encodeURIComponent(id)}`),
-  getServices: () => fetchJSON('/api/sonar/services'),
+  getServices: (timeoutMs = API_TIMEOUT_MS) => fetchJSON('/api/sonar/services', timeoutMs),
   createService: (service) => postJSON('/api/sonar/services', service),
   updateService: (id, service) => putJSON(`/api/sonar/services/${encodeURIComponent(id)}`, service),
   deleteService: (id) => deleteJSON(`/api/sonar/services/${encodeURIComponent(id)}`),

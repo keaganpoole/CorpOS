@@ -12,7 +12,7 @@ COLUMNS = ("id,date,time,duration,status,source,notes,person_id,service_id,"
 
 class SortRule(BaseModel):
     field: Literal["person_id", "service_id", "date", "time", "duration", "status",
-                   "source", "notes", "receptionist_id", "created_at", "updated_at"]
+                   "source", "notes", "staff_id", "receptionist_id", "created_at", "updated_at"]
     direction: Literal["asc", "desc"]
 
 

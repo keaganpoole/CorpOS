@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import MobileRecords from '../components/MobileRecords';
 import useDashboardViewport from '../hooks/useDashboardViewport';
 import { createPortal } from 'react-dom';
@@ -652,7 +652,7 @@ const InlineMultiSelect = ({ value, options, onSave, optionColors = {} }) => {
   );
 };
 
-const InlineLookupSelect = ({ value, options = [], onSave, placeholder = 'Select...' }) => {
+const InlineLookupSelect = ({ value, options = [], onSave, placeholder = 'Select...', searchPlaceholder = null, scrollable = false, showAvatars = false }) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [menuPosition, setMenuPosition] = useState(null);
@@ -660,6 +660,7 @@ const InlineLookupSelect = ({ value, options = [], onSave, placeholder = 'Select
   const menuRef = useRef(null);
   const current = options.find((option) => String(option.value) === String(value)) || null;
   const filtered = options.filter((option) => option.label.toLowerCase().includes(query.toLowerCase()));
+  const getInitials = (label = '') => label.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part.charAt(0).toUpperCase()).join('') || 'S';
 
   const updateMenuPosition = useCallback(() => {
     const rect = ref.current?.getBoundingClientRect();
@@ -692,7 +693,12 @@ const InlineLookupSelect = ({ value, options = [], onSave, placeholder = 'Select
         onClick={(event) => { event.stopPropagation(); setOpen((next) => !next); }}
         className="w-full min-h-[26px] inline-flex items-center justify-between gap-2 px-2.5 py-1 rounded-lg text-[10px] font-semibold tracking-[-0.02em] border bg-white/[0.04] text-white border-white/[0.08]"
       >
-        <span className={`truncate ${current ? 'text-zinc-400' : 'text-zinc-600'}`}>{current?.label || placeholder}</span>
+        <span className={`flex min-w-0 items-center gap-1.5 truncate ${current ? 'text-zinc-400' : 'text-zinc-600'}`}>
+          {showAvatars && current && <span className="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/[0.08] bg-white/[0.04] text-[8px] font-bold text-zinc-300">
+            {current.avatar ? <img src={current.avatar} alt="" className="h-full w-full object-cover" /> : getInitials(current.label)}
+          </span>}
+          <span className="truncate">{current?.label || placeholder}</span>
+        </span>
         <ChevronDown size={10} className="shrink-0 text-zinc-600" />
       </button>
       {createPortal(
@@ -718,11 +724,14 @@ const InlineLookupSelect = ({ value, options = [], onSave, placeholder = 'Select
                 <input
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
-                  placeholder={`Search ${placeholder.toLowerCase()}...`}
+                  placeholder={searchPlaceholder || `Search ${placeholder.toLowerCase()}...`}
                   className="w-full rounded-lg border border-white/[0.06] bg-[#0a0a0a] px-2.5 py-2 text-[11px] text-white outline-none placeholder:text-zinc-700 focus:!outline-none"
                 />
               </div>
-              <div className="max-h-full overflow-y-auto custom-scrollbar py-1">
+              <div
+                className="max-h-full overflow-y-auto custom-scrollbar py-1"
+                style={scrollable ? { maxHeight: Math.max(64, (menuPosition?.maxHeight ?? 360) - 56) } : undefined}
+              >
                 <button
                   type="button"
                   onClick={() => { setOpen(false); onSave(null); }}
@@ -741,6 +750,9 @@ const InlineLookupSelect = ({ value, options = [], onSave, placeholder = 'Select
                       onClick={() => { setOpen(false); if (!isActive) onSave(option.value); }}
                       className={`w-full text-left px-3 py-2 text-[11px] font-semibold tracking-[-0.02em] flex items-center gap-2 hover:bg-white/[0.06] ${isActive ? 'text-white' : 'text-zinc-400'}`}
                     >
+                      {showAvatars && <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/[0.08] bg-white/[0.04] text-[9px] font-bold text-zinc-300">
+                        {option.avatar ? <img src={option.avatar} alt="" className="h-full w-full object-cover" /> : getInitials(option.label)}
+                      </span>}
                       <span className="min-w-0 flex-1 truncate">{option.label}</span>
                       {isActive && <Check size={11} className="ml-auto text-white" />}
                     </motion.button>
@@ -825,6 +837,8 @@ const AppointmentCell = ({ colId, appointment, dc, autoSave, onSelect, fieldConf
       );
     case 'service_id':
       return <InlineLookupSelect value={appointment.service_id} options={lookupOptions.services || []} placeholder="Select service" onSave={(v) => autoSave(appointment.id, 'service_id', v)} />;
+    case 'staff_id':
+      return <InlineLookupSelect value={appointment.staff_id} options={lookupOptions.staff || []} placeholder="Assign staff" searchPlaceholder="Search staff" scrollable showAvatars onSave={(v) => autoSave(appointment.id, 'staff_id', v)} />;
     case 'receptionist_id': {
       const receptionist = receptionistsById.get(String(appointment.receptionist_id || '')) || null;
       const receptionistName = receptionist?.full_name || appointment._receptionistName || 'Unassigned';
@@ -862,10 +876,12 @@ const AppointmentCell = ({ colId, appointment, dc, autoSave, onSelect, fieldConf
   }
 };
 
-const buildColumns = (fieldConfig = {}) => [
+const EMPTY_HIDDEN_FIELD_IDS = [];
+
+const buildColumns = (fieldConfig = {}, hiddenFieldIds = EMPTY_HIDDEN_FIELD_IDS) => [
   { id: 'select', label: '', width: '20px', sortKey: null },
   { id: 'avatar', label: '', width: '24px', sortKey: null },
-  ...TABLE_COLUMNS.filter((field) => !fieldConfig[field.key]?.hidden || isColumnLocked(field.key)).map((field) => ({
+  ...TABLE_COLUMNS.filter((field) => !hiddenFieldIds.includes(field.key) && (!fieldConfig[field.key]?.hidden || isColumnLocked(field.key))).map((field) => ({
     id: field.key,
     label: field.label,
     width: field.tableWidth || {
@@ -876,6 +892,7 @@ const buildColumns = (fieldConfig = {}) => [
       multi_select: '220px',
       person_lookup: '220px',
       service_lookup: '180px',
+      staff_lookup: '190px',
       receptionist_lookup: '190px',
       boolean: '110px',
       timestamp: '150px',
@@ -906,8 +923,8 @@ const ensureRequiredColumnVisibility = (config = {}) => {
   return next;
 };
 
-const getAllDataColumns = (fieldConfig = {}) => [
-  ...TABLE_COLUMNS.map((field) => ({
+const getAllDataColumns = (fieldConfig = {}, hiddenFieldIds = EMPTY_HIDDEN_FIELD_IDS) => [
+  ...TABLE_COLUMNS.filter((field) => !hiddenFieldIds.includes(field.key)).map((field) => ({
     id: field.key,
     label: field.label,
     width: field.tableWidth || {
@@ -918,6 +935,7 @@ const getAllDataColumns = (fieldConfig = {}) => [
       multi_select: '220px',
       person_lookup: '220px',
       service_lookup: '180px',
+      staff_lookup: '190px',
       receptionist_lookup: '190px',
       boolean: '110px',
       timestamp: '150px',
@@ -1153,7 +1171,7 @@ const RowHeightPopover = ({ value, onChange }) => {
   );
 };
 
-const AppointmentsTable = ({ appointments, loading, visible, loadMore, loadingMore, hasMore, onSortRules, onStatusFilter, justAddedAppointmentIds = [], selectedId, onSelect, searchQuery, onSearchChange, sourceFilter, onSourceFilterChange, sortBy, sortDir, onSort, onCreateInline, creating = false, onDeleteMany, totalCount, onUpdateAppointment, onSchemaChange, people = [], services = [], receptionists = [], hideTitle = false, onRefresh, onCreateRecord, onSaveRecord, defaultAppointmentDate }) => {
+const AppointmentsTable = ({ appointments, loading, visible, loadMore, loadingMore, hasMore, onSortRules, onStatusFilter, justAddedAppointmentIds = [], selectedId, onSelect, searchQuery, onSearchChange, sourceFilter, onSourceFilterChange, sortBy, sortDir, onSort, onCreateInline, creating = false, onDeleteMany, totalCount, onUpdateAppointment, onSchemaChange, people = [], services = [], staff = [], receptionists = [], hideTitle = false, hiddenFieldIds = EMPTY_HIDDEN_FIELD_IDS, onRefresh, onCreateRecord, onSaveRecord, defaultAppointmentDate }) => {
   const { isPhone } = useDashboardViewport();
   const [viewSettings, setViewSettings] = useState(() => ({
     rowHeight: 3,
@@ -1164,13 +1182,22 @@ const AppointmentsTable = ({ appointments, loading, visible, loadMore, loadingMo
   const density = viewSettings.rowHeight ?? 3;
   const [businessId, setBusinessId] = useState(null);
   const [fieldConfig, setFieldConfig] = useState(() => ensureRequiredColumnVisibility(loadFieldConfig()));
-  const [columns, setColumns] = useState(() => buildColumns(DEFAULT_FIELD_CONFIG));
+  const [columns, setColumns] = useState(() => buildColumns(DEFAULT_FIELD_CONFIG, hiddenFieldIds));
   const [colorbarRules, setColorbarRules] = useState(() => loadColorbarRules());
   const [settingsField, setSettingsField] = useState(null);
   const [showColorbarStudio, setShowColorbarStudio] = useState(false);
   const tableScrollRef = useRef(null);
+  const horizontalScrollRef = useRef(null);
+  const stickyHorizontalScrollRef = useRef(null);
+  const stickyHorizontalContentRef = useRef(null);
   const headerStickyRef = useRef(null);
   const headerRowRef = useRef(null);
+  const headerScrollRef = useRef(null);
+  const [headerPortalTarget, setHeaderPortalTarget] = useState(null);
+  const setHeaderScrollNode = useCallback((node) => {
+    headerScrollRef.current = node;
+    setHeaderPortalTarget(node);
+  }, []);
   const headerRefs = useRef({});
   const [dragIndex, setDragIndex] = useState(null);
   const [dragOverIndex, setDragOverIndex] = useState(null);
@@ -1190,18 +1217,23 @@ const AppointmentsTable = ({ appointments, loading, visible, loadMore, loadingMo
 
   const anySelected = selectedIds.length > 0;
   const zones = useMemo(() => getSavedZones(fieldConfig), [fieldConfig]);
-  const allDataColumns = useMemo(() => getAllDataColumns(fieldConfig), [fieldConfig]);
+  const allDataColumns = useMemo(() => getAllDataColumns(fieldConfig, hiddenFieldIds), [fieldConfig, hiddenFieldIds]);
   const lookupOptions = useMemo(() => ({
     people: people.map((person) => ({
       value: String(person.id),
       label: [person.first_name, person.last_name].filter(Boolean).join(' ').trim() || person.phone || person.email || 'Untitled Person',
     })),
     services: services.map((service) => ({ value: String(service.id), label: service.name || 'Untitled Service' })),
+    staff: staff.map((member) => ({
+      value: String(member.id),
+      label: member.full_name || [member.first_name, member.last_name].filter(Boolean).join(' ').trim() || `Staff ${member.id}`,
+      avatar: member.avatar || null,
+    })),
     receptionists: receptionists.map((receptionist) => ({
       value: String(receptionist.id),
       label: receptionist.full_name || receptionist.first_name || `Receptionist ${receptionist.id}`,
     })),
-  }), [people, receptionists, services]);
+  }), [people, receptionists, services, staff]);
   const receptionistsById = useMemo(
     () => new Map((receptionists || []).map((receptionist) => [String(receptionist.id), receptionist])),
     [receptionists],
@@ -1235,7 +1267,7 @@ const AppointmentsTable = ({ appointments, loading, visible, loadMore, loadingMo
 
   useEffect(() => {
     setColumns((prev) => {
-      const built = buildColumns(fieldConfig);
+      const built = buildColumns(fieldConfig, hiddenFieldIds);
       const prevOrder = prev.map((col) => col.id);
       const byId = new Map(built.map((col) => [col.id, col]));
       const next = [];
@@ -1248,7 +1280,7 @@ const AppointmentsTable = ({ appointments, loading, visible, loadMore, loadingMo
       byId.forEach((col) => next.push(col));
       return next;
     });
-  }, [fieldConfig]);
+  }, [fieldConfig, hiddenFieldIds]);
 
   useEffect(() => {
     onSchemaChange?.({ columns, fieldConfig });
@@ -1274,7 +1306,7 @@ const AppointmentsTable = ({ appointments, loading, visible, loadMore, loadingMo
       })
       .filter(Boolean);
     setHeaderMetrics(nextMetrics);
-  }, [columns]);
+  }, [columns, headerPortalTarget]);
 
   useEffect(() => {
     measureHeaderMetrics();
@@ -1399,8 +1431,8 @@ const AppointmentsTable = ({ appointments, loading, visible, loadMore, loadingMo
   }, []);
 
   const resetColumnOrder = useCallback(() => {
-    setColumns(buildColumns(fieldConfig));
-  }, [fieldConfig]);
+    setColumns(buildColumns(fieldConfig, hiddenFieldIds));
+  }, [fieldConfig, hiddenFieldIds]);
 
   const setColumnHidden = useCallback((key, hidden) => {
     if (isColumnLocked(key)) return;
@@ -1428,38 +1460,26 @@ const AppointmentsTable = ({ appointments, loading, visible, loadMore, loadingMo
     onSortRules(viewSettings.sortRules.filter((rule) => rule.field).map(({ field, direction }) => ({ field, direction })));
   }, [onSortRules, viewSettings.sortRules]);
 
-  const [viewport, setViewport] = useState({ top: 0, height: 0 });
   // The 32px selection cell sets the minimum height. Include vertical padding and the divider.
   const rowHeight = Math.max(32, 24 + Math.floor(density / 2) * 4) + density * 4 + 1;
-  const overscan = 5;
-  const first = Math.max(0, Math.floor(viewport.top / rowHeight) - overscan);
-  const last = Math.min(appointments.length, Math.ceil((viewport.top + viewport.height) / rowHeight) + overscan + 1);
-  const visibleRows = appointments.slice(first, last);
-  const spacers = {
-    paddingTop: Math.min(first, appointments.length) * rowHeight,
-    paddingBottom: (appointments.length - last) * rowHeight,
-  };
-  const measureViewport = useCallback(() => {
+  const checkForMoreAppointments = useCallback(() => {
     const node = tableScrollRef.current;
     if (!node || !visible || !node.clientHeight) return;
-    const top = Math.floor(node.scrollTop / rowHeight) * rowHeight;
-    const height = node.clientHeight;
-    setViewport((old) => old.top === top && old.height === height ? old : { top, height });
-    if (hasMore && !loading && node.scrollHeight - node.scrollTop - height < rowHeight * 15) loadMore();
+    const remaining = node.scrollHeight - node.scrollTop - node.clientHeight;
+    if (hasMore && !loading && remaining < rowHeight * 15) loadMore();
   }, [visible, hasMore, loading, rowHeight, loadMore]);
 
   useEffect(() => {
     const node = tableScrollRef.current;
     if (!node || !visible) return;
-    measureViewport();
-    const observer = new ResizeObserver(measureViewport);
+    checkForMoreAppointments();
+    const observer = new ResizeObserver(checkForMoreAppointments);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [measureViewport, visible, isPhone, appointments.length]);
+  }, [checkForMoreAppointments, visible, isPhone, appointments.length]);
 
   useEffect(() => {
     if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0;
-    setViewport((old) => ({ ...old, top: 0 }));
   }, [searchQuery, sourceFilter, sortBy, sortDir, viewSettings.sortRules]);
 
   const frozenCount = Math.min(Math.max(viewSettings.frozenCount || 0, 0), columns.length);
@@ -1499,15 +1519,51 @@ const AppointmentsTable = ({ appointments, loading, visible, loadMore, loadingMo
   const frozenPaneWidth = frozenCount > 0 ? frozenDividerLeft : 0;
   const splitPaneScrollPadding = frozenCount > 0 ? 6 : 20;
 
+  useLayoutEffect(() => {
+    const source = horizontalScrollRef.current;
+    const sticky = stickyHorizontalScrollRef.current;
+    const content = stickyHorizontalContentRef.current;
+    if (!source || !sticky || !content) return undefined;
+    let proxyDrivenScrollLeft = null;
+    const updateWidth = () => {
+      content.style.width = `${source.scrollWidth}px`;
+      sticky.scrollLeft = source.scrollLeft;
+      if (headerScrollRef.current) headerScrollRef.current.scrollLeft = source.scrollLeft;
+    };
+    const onSourceScroll = () => {
+      const wasProxyDriven = proxyDrivenScrollLeft !== null
+        && Math.abs(source.scrollLeft - proxyDrivenScrollLeft) < 1;
+      proxyDrivenScrollLeft = null;
+      if (!wasProxyDriven) sticky.scrollLeft = source.scrollLeft;
+      if (headerScrollRef.current) headerScrollRef.current.scrollLeft = source.scrollLeft;
+    };
+    const onStickyScroll = () => {
+      proxyDrivenScrollLeft = sticky.scrollLeft;
+      source.scrollLeft = sticky.scrollLeft;
+    };
+    updateWidth();
+    source.addEventListener('scroll', onSourceScroll, { passive: true });
+    sticky.addEventListener('scroll', onStickyScroll, { passive: true });
+    const observer = new ResizeObserver(updateWidth);
+    observer.observe(source);
+    if (source.firstElementChild) observer.observe(source.firstElementChild);
+    return () => {
+      source.removeEventListener('scroll', onSourceScroll);
+      sticky.removeEventListener('scroll', onStickyScroll);
+      observer.disconnect();
+    };
+  }, [appointments.length, columns.length, frozenCount, headerPortalTarget]);
+
   const findClosestFrozenBoundary = useCallback((clientX) => {
     const rowRect = headerRowRef.current?.getBoundingClientRect();
     if (!rowRect) return 0;
-    const relativeX = clientX - rowRect.left;
+    const viewportX = clientX - rowRect.left;
+    const relativeX = viewportX + (viewportX >= frozenPaneWidth ? (horizontalScrollRef.current?.scrollLeft || 0) : 0);
     const closestTarget = frozenSnapTargets.reduce((closest, target) => (
       Math.abs(target.left - relativeX) < Math.abs(closest.left - relativeX) ? target : closest
     ), frozenSnapTargets[0] || { count: 0, left: 0 });
     return closestTarget.count;
-  }, [frozenSnapTargets]);
+  }, [frozenPaneWidth, frozenSnapTargets]);
 
   const handleFrozenPointerDown = useCallback((event) => {
     event.preventDefault();
@@ -1533,7 +1589,8 @@ const AppointmentsTable = ({ appointments, loading, visible, loadMore, loadingMo
   const findClosestZoneMetric = useCallback((clientX) => {
     if (!headerRowRef.current || headerMetrics.length === 0) return null;
     const rowRect = headerRowRef.current.getBoundingClientRect();
-    const relativeX = clientX - rowRect.left;
+    const viewportX = clientX - rowRect.left;
+    const relativeX = viewportX + (viewportX >= frozenPaneWidth ? (horizontalScrollRef.current?.scrollLeft || 0) : 0);
     const eligibleMetrics = headerMetrics.filter((metric) => metric.eligible);
     if (!eligibleMetrics.length) return null;
     const containing = eligibleMetrics.find((metric) => relativeX >= metric.left && relativeX <= metric.right);
@@ -1541,7 +1598,7 @@ const AppointmentsTable = ({ appointments, loading, visible, loadMore, loadingMo
     return eligibleMetrics.reduce((closest, metric) => (
       Math.abs(metric.center - relativeX) < Math.abs(closest.center - relativeX) ? metric : closest
     ), eligibleMetrics[0]);
-  }, [headerMetrics]);
+  }, [frozenPaneWidth, headerMetrics]);
 
   const handleZonePointerDown = useCallback((event, startIndex) => {
     event.preventDefault();
@@ -1685,7 +1742,7 @@ const AppointmentsTable = ({ appointments, loading, visible, loadMore, loadingMo
   const zonePalette = useMemo(() => zoneLayouts.find((zone) => zone.id === zonePaletteId) || null, [zoneLayouts, zonePaletteId]);
   const zonePalettePosition = zonePalette && headerRowRef.current && headerStickyRef.current
     ? {
-        left: headerRowRef.current.getBoundingClientRect().left + zonePalette.center,
+        left: headerRowRef.current.getBoundingClientRect().left + zonePalette.center - (zonePalette.center >= frozenPaneWidth ? (horizontalScrollRef.current?.scrollLeft || 0) : 0),
         top: headerStickyRef.current.getBoundingClientRect().top,
       }
     : null;
@@ -1829,32 +1886,45 @@ const AppointmentsTable = ({ appointments, loading, visible, loadMore, loadingMo
   );
 
   const renderSplitTable = () => (
-    <div ref={tableScrollRef} onScroll={measureViewport} style={{ overflowAnchor: 'none' }} className="relative flex-1 overflow-auto custom-scrollbar">
-      <div ref={headerRowRef} className={`relative flex ${frozenCount ? 'w-max min-w-full' : 'min-w-0'}`}>
-        <div
-          className="sticky left-0 z-20 shrink-0 overflow-clip border-r border-white/[0.04] bg-[#0a0a0a]"
-          style={{ width: frozenPaneWidth, minWidth: frozenPaneWidth }}
-        >
-          {frozenCount > 0 && (
-            <div className="sticky top-0 z-20 border-b border-white/[0.04] bg-[#0a0a0a]/95 backdrop-blur-sm">
-              <div className="flex items-center gap-3 py-2 pl-5 pr-0 group" style={{ paddingTop: '15px' }}>
-                {frozenColumns.map((col) => renderHeaderColumn(col, columns.findIndex((column) => column.id === col.id)))}
-              </div>
-            </div>
-          )}
-          <div className="divide-y divide-white/[0.02]" style={spacers}>
-            {!loading && frozenCount > 0 && visibleRows.map((appointment) => {
+    <div ref={tableScrollRef} onScroll={checkForMoreAppointments} style={{ overflowAnchor: 'none' }} className="relative flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar">
+      <div ref={headerRowRef} className="sticky top-0 z-40 flex min-w-0 border-b border-white/[0.04] bg-[#0a0a0a]">
+        <div className="shrink-0 overflow-hidden border-r border-white/[0.04]" style={{ width: frozenPaneWidth, minWidth: frozenPaneWidth }}>
+          {frozenCount > 0 && <div className="flex items-center gap-3 py-2 pl-5 pr-0 group" style={{ paddingTop: '15px' }}>
+            {frozenColumns.map((col) => renderHeaderColumn(col, columns.findIndex((column) => column.id === col.id)))}
+          </div>}
+        </div>
+        <div ref={setHeaderScrollNode} className="min-w-0 flex-1 overflow-hidden" />
+        <div className="pointer-events-none absolute top-0 z-[80] h-0 w-0" style={{ left: frozenCount > 0 ? frozenPaneWidth : frozenHandleLeft }}>
+          {isDraggingFrozenDivider && <div className="absolute top-0 h-[calc(100vh-220px)] border-l border-dotted border-zinc-300/35" />}
+          <button
+            type="button"
+            onPointerDown={handleFrozenPointerDown}
+            className="pointer-events-auto absolute -left-[10px] top-[18px] flex h-5 w-5 -translate-y-1/2 cursor-ew-resize items-center justify-center rounded-full border border-white/[0.08] bg-[#101010]/95 text-zinc-500 transition-colors hover:border-white/20 hover:text-white"
+            aria-label="Drag frozen column divider"
+          >
+            <GripVertical size={10} />
+          </button>
+        </div>
+      </div>
+      <div className="relative flex min-w-0">
+        <div className="shrink-0 overflow-clip border-r border-white/[0.04] bg-[#0a0a0a]" style={{ width: frozenPaneWidth, minWidth: frozenPaneWidth }}>
+          <div className="divide-y divide-white/[0.02]">
+            {!loading && frozenCount > 0 && appointments.map((appointment, index) => {
               const isRowSelected = selectedId === appointment.id;
               const isRowBulkSelected = selectedIds.includes(appointment.id);
+              const cascadeIndex = index % 200;
               return (
-                <div
+                <motion.div
                   key={`frozen-${appointment._clientKey || appointment.id}`}
+                  initial={{ opacity: 0, y: 3 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: Math.min(cascadeIndex * 0.012, 0.35) }}
                   onContextMenu={(event) => handleContextMenu(event, appointment.id)}
                   className={`group pl-5 pr-0 ${dc.row} flex items-center gap-3 transition-all duration-150 relative ${isRowSelected ? 'bg-white/[0.02]' : 'hover:bg-white/[0.02]'} ${isRowBulkSelected ? 'bg-white/[0.02]' : ''}`}
                 >
                   {renderColorbar(appointment, 'cb-frozen')}
                   {frozenColumns.map((col) => renderAppointmentColumn(col, appointment))}
-                </div>
+                </motion.div>
               );
             })}
             {!loading && appointments.length > 0 && frozenCount > 0 && (
@@ -1876,24 +1946,10 @@ const AppointmentsTable = ({ appointments, loading, visible, loadMore, loadingMo
             )}
           </div>
         </div>
-        <div
-          className="pointer-events-none absolute top-0 z-[80] h-0 w-0"
-          style={{ left: frozenCount > 0 ? frozenPaneWidth : frozenHandleLeft }}
-        >
-          {isDraggingFrozenDivider && (
-            <div className="absolute top-0 h-[calc(100vh-220px)] border-l border-dotted border-zinc-300/35" />
-          )}
-          <button
-            type="button"
-            onPointerDown={handleFrozenPointerDown}
-            className="pointer-events-auto absolute -left-[10px] top-[18px] flex h-5 w-5 -translate-y-1/2 cursor-ew-resize items-center justify-center rounded-full border border-white/[0.08] bg-[#101010]/95 text-zinc-500 transition-colors hover:border-white/20 hover:text-white"
-            aria-label="Drag frozen column divider"
-          >
-            <GripVertical size={10} />
-          </button>
-        </div>
-        <div className="min-w-0 flex-1 overflow-visible">
-          <div ref={headerStickyRef} className="sticky top-0 z-10 border-b border-white/[0.04] bg-[#0a0a0a]/95 backdrop-blur-sm overflow-visible">
+        <div ref={horizontalScrollRef} className="crm-horizontal-scroll min-w-0 flex-1 overflow-x-auto overflow-y-visible custom-scrollbar">
+          <div className="min-w-max">
+          {headerPortalTarget && createPortal(
+          <div ref={headerStickyRef} className="min-w-max border-b border-white/[0.04] bg-[#0a0a0a] overflow-visible">
             <div className="relative">
               <div className="hidden" style={{ left: frozenCount > 0 ? 0 : frozenHandleLeft }}>
                 {isDraggingFrozenDivider && <div className="absolute top-0 h-[calc(100vh-220px)] border-l border-dotted border-zinc-300/35" />}
@@ -1943,6 +1999,7 @@ const AppointmentsTable = ({ appointments, loading, visible, loadMore, loadingMo
                       event.stopPropagation();
                       setZonePaletteId(zone.id);
                     }}
+                    onMouseEnter={() => setZonePaletteId(zone.id)}
                     className="absolute z-10 rounded-full pointer-events-auto"
                     style={{ left: zone.left, width: zone.width, top: Math.max(zone.top - 8, 0), height: 16 }}
                     aria-label="Edit zone color"
@@ -2003,24 +2060,28 @@ const AppointmentsTable = ({ appointments, loading, visible, loadMore, loadingMo
                 {scrollableColumns.map((col) => renderHeaderColumn(col, columns.findIndex((column) => column.id === col.id)))}
               </div>
             </div>
-          </div>
+          </div>, headerPortalTarget)}
 
-          <div className="divide-y divide-white/[0.02]" style={spacers}>
+          <div className="divide-y divide-white/[0.02]">
             {loading ? null : appointments.length === 0 ? null : (
               <>
-                {visibleRows.map((appointment) => {
+                {appointments.map((appointment, index) => {
                   const isRowSelected = selectedId === appointment.id;
                   const isRowBulkSelected = selectedIds.includes(appointment.id);
+                  const cascadeIndex = index % 200;
                   return (
-                    <div
+                    <motion.div
                       key={appointment._clientKey || appointment.id}
+                      initial={{ opacity: 0, y: 3 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ delay: Math.min(cascadeIndex * 0.012, 0.35) }}
                       onContextMenu={(event) => handleContextMenu(event, appointment.id)}
                       className={`group pr-5 ${dc.row} flex items-center gap-3 min-w-max transition-all duration-150 relative ${isRowSelected ? 'bg-white/[0.02]' : 'hover:bg-white/[0.02]'} ${isRowBulkSelected ? 'bg-white/[0.02]' : ''}`}
                       style={{ paddingLeft: splitPaneScrollPadding }}
                     >
                       {frozenCount === 0 && renderColorbar(appointment)}
                       {scrollableColumns.map((col) => renderAppointmentColumn(col, appointment))}
-                    </div>
+                    </motion.div>
                   );
                 })}
                 <button
@@ -2042,7 +2103,15 @@ const AppointmentsTable = ({ appointments, loading, visible, loadMore, loadingMo
               </>
             )}
           </div>
+          </div>
         </div>
+      </div>
+      <div
+        ref={stickyHorizontalScrollRef}
+        className="crm-sticky-horizontal-scroll sticky bottom-0 z-30 h-[14px] overflow-x-auto overflow-y-hidden border-t border-white/[0.04] bg-[#090909]/95"
+        aria-label="Appointments table horizontal scrollbar"
+      >
+        <div ref={stickyHorizontalContentRef} className="h-px" />
       </div>
       {visible && loadingMore && (
         <span role="status" className="crm-loading-more sticky bottom-0 left-5 block h-0 w-fit -translate-y-5 text-[11px] text-zinc-500">
@@ -2059,7 +2128,7 @@ const AppointmentsTable = ({ appointments, loading, visible, loadMore, loadingMo
       {isPhone && <MobileRecords active={isPhone} kind="appointment"
         records={appointments} visible={visible} onLoadMore={loadMore} loadingMore={loadingMore} onStatusFilter={onStatusFilter} loading={loading} totalCount={totalCount}
         fields={APPOINTMENT_FIELDS} visibleFields={columns.map((column) => column.id)} config={fieldConfig}
-        lookups={{ person_id: lookupOptions.people, service_id: lookupOptions.services, receptionist_id: lookupOptions.receptionists }}
+        lookups={{ person_id: lookupOptions.people, service_id: lookupOptions.services, staff_id: lookupOptions.staff, receptionist_id: lookupOptions.receptionists }}
         titleFor={(record) => lookupOptions.people.find((person) => person.value === String(record.person_id))?.label || 'Unassigned appointment'}
         subtitleFor={(record) => `${formatDate(record.date)} · ${formatTime(record.time)}`}
         search={searchQuery} onSearch={onSearchChange} onRefresh={onRefresh}
