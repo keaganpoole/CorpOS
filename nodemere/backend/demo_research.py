@@ -3,8 +3,8 @@
 The production entry point accepts only a claimed demo generation. The research
 result is data for subsequent phases, and never writes business records.
 """
-from collections import deque
-from collections import Counter
+from collections import Counter, deque
+from itertools import islice
 import hashlib
 import json
 import re
@@ -14,6 +14,7 @@ from urllib.parse import urljoin, urlsplit
 from .demo import PreparationStopped as ResearchStopped, claimed_demo
 from .demo_research_facts import (Evidence, Fact, ResearchTarget, SuppliedFact, FIELDS,
                                   folded, match_listing, phone_key, street_key)
+from .demo_staff_photos import candidates as staff_candidates, MAX_CANDIDATES
 from .demo_research_providers import MapsProvider, OpenRouterExtractor, ProviderFailure, SOURCE_CACHE, cache_key
 from .demo_research_web import (Page, PublicWeb, SourceError, booking_platform, canonical,
                                domain, observed_now, sitemap_links)
@@ -175,6 +176,7 @@ class ResearchEngine:
         self.start = time.monotonic()
         self.attempts, self.receipts, self.questions, self.booking_links = [], [], [], []
         self.unvisited = []
+        self.staff_photos = []
         self.interior_image_candidates = []
         self.seen_interior_image_urls = set()
         self.interior_image_direction = None
@@ -402,6 +404,9 @@ class ResearchEngine:
                     self.attempts.append({"url": response.url, "kind": "branch_check",
                                           "status": "target_anchored" if location_anchored else "unanchored",
                                           "full_visible_text": True, "other_branch_present": other_branch})
+                    if page and (single or location_anchored) and len(self.staff_photos) < MAX_CANDIDATES:
+                        remaining = MAX_CANDIDATES - len(self.staff_photos)
+                        self.staff_photos.extend(islice(staff_candidates(response), remaining))
                     pages.append({"url": response.url, "title": page.title if page else "",
                                   "excerpt": page.excerpt if page else " ".join(text.split())[:420],
                                   "text": text, "response": response, "single": single,
@@ -753,6 +758,7 @@ class ResearchEngine:
                 "missing": missing, "coverage": {"attempts": self.attempts, "limitations": list(dict.fromkeys(self.cutoff)),
                 "booking_links": self.booking_links, "unvisited_urls": self.unvisited, "website_requests": self.web.requests,
                 "extraction_chunks": self.chunk_count, "elapsed_seconds": round(time.monotonic() - self.start, 2),
+                "staff_photos": self.staff_photos,
                 "interior_image_candidates": self.interior_image_candidates,
                 "interior_image_direction": self.interior_image_direction},
                 "provider_receipts": self.receipts, "provider_usage": usage}

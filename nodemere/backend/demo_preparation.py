@@ -187,6 +187,8 @@ def inspect_draft(job, data, command):
     if job["stage"] in ("researching", "failed"):
         return result
     report = data["report"]
+    from .demo_staff_photos import review_photos
+    result["staff_photos"] = data.get("catalog", {}).get("staff_photos") or review_photos(report)
     result.update(coverage=report["coverage"]["limitations"][:12], usage=report["provider_usage"])
     facts = report["facts"]
     questions = [dict(kind="conflict", fact=i, entity=r["entity"], field=r["field"], variant=r["variant"],
@@ -347,6 +349,8 @@ def build_router(store):
         for row in catalog["evidence"] + catalog["defaults"]:
             if "fictional" in row["origins"] and row not in previous:
                 previous.append(row)
+        from .demo_staff_photos import review_photos
+        catalog["staff_photos"] = review_photos(data["report"], catalog)
         data.update(review=command.review.model_dump(), catalog=catalog, fictional_answers=previous)
         job = advance(store, user, job, "preview", data)
         return inspect_draft(job, data, Inspect(revision=job["revision"], section="fictional"))
@@ -364,6 +368,8 @@ def build_router(store):
         summary = dict(counts=counts, template=plan["template"], origins=plan["origins"], as_of=plan["as_of"],
                        warnings=plan["warnings"][:15], warning_count=len(plan["warnings"]), human_review_required=True)
         job = advance(store, user, job, "apply", {**data, "summary": summary}, plan)
+        from .demo_staff_photos import apply_photos
+        summary["staff_photos"] = apply_photos(store, user, data["catalog"])
         return {**state(job), "summary": summary, "knowledge": refresh_knowledge(store, user)}
 
     return router

@@ -70,7 +70,7 @@ def public_addresses(host, port):
 @dataclass(frozen=True)
 class PageResponse:
     url: str
-    body: str
+    body: str | bytes
     observed_at: str
     content_type: str
 
@@ -143,7 +143,7 @@ def public_request(url, timeout=12):
         body = b"".join(chunks)
         if len(body) > MAX_BYTES or headers.get("content-encoding", "identity") != "identity":
             raise SourceError("Website response exceeds retrieval limits or uses unsupported encoding")
-        if headers.get("content-type", "").split(";")[0].lower().strip() == "application/pdf":
+        if headers.get("content-type", "").split(";")[0].lower().strip() in {"application/pdf", "image/jpeg", "image/png", "image/webp"}:
             return response.status, headers, body
         content = _decode_page_bytes(body, headers.get("content-type", ""))
         return response.status, headers, content
@@ -258,7 +258,7 @@ class PublicWeb:
             raise SourceError("Published crawl delay exceeds run budget")
         return delay, parser.sitemaps
 
-    def fetch(self, url, allowed):
+    def fetch(self, url, allowed, *, image=False):
         target = canonical(url)
         seen = set()
         for _ in range(5):
@@ -273,6 +273,10 @@ class PublicWeb:
             if status != 200:
                 raise SourceError(f"HTTP {status}")
             media = headers.get("content-type", "").split(";")[0].lower().strip()
+            if image:
+                if media not in {"image/jpeg", "image/png", "image/webp"} or not isinstance(body, bytes):
+                    raise SourceError("Unsupported staff image")
+                return PageResponse(target, body, observed_now(), media)
             if media == "application/pdf":
                 body = pdf_text(body)
                 media = "text/plain"
