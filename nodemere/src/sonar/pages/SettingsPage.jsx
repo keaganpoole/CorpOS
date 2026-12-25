@@ -2901,7 +2901,7 @@ export const StaffManager = ({ businessId, ensureBusinessRecord, onBusinessLinke
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 16, scale: 0.98 }}
               onClick={(e) => e.stopPropagation()}
-              className={`staff-editor-dialog ${editingStaffId ? '' : 'is-creating-staff'} relative max-h-[calc(100vh-24px)] w-full ${staffSlide === 1 ? 'max-w-[1080px]' : 'max-w-[700px]'} overflow-hidden rounded-[34px] border border-white/[0.08] bg-[#070707]/95 shadow-[0_28px_90px_rgba(0,0,0,0.55)] backdrop-blur-xl`}
+              className={`staff-editor-dialog ${editingStaffId ? '' : 'is-creating-staff'} relative max-h-[calc(100vh-24px)] w-full ${staffSlide === 1 ? 'max-w-[1080px]' : 'max-w-[700px]'} overflow-hidden rounded-[34px] border border-white/[0.08] ${editingStaffId ? 'bg-[#070707]' : 'bg-[#070707]/95'} shadow-[0_28px_90px_rgba(0,0,0,0.55)] backdrop-blur-xl`}
             >
               <div className="relative p-6 sm:p-8">
                 <div className="mb-6 flex items-start justify-between gap-5">

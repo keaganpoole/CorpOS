@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .demo_salon_rules import assign_escalations, call_defaults, display, display_role
 from .demo_research_facts import DAYS, FIELDS, SuppliedFact, duration_value, folded, hours_key, price_value, weekdays
 
 
@@ -77,7 +78,8 @@ def business_hours(shifts, channels):
             shift = week.get(day, window("closed")) if week else business
             layers[key] = dict(enabled=shift["enabled"], start=decimal(shift["open"]), end=decimal(shift["close"]))
         days[day] = dict(enabled=any(v["enabled"] for v in layers.values()), layers=layers)
-    return {"schema_version": 1, "timeline": {"start": 0, "end": 24}, "days": days}
+    return call_defaults({"schema_version": 1, "timeline": {"start": 0, "end": 24}, "days": days},
+                         inbound=not channels["inbound"], outbound=not channels["outbound"])
 
 
 def selected_facts(facts, review):
@@ -152,7 +154,10 @@ def build_catalog(report, review, previous_fiction=()):
     if not identity.get("name"):
         raise ValueError("Confirm the salon name.")
     profile = {k: identity[k] for k in ("name", "phone", "email", "city", "state", "zip", "website") if k in identity}
-    profile.update(address=identity.get("street"),
+    for field in ("city", "state"):
+        if field in profile:
+            profile[field] = display(profile[field], state=field == "state")
+    profile.update(address=display(identity.get("street")),
                    industry=dict(industry="Beauty & Wellness", sub_industry=identity.get("subindustry") or identity.get("industry"),
                                  appointment_settings={}),
                    business_timezone=identity.get("timezone") or fallback("timezone", "America/New_York", "identity", "timezone"),
@@ -242,10 +247,13 @@ def build_catalog(report, review, previous_fiction=()):
             team[folded(name), ""] = dict(entity=name, name=fallback("staff " + name, name, "staff", "name", name))
     staff, offerings = [], []
     for row in team.values():
-        name = row.get("name", row["entity"])
+        source_name = row.get("name", row["entity"])
+        name = display(source_name)
+        if source_name.isupper() and folded(row["entity"]) == folded(source_name) and not row["entity"].isupper():
+            name = row["entity"]
         parts = name.split(maxsplit=1)
         shifts = staff_hours(name, row.get("working_hours", ""))
-        role = row.get("role") or fallback(name + " role", "Stylist", "staff", "role", name)
+        role = display_role(row.get("role")) or fallback(name + " role", "Stylist", "staff", "role", name)
         member = dict(id=str(uuid4()), full_name=name, first_name=parts[0], last_name=parts[1] if len(parts) > 1 else "",
                       role=role, staff_type="team_member", is_active=True, working_hours=shifts,
                       escalation_hours=staff_hours(name, row.get("escalation_hours", "")),
@@ -271,8 +279,12 @@ def build_catalog(report, review, previous_fiction=()):
         raise ValueError("Provide at least one bookable stylist and service.")
     if issues:
         raise ValueError("Ask about missing details, then authorize fictional gaps only if unknown: " + ", ".join(issues[:12]))
+    owner = assign_escalations(staff)
+    if not owner:
+        warnings.append("Choose one available escalation contact by supplying their staff escalation hours.")
     fictional.extend(f'{r["area"]} {r["entity"]} {r["field"]}' for r in evidence if "fictional" in r["origins"])
     preset_fields = ["industry", *(k + "_hours" for k, v in channels.items() if not v)]
     return dict(profile=profile, staff=staff, services=services, offerings=offerings, closed_dates=closed,
+                escalation_contact=owner["full_name"] if owner else None,
                 preset_fields=preset_fields, defaults=defaults,
                 evidence=evidence, fictional_fields=fictional, warnings=warnings)

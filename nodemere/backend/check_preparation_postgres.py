@@ -154,7 +154,9 @@ def exercise(cur, scalar, rejected, act, owner, rep, viewer, connect):
         assert questions["items"][0]["options"] == ["$45+", "$58"]
         assert post("inspect", review, section="facts")["next_offset"] == 12
         post("preview", review, 422, review={"allow_fiction": True})
-        preview = post("preview", review, review=decision(report))
+        preview = post("preview", review, review={**decision(report), "answers": [
+            dict(area="staff", field="escalation_hours", entity="Sam Hall", value="Mon 09:00-18:00")
+        ]})
         assert preview["totals"]["services"] == 3 and preview["totals"]["assignments"] == 3
         assert not scalar("select payload::text like %s from nodemere_private.demo_preparations", ("%Judy%",))
         cur.execute("update business_memberships set status='inactive' where business_id=1")

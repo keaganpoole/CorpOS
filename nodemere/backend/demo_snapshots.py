@@ -16,6 +16,7 @@ from .authorization import Tenant, current_tenant
 from .audit import StampedQuery
 from .envelope import Envelope
 from .demo_salon import VERSION, Offering, render_salon
+from .demo_salon_rules import assign_escalations, display, display_role
 from .demo_receptionists import selection
 from .demo_preparation import encode_salon_rows, refresh_knowledge
 
@@ -183,6 +184,22 @@ def restore_plan(store, context, snapshot, engine):
     data = deepcopy(snapshot)
     config, original = data["config"], data["draft"]
     catalog = original["catalog"]
+    owner = assign_escalations(config["staff"])
+    if not owner:
+        raise HTTPException(409, "Select an available salon escalation contact before restoring this demo.")
+    for row in config["staff"]:
+        for field in ("full_name", "first_name", "last_name"):
+            if field in row:
+                row[field] = display(row[field])
+        row["role"] = display_role(row.get("role"))
+    catalog["escalation_contact"] = owner["full_name"]
+    if "staff_photos" in catalog:
+        photos = catalog["staff_photos"].get("matches", {})
+    else:
+        photos = {}
+    for field in ("address", "city", "state"):
+        if field in catalog["profile"]:
+            catalog["profile"][field] = display(catalog["profile"][field], state=field == "state")
     for group, key in (("services","service_id"),("staff","staff_id")):
         mapping = {}
         for row in config[group]:
@@ -190,6 +207,8 @@ def restore_plan(store, context, snapshot, engine):
             mapping[old] = str(uuid4())
             row.update(id=mapping[old],business_id=context["business_id"])
         catalog[group] = config[group]
+        if group == "staff" and photos:
+            catalog["staff_photos"]["matches"] = {mapping[k]: v for k, v in photos.items() if k in mapping}
         for offering in catalog["offerings"]:
             offering[key] = mapping[offering[key]]
     # Starter IDs are scoped by business and stable; custom Drop-in IDs are regenerated.

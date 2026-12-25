@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from backend.authorization import Tenant, tenant_scope
-from backend.demo_salon import PRODUCT_OPTIONS, SENSITIVITY_OPTIONS
+from backend.demo_salon import FIELDS, PRODUCT_OPTIONS, SENSITIVITY_OPTIONS
 from backend.demo_salon_history import DEMO_PRODUCTS, profile_rng
 
 BUSINESS_ID = 22
@@ -46,11 +46,12 @@ def _rows(db, table, fields="*", *, generation=None):
 
 
 def _new_field_rows(existing):
+    descriptions = {key: description for key, _, description in FIELDS}
     configs = {
-        "custom_product_sensitivities": ("Product sensitivities", "Optional fictional preferences for this demo profile.", list(SENSITIVITY_OPTIONS)),
-        "custom_hair_density": ("Hair density", "Fictional demo profile estimate.", ["Low", "Medium", "High"]),
-        "custom_products_last_visit": ("Products used last visit", "Fictional demo options; not a real salon inventory.", list(PRODUCT_OPTIONS)),
-        "custom_last_keratin_treatment": ("Last keratin treatment", "Most recent completed Keratin service in the demo appointment history.", []),
+        "custom_product_sensitivities": ("Product sensitivities", descriptions["custom_product_sensitivities"], list(SENSITIVITY_OPTIONS)),
+        "custom_hair_density": ("Hair density", descriptions["custom_hair_density"], ["Low", "Medium", "High"]),
+        "custom_products_last_visit": ("Products used last visit", descriptions["custom_products_last_visit"], list(PRODUCT_OPTIONS)),
+        "custom_last_keratin_treatment": ("Last keratin treatment", descriptions["custom_last_keratin_treatment"], []),
     }
     rows = []
     for position, (key, field_type) in enumerate(NEW_FIELDS.items()):

@@ -151,3 +151,43 @@ def test_reset_cleanup_never_deletes_other_workspace_file():
         cleanup.run_reset_cleanup(MagicMock(),OWNER,task)
         remove.assert_not_called()
         assert rpc.call_args.kwargs["problem"] is not None
+
+def test_restore_remaps_escalation_owner_and_preserves_evidence(monkeypatch):
+    from copy import deepcopy
+    from unittest.mock import MagicMock
+    from backend import demo_snapshots as snapshots
+    from backend.demo_catalog import Review, build_catalog
+    from backend.test_demo_preparation import sample_report, decision
+
+    report = sample_report()
+    catalog = build_catalog(report, Review(**decision(report), answers=[
+        dict(area="staff", field="escalation_hours", entity="Sam Hall", value="Mon 09:00-17:00")
+    ]))
+    owner = next(row for row in catalog["staff"] if row["escalations"])
+    owner["full_name"] = "SAM HALL"
+    owner["working_hours"]["Monday"]["open"] = "10:00"
+    catalog["staff_photos"] = {"matches": {owner["id"]: {"name": "Sam Hall"}}}
+    snapshot = dict(template=snapshots.VERSION, draft=dict(catalog=catalog, summary={}, report=report),
+                    config=dict(staff=catalog["staff"], services=catalog["services"], drop_ins=[]),
+                    baseline={"as_of": "2026-12-25T00:00:00+00:00"}, receptionist={}, assets={})
+    previous = deepcopy(snapshot)
+
+    def render(catalog, config, *args):
+        return dict(catalog, people={}, people_schema=[], appointments=[], call_logs=[], drop_ins=[],
+                    as_of="2026-12-25T00:00:00+00:00", warnings=[])
+
+    monkeypatch.setattr(snapshots, "selection", lambda data: {})
+    monkeypatch.setattr(snapshots, "render_saved", render)
+    monkeypatch.setattr(snapshots, "encode_salon_rows", lambda *args: None)
+    monkeypatch.setattr(snapshots, "seal", lambda engine, data, *args: data)
+    store = MagicMock()
+    context = dict(business_id=22, generation=4, binding="binding", owner_id="owner")
+    restored = snapshots.restore_plan(store, context, snapshot, MagicMock())
+    staff = restored["plan"]["staff"]
+    assert sum(row["escalations"] for row in staff) == 1
+    selected = next(row for row in staff if row["escalations"])
+    assert selected["id"] != owner["id"]
+    assert selected["full_name"] == "Sam Hall"
+    assert selected["escalation_hours"] == selected["working_hours"]
+    assert selected["id"] in restored["draft"]["catalog"]["staff_photos"]["matches"]
+    assert snapshot == previous

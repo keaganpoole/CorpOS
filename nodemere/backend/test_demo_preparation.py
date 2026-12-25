@@ -84,7 +84,10 @@ def test_conflict_resolved_explicitly_with_evidence_and_relationships():
     assert catalog["closed_dates"] == ["2026-12-25"]
     assert "waterfront" in catalog["profile"]["about_us"]
     assert "behind" in catalog["profile"]["faq"]
-    assert not catalog["profile"]["business_hours"]["days"]["Sunday"]["enabled"]
+    sunday = catalog["profile"]["business_hours"]["days"]["Sunday"]
+    assert sunday["enabled"] and not sunday["layers"]["business"]["enabled"]
+    assert sunday["layers"]["inbound"] == dict(enabled=True, start=0, end=24)
+    assert sunday["layers"]["outbound"] == dict(enabled=True, start=8, end=20)
     review.choices[0].option = 1
     assert build_catalog(report, review)["services"][-1]["price_min"] == "58.00"
 
@@ -159,7 +162,9 @@ def test_separate_hours_and_preserve_mixed_fiction_on_revision():
     assert [hours[k]["start"] for k in ("inbound", "business", "outbound")] == [8, 9, 11]
     sam = next(row for row in catalog["staff"] if row["full_name"] == "Sam Hall")
     assert sam["working_hours"]["Monday"]["open"] == "09:00"
-    assert sam["escalation_hours"]["Monday"]["open"] == "12:00"
+    assert sam["escalation_hours"] == sam["working_hours"]
+    assert catalog["escalation_contact"] == "Sam Hall"
+    assert sum(row["escalations"] for row in catalog["staff"]) == 1
     updated = Review(**decision(r), answers=[dict(fictional, fictional=False, confirmed=True,
                                                 value="A small deposit on Fridays. Call to book.")])
     draft = build_catalog(r, updated, [fictional])
@@ -195,3 +200,46 @@ def test_authentication_and_strict_shapes():
                             ("preview", dict(cmd, review={}, actor=OWNER)), ("inspect", dict(cmd, offset=-1))):
             assert TestClient(app).post(BASE + op, json=payload).status_code == 422
     assert not store.mock_calls
+
+
+def test_salon_display_and_escalation_selection_do_not_modify_source():
+    from copy import deepcopy
+    from backend.demo_salon_rules import assign_escalations, display
+    report = sample_report()
+    review = Review(**decision(report), answers=[
+        dict(area="identity", field="street", value="300 ROUNDWOOD DRIVE"),
+        dict(area="identity", field="city", value="SCARBOROUGH"),
+        dict(area="identity", field="state", value="ME"),
+        dict(area="identity", field="zip", value="04074"),
+        dict(area="staff", field="name", entity="Sam Hall", value="SAM HALL", confirmed=True),
+        dict(area="staff", field="role", entity="Sam Hall", value="SALON MANAGER", confirmed=True),
+    ])
+    original = deepcopy(report)
+    catalog = build_catalog(report, review)
+    assert report == original
+    assert catalog["profile"]["address"] == "300 Roundwood Drive"
+    assert catalog["profile"]["city"] == "Scarborough"
+    assert catalog["profile"]["state"] == "ME"
+    assert catalog["profile"]["zip"] == "04074"
+    assert catalog["escalation_contact"] == "Sam Hall"
+    assert display("MOLLY JANE") == "Molly Jane"
+    assert display("DeAvawna") == "DeAvawna"
+    assert display("123 NW MAIN STREET") == "123 NW Main Street"
+    assert display("MCDONALD") == "McDonald"
+    staff = catalog["staff"]
+    for row in staff:
+        row.update(role="Manager", escalations=False)
+    assert assign_escalations(staff) is None
+    staff[0]["escalations"] = True
+    assert assign_escalations(staff) is staff[0]
+    staff[0]["working_hours"]["Monday"]["open"] = "10:00"
+    assert assign_escalations(staff)["escalation_hours"]["Monday"]["open"] == "10:00"
+
+
+def test_salon_product_metadata_uses_customer_facing_descriptions():
+    from backend.demo_salon import _people
+    schema, config, people = _people({"id": 1, "user_id": "owner"})
+    for field in schema[-4:]:
+        assert "demo" not in str(field["config"]).lower()
+        assert "fictional" not in str(field["config"]).lower()
+        assert config[field["field_key"]]["description"] == field["config"]["description"]

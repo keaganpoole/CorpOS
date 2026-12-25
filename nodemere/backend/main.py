@@ -13377,6 +13377,9 @@ def write_staff_profile(operation: str, values: dict, *, staff_id=None, business
         query = supabase.table("staff").update(values).eq("id", str(staff_id)).eq("business_id", business_id)
         return query.execute()
     except Exception as exc:
+        if (getattr(exc, "code", None) == "23505"
+                and "Another salon staff member already handles escalations" in str(exc)):
+            raise HTTPException(409, "Turn off escalations for the current salon contact first.") from None
         # Existing databases may still enforce the legacy manager label. Some
         # legacy rows already contain transfer_contact, so even unrelated edits
         # fail the CHECK constraint until that value is normalized on write.

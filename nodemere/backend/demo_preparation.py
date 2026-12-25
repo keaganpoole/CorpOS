@@ -206,6 +206,7 @@ def inspect_draft(job, data, command):
     result["totals"] = {k: len(v) for k, v in sections.items()}
     if catalog:
         result.update(profile=catalog["profile"], warnings=catalog["warnings"], closed_dates=catalog["closed_dates"],
+                      escalation_contact=catalog.get("escalation_contact"),
                       allow_fiction=review["allow_fiction"], preset_fields=catalog["preset_fields"])
     if "summary" in data:
         result["summary"] = data["summary"]
@@ -359,6 +360,8 @@ def build_router(store):
     def apply(command: Apply):
         user = session()
         job, data = read(store, user, command, "preview")
+        if not data["catalog"].get("escalation_contact"):
+            raise HTTPException(422, "Choose an available escalation contact in the preview before applying.")
         try:
             plan = encode_plan(store, user, job, data["catalog"])
         except ValueError as exc:

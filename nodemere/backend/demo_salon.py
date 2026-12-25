@@ -10,6 +10,7 @@ from uuid import UUID, NAMESPACE_URL, uuid5
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .demo import PreparationStopped, claimed_demo
+from .demo_salon_rules import display
 from . import demo_salon_history as history
 from .drop_in_templates import STATUS_STARTERS, for_industry, starter_id_for
 
@@ -37,16 +38,13 @@ FIELDS = (
     ("custom_goal", "Styling goal", "What would the client like to achieve?"),
     ("custom_stylist", "Preferred stylist", "Who would the client like to see, if anyone?"),
     ("custom_last_service", "Last service", "Most recent completed salon visit."),
-    ("custom_product_sensitivities", "Product sensitivities", "Optional product preferences for this fictional demo profile."),
-    ("custom_hair_density", "Hair density", "Fictional demo profile estimate: low, medium, or high."),
-    ("custom_products_last_visit", "Products used last visit", "Fictional demo product options; not a real salon product inventory."),
-    ("custom_last_keratin_treatment", "Last keratin treatment", "Most recent recorded keratin service in this demo history."),
+    ("custom_product_sensitivities", "Product sensitivities", "Ingredients or products the client prefers to avoid."),
+    ("custom_hair_density", "Hair density", "How densely the hair grows across the scalp."),
+    ("custom_products_last_visit", "Products used last visit", "Products used during the most recent completed visit."),
+    ("custom_last_keratin_treatment", "Last keratin treatment", "Date of the most recent completed keratin treatment."),
 )
 
-PRODUCT_OPTIONS = (
-    "Demo Hydration Mask", "Demo Curl Cream", "Demo Heat Shield", "Demo Gloss Serum",
-    "Demo Lightweight Mousse", "Demo Smoothing Balm", "Demo Scalp Cleanser",
-)
+PRODUCT_OPTIONS = history.DEMO_PRODUCTS
 SENSITIVITY_OPTIONS = (
     "Fragrance-free preferred", "Avoid heavy oils", "Avoid silicones", "Gentle cleanser preferred",
 )
@@ -249,7 +247,7 @@ class _Calendar:
 
     def description(self, row):
         service = self.services[row["service_id"]]["name"]
-        stylist = self.staff[row["staff_id"]]["full_name"]
+        stylist = display(self.staff[row["staff_id"]]["full_name"])
         return f"{service} with {stylist} on {row['date']} at {row['time']}"
 
     def populate(self, people):
@@ -280,7 +278,7 @@ class _Calendar:
             row.setdefault("notes", f"Goal: {fields['custom_goal']}. {person['notes']}")
             if row["status"] == "completed":
                 fields["custom_last_service"] = self.description(row)
-                fields["custom_stylist"] = self.staff[row["staff_id"]]["full_name"]
+                fields["custom_stylist"] = display(self.staff[row["staff_id"]]["full_name"])
         if moved:
             previous["notes"] = f"Rescheduled to {self.description(moved)}."
             moved["notes"] = f"Moved from {previous['date']} at {previous['time']}. " + moved["notes"]

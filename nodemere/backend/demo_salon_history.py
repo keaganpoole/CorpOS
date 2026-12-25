@@ -8,8 +8,8 @@ DAY = timedelta(days=1)
 UTC = timezone.utc
 POPULATION = 200
 DEMO_PRODUCTS = (
-    "Demo Hydration Mask", "Demo Curl Cream", "Demo Heat Shield", "Demo Gloss Serum",
-    "Demo Lightweight Mousse", "Demo Smoothing Balm", "Demo Scalp Cleanser",
+    "Hydration Mask", "Curl Cream", "Heat Shield", "Gloss Serum",
+    "Lightweight Mousse", "Smoothing Balm", "Scalp Cleanser",
 )
 
 FIRST = """Ada Aisha Alina Amari Andre Anika Anton Ari Bea Ben Bianca Caleb Cam Carmen
