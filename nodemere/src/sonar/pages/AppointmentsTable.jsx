@@ -5,8 +5,7 @@ import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search, Plus, ChevronUp, ChevronDown, X, Building2, Check, GripVertical, Settings2, Wand2, RefreshCw,
-  User, Phone, Mail, Flag, Compass, Clock, Tag, Search as SearchIcon, FileText, Activity,
-  Users, MapPin, Map as MapIcon, Shield, DollarSign, Target, Navigation, Trash2,
+  Trash2,
 } from 'lucide-react';
 import {
   TABLE_COLUMNS, APPOINTMENT_FIELDS, SOURCE_OPTIONS, formatDate, formatTime, formatTimestamp, normalizeOptionValue, getFieldDef,
@@ -16,15 +15,11 @@ import {
   saveFieldConfig, loadColorbarRules, saveColorbarRules, evaluateColorbar,
 } from '../lib/appointmentFieldConfig';
 import { getCurrentBusinessId } from '../lib/customFields';
-import FieldSettingsModal from './FieldSettingsModal';
+import FieldSettingsModal, { ICON_MAP } from './FieldSettingsModal';
 import AppointmentColorbarConfigModal from './AppointmentColorbarConfigModal';
 import CubePreloader from '../components/CubePreloader';
 
-const ICONS = {
-  user: User, phone: Phone, mail: Mail, flag: Flag, compass: Compass, clock: Clock, tag: Tag,
-  search: SearchIcon, 'file-text': FileText, activity: Activity, users: Users, 'map-pin': MapPin,
-  map: MapIcon, shield: Shield, 'dollar-sign': DollarSign, target: Target, navigation: Navigation,
-};
+const columnIcon = (column, config) => ICON_MAP[config[column.id]?.icon];
 
 const getClampedOverlayPosition = (rect, {
   minWidth = 170,
@@ -767,20 +762,19 @@ const DraggableHeader = ({
   fieldConfig = {}, onFieldSettings, headerRef, isZoneCandidate,
 }) => {
   const displayName = col.label;
-  const iconName = fieldConfig[col.id]?.icon;
-  const IconComp = iconName ? ICONS[iconName] : null;
+  const IconComp = columnIcon(col, fieldConfig);
   const zoneEligible = isZoneEligibleColumn(col);
   return (
     <div ref={headerRef} draggable={col.id !== 'avatar'} onDragStart={(e) => col.id !== 'avatar' && onDragStart(e, index)} onDragOver={(e) => onDragOver(e, index)}
       onDrop={(e) => onDrop(e, index)} onDragEnd={onDragEnd}
       style={{ width: col.width, minWidth: col.width }}
       className={`shrink-0 flex items-center gap-1 transition-all duration-200 cursor-grab active:cursor-grabbing relative group/header ${isDragging ? 'opacity-30' : ''} ${dragOverIndex === index && !isDragging ? 'translate-x-1' : ''} ${isZoneCandidate ? 'text-white' : ''}`}>
-      <div className="w-0 overflow-hidden group-hover/header:w-3 transition-all duration-200 shrink-0 flex items-center">
+      <div className="absolute -left-2 top-1/2 -translate-y-1/2 flex w-3 items-center opacity-0 group-hover/header:opacity-100 transition-opacity duration-200">
         <GripVertical size={10} className="text-zinc-800 group-hover/header:text-zinc-500 transition-colors shrink-0" />
       </div>
       {col.label ? (
         <button onClick={() => col.sortKey && onSort(col.sortKey)}
-          className="flex items-center gap-1.5 whitespace-nowrap text-[11px] font-semibold tracking-[-0.02em] text-zinc-500 hover:text-zinc-300 transition-colors">
+          className="ml-1 flex items-center gap-1.5 whitespace-nowrap text-[11px] font-semibold tracking-[-0.02em] text-zinc-500 hover:text-zinc-300 transition-colors">
           {IconComp && <IconComp size={10} className="text-zinc-700" />}
           {displayName}
           {sortBy === col.sortKey && (sortDir === 'asc' ? <ChevronUp size={9} /> : <ChevronDown size={9} />)}
@@ -1159,7 +1153,7 @@ const RowHeightPopover = ({ value, onChange }) => {
   );
 };
 
-const AppointmentsTable = ({ appointments, loading, justAddedAppointmentIds = [], selectedId, onSelect, searchQuery, onSearchChange, sourceFilter, onSourceFilterChange, sortBy, sortDir, onSort, onCreateInline, creating = false, onDeleteMany, totalCount, onUpdateAppointment, onSchemaChange, people = [], services = [], receptionists = [], hideTitle = false, onRefresh, onCreateRecord, onSaveRecord, defaultAppointmentDate }) => {
+const AppointmentsTable = ({ appointments, loading, visible, loadMore, loadingMore, hasMore, onSortRules, onStatusFilter, justAddedAppointmentIds = [], selectedId, onSelect, searchQuery, onSearchChange, sourceFilter, onSourceFilterChange, sortBy, sortDir, onSort, onCreateInline, creating = false, onDeleteMany, totalCount, onUpdateAppointment, onSchemaChange, people = [], services = [], receptionists = [], hideTitle = false, onRefresh, onCreateRecord, onSaveRecord, defaultAppointmentDate }) => {
   const { isPhone } = useDashboardViewport();
   const [viewSettings, setViewSettings] = useState(() => ({
     rowHeight: 3,
@@ -1429,26 +1423,44 @@ const AppointmentsTable = ({ appointments, loading, justAddedAppointmentIds = []
     updateViewSettings({ frozenCount: 0 });
   }, [allDataColumns, fieldConfig, updateViewSettings]);
 
-  const sortedAppointments = useMemo(() => {
-    const rules = (viewSettings.sortRules || []).filter((rule) => rule.field);
-    if (!rules.length) return appointments;
-    return [...appointments].sort((a, b) => {
-      for (const rule of rules) {
-        const aValue = a[rule.field];
-        const bValue = b[rule.field];
-        const emptyA = aValue == null || aValue === '';
-        const emptyB = bValue == null || bValue === '';
-        let result = 0;
-        if (emptyA && !emptyB) result = 1;
-        else if (!emptyA && emptyB) result = -1;
-        else if (Array.isArray(aValue) || Array.isArray(bValue)) result = String(aValue || '').localeCompare(String(bValue || ''));
-        else if (!Number.isNaN(parseFloat(aValue)) && !Number.isNaN(parseFloat(bValue))) result = parseFloat(aValue) - parseFloat(bValue);
-        else result = String(aValue || '').localeCompare(String(bValue || ''), undefined, { sensitivity: 'base' });
-        if (result !== 0) return rule.direction === 'desc' ? -result : result;
-      }
-      return 0;
-    });
-  }, [appointments, viewSettings.sortRules]);
+  useEffect(() => {
+    if (!viewSettings.sortRules) return;
+    onSortRules(viewSettings.sortRules.filter((rule) => rule.field).map(({ field, direction }) => ({ field, direction })));
+  }, [onSortRules, viewSettings.sortRules]);
+
+  const [viewport, setViewport] = useState({ top: 0, height: 0 });
+  // The 32px selection cell sets the minimum height. Include vertical padding and the divider.
+  const rowHeight = Math.max(32, 24 + Math.floor(density / 2) * 4) + density * 4 + 1;
+  const overscan = 5;
+  const first = Math.max(0, Math.floor(viewport.top / rowHeight) - overscan);
+  const last = Math.min(appointments.length, Math.ceil((viewport.top + viewport.height) / rowHeight) + overscan + 1);
+  const visibleRows = appointments.slice(first, last);
+  const spacers = {
+    paddingTop: Math.min(first, appointments.length) * rowHeight,
+    paddingBottom: (appointments.length - last) * rowHeight,
+  };
+  const measureViewport = useCallback(() => {
+    const node = tableScrollRef.current;
+    if (!node || !visible || !node.clientHeight) return;
+    const top = Math.floor(node.scrollTop / rowHeight) * rowHeight;
+    const height = node.clientHeight;
+    setViewport((old) => old.top === top && old.height === height ? old : { top, height });
+    if (hasMore && !loading && node.scrollHeight - node.scrollTop - height < rowHeight * 15) loadMore();
+  }, [visible, hasMore, loading, rowHeight, loadMore]);
+
+  useEffect(() => {
+    const node = tableScrollRef.current;
+    if (!node || !visible) return;
+    measureViewport();
+    const observer = new ResizeObserver(measureViewport);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [measureViewport, visible, isPhone, appointments.length]);
+
+  useEffect(() => {
+    if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0;
+    setViewport((old) => ({ ...old, top: 0 }));
+  }, [searchQuery, sourceFilter, sortBy, sortDir, viewSettings.sortRules]);
 
   const frozenCount = Math.min(Math.max(viewSettings.frozenCount || 0, 0), columns.length);
   const frozenSnapTargets = useMemo(() => {
@@ -1686,7 +1698,10 @@ const AppointmentsTable = ({ appointments, loading, justAddedAppointmentIds = []
       index={index}
       sortBy={sortBy}
       sortDir={sortDir}
-      onSort={onSort}
+      onSort={(field) => {
+        if (viewSettings.sortRules?.length) updateViewSettings({ sortRules: undefined });
+        onSort(field);
+      }}
       onDragStart={handleDragStart}
       onDragOver={handleDragOver}
       onDrop={handleDrop}
@@ -1703,11 +1718,17 @@ const AppointmentsTable = ({ appointments, loading, justAddedAppointmentIds = []
     />
   );
 
+  const columnPadding = (col) => {
+    if (col.id === 'avatar' || col.id === 'select') return 'shrink-0';
+    // Header inset (4px) plus the icon (10px) and its gap (6px), when present.
+    return columnIcon(col, fieldConfig) ? 'shrink-0 pl-5' : 'shrink-0 pl-1';
+  };
+
   const renderAppointmentColumn = (col, appointment) => (
     <div
       key={col.id}
       style={{ width: col.width, minWidth: col.width }}
-      className={col.id === 'avatar' || col.id === 'select' ? 'shrink-0' : 'shrink-0 pl-4'}
+      className={columnPadding(col)}
     >
       <AppointmentCell colId={col.id} appointment={appointment} dc={dc} autoSave={autoSave} onSelect={onSelect} fieldConfig={fieldConfig} selection={{ anySelected, isSelected: selectedIds.includes(appointment.id), toggle: toggleSelectedId }} lookupOptions={lookupOptions} receptionistsById={receptionistsById} />
     </div>
@@ -1717,7 +1738,7 @@ const AppointmentsTable = ({ appointments, loading, justAddedAppointmentIds = []
     <div
       key={col.id}
       style={{ width: col.width, minWidth: col.width }}
-      className={`${col.id === 'avatar' || col.id === 'select' ? 'shrink-0' : 'shrink-0 pl-4'} ${index <= 1 ? 'flex items-center text-zinc-700' : ''}`}
+      className={`${columnPadding(col)} ${index <= 1 ? 'flex items-center text-zinc-700' : ''}`}
     >
       <span className="text-transparent select-none">.</span>
     </div>
@@ -1808,10 +1829,10 @@ const AppointmentsTable = ({ appointments, loading, justAddedAppointmentIds = []
   );
 
   const renderSplitTable = () => (
-    <div ref={tableScrollRef} className="relative flex-1 overflow-auto custom-scrollbar">
-      <div ref={headerRowRef} className="relative flex min-w-0">
+    <div ref={tableScrollRef} onScroll={measureViewport} style={{ overflowAnchor: 'none' }} className="relative flex-1 overflow-auto custom-scrollbar">
+      <div ref={headerRowRef} className={`relative flex ${frozenCount ? 'w-max min-w-full' : 'min-w-0'}`}>
         <div
-          className="shrink-0 overflow-hidden border-r border-white/[0.04] bg-[#0a0a0a]"
+          className="sticky left-0 z-20 shrink-0 overflow-clip border-r border-white/[0.04] bg-[#0a0a0a]"
           style={{ width: frozenPaneWidth, minWidth: frozenPaneWidth }}
         >
           {frozenCount > 0 && (
@@ -1821,22 +1842,19 @@ const AppointmentsTable = ({ appointments, loading, justAddedAppointmentIds = []
               </div>
             </div>
           )}
-          <div className="divide-y divide-white/[0.02]">
-            {!loading && appointments.length > 0 && sortedAppointments.map((appointment, idx) => {
+          <div className="divide-y divide-white/[0.02]" style={spacers}>
+            {!loading && frozenCount > 0 && visibleRows.map((appointment) => {
               const isRowSelected = selectedId === appointment.id;
               const isRowBulkSelected = selectedIds.includes(appointment.id);
               return (
-                <motion.div
+                <div
                   key={`frozen-${appointment._clientKey || appointment.id}`}
-                  initial={{ opacity: 0, y: 3 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: Math.min(idx * 0.012, 0.35) }}
                   onContextMenu={(event) => handleContextMenu(event, appointment.id)}
                   className={`group pl-5 pr-0 ${dc.row} flex items-center gap-3 transition-all duration-150 relative ${isRowSelected ? 'bg-white/[0.02]' : 'hover:bg-white/[0.02]'} ${isRowBulkSelected ? 'bg-white/[0.02]' : ''}`}
                 >
                   {renderColorbar(appointment, 'cb-frozen')}
                   {frozenColumns.map((col) => renderAppointmentColumn(col, appointment))}
-                </motion.div>
+                </div>
               );
             })}
             {!loading && appointments.length > 0 && frozenCount > 0 && (
@@ -1987,25 +2005,22 @@ const AppointmentsTable = ({ appointments, loading, justAddedAppointmentIds = []
             </div>
           </div>
 
-          <div className="divide-y divide-white/[0.02]">
+          <div className="divide-y divide-white/[0.02]" style={spacers}>
             {loading ? null : appointments.length === 0 ? null : (
               <>
-                {sortedAppointments.map((appointment, idx) => {
+                {visibleRows.map((appointment) => {
                   const isRowSelected = selectedId === appointment.id;
                   const isRowBulkSelected = selectedIds.includes(appointment.id);
                   return (
-                    <motion.div
+                    <div
                       key={appointment._clientKey || appointment.id}
-                      initial={{ opacity: 0, y: 3 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ delay: Math.min(idx * 0.012, 0.35) }}
                       onContextMenu={(event) => handleContextMenu(event, appointment.id)}
                       className={`group pr-5 ${dc.row} flex items-center gap-3 min-w-max transition-all duration-150 relative ${isRowSelected ? 'bg-white/[0.02]' : 'hover:bg-white/[0.02]'} ${isRowBulkSelected ? 'bg-white/[0.02]' : ''}`}
                       style={{ paddingLeft: splitPaneScrollPadding }}
                     >
                       {frozenCount === 0 && renderColorbar(appointment)}
                       {scrollableColumns.map((col) => renderAppointmentColumn(col, appointment))}
-                    </motion.div>
+                    </div>
                   );
                 })}
                 <button
@@ -2029,6 +2044,11 @@ const AppointmentsTable = ({ appointments, loading, justAddedAppointmentIds = []
           </div>
         </div>
       </div>
+      {visible && loadingMore && (
+        <span role="status" className="crm-loading-more sticky bottom-0 left-5 block h-0 w-fit -translate-y-5 text-[11px] text-zinc-500">
+          Loading more appointments…
+        </span>
+      )}
       {!loading && appointments.length === 0 ? renderNewRecordEmptyState() : null}
       {loading ? renderAppointmentsLoader() : null}
     </div>
@@ -2036,8 +2056,8 @@ const AppointmentsTable = ({ appointments, loading, justAddedAppointmentIds = []
 
   return (
     <div className="dashboard-crm-table flex-1 flex flex-col min-w-0 h-full">
-      <MobileRecords active={isPhone} kind="appointment"
-        records={sortedAppointments} loading={loading} totalCount={totalCount}
+      {isPhone && <MobileRecords active={isPhone} kind="appointment"
+        records={appointments} visible={visible} onLoadMore={loadMore} loadingMore={loadingMore} onStatusFilter={onStatusFilter} loading={loading} totalCount={totalCount}
         fields={APPOINTMENT_FIELDS} visibleFields={columns.map((column) => column.id)} config={fieldConfig}
         lookups={{ person_id: lookupOptions.people, service_id: lookupOptions.services, receptionist_id: lookupOptions.receptionists }}
         titleFor={(record) => lookupOptions.people.find((person) => person.value === String(record.person_id))?.label || 'Unassigned appointment'}
@@ -2049,7 +2069,7 @@ const AppointmentsTable = ({ appointments, loading, justAddedAppointmentIds = []
         renderColorbar={renderColorbar} onColorbar={() => setShowColorbarStudio(true)}
         sortContent={<SortBuilderPopover columns={columns} fieldConfig={fieldConfig} rules={viewSettings.sortRules || []} onChange={(sortRules) => updateViewSettings({ sortRules })} />}
         tools={<div className="mobile-crm-tools"><details><summary>Visible fields</summary><ColumnsVisibilityPopover columns={allDataColumns} fieldConfig={fieldConfig} onSetHidden={setColumnHidden} onShowAll={() => setAllColumnsHidden(false)} onHideAll={() => setAllColumnsHidden(true)} /></details><details><summary>Field settings</summary>{allDataColumns.map((column) => <button type="button" key={column.id} onClick={() => setSettingsField(column.id)}>{getColumnLabel(column, fieldConfig)}<Settings2 size={16} /></button>)}</details><p>Column order, frozen columns, zones, and row height remain available in the tablet and desktop table.</p></div>}
-      />
+      />}
       {!isPhone && <>
       <div className={`shrink-0 flex items-center gap-3 ${hideTitle ? 'px-6 pb-3 pt-8' : 'px-10 py-8'}`}>
         <div className="flex items-center gap-3">

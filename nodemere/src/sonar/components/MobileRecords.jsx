@@ -73,11 +73,16 @@ function RecordEditor({ record, fields, kind, config, lookups, onSave, onDelete,
   </MobileSheet>;
 }
 
-export default function MobileRecords({ active = true, records, loading, totalCount, kind = 'person', fields, visibleFields, config = {}, search, onSearch, onRefresh, onCreate, onUpdate, onDelete, renderColorbar, renderDocuments, onColorbar, tools, addFieldContent, sortContent, sourceFilter, onSourceFilter, sourceOptions = [], lookups = {}, newRecord = {}, titleFor, subtitleFor }) {
+export default function MobileRecords({ active = true, visible = true, onLoadMore, loadingMore, onStatusFilter, records, loading, totalCount, kind = 'person', fields, visibleFields, config = {}, search, onSearch, onRefresh, onCreate, onUpdate, onDelete, renderColorbar, renderDocuments, onColorbar, tools, addFieldContent, sortContent, sourceFilter, onSourceFilter, sourceOptions = [], lookups = {}, newRecord = {}, titleFor, subtitleFor }) {
   const [expandedId, setExpandedId] = useState(null);
   const [editor, setEditor] = useState(null);
   const [panel, setPanel] = useState(null);
   const [stateFilter, setStateFilter] = useState('all');
+  useEffect(() => {
+    if (!active) return;
+    onStatusFilter?.(stateFilter);
+    return () => onStatusFilter?.('all');
+  }, [active, stateFilter, onStatusFilter]);
   const root = useRef(null);
   const searchInput = useRef(null);
   const reduceMotion = useReducedMotion();
@@ -89,6 +94,39 @@ export default function MobileRecords({ active = true, records, loading, totalCo
     if (card && list) list.scrollTo({ top: list.scrollTop + card.getBoundingClientRect().top - list.getBoundingClientRect().top, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
   }, [expandedId, active]);
   const filtered = useMemo(() => records.filter((record) => matchesRecordFilter(record, kind, stateFilter)), [records, stateFilter, kind]);
+  const [windowRows, setWindowRows] = useState({ first: 0, last: 20, height: 53, extra: 0 });
+  const expandedIndex = filtered.findIndex((record) => record.id === expandedId);
+  const measureList = () => {
+    const list = root.current?.querySelector('.mobile-records-list');
+    if (!onLoadMore || !active || !visible || !list?.clientHeight) return;
+    const card = list.querySelector('article');
+    const height = card
+      ? card.firstElementChild.offsetHeight + 2 + parseFloat(getComputedStyle(card).marginBottom)
+      : windowRows.height;
+    const expanded = list.querySelector('article button[aria-expanded=true]')?.closest('article');
+    const extra = expanded ? expanded.offsetHeight - expanded.firstElementChild.offsetHeight - 2
+      : expandedIndex >= 0 ? windowRows.extra : 0;
+    const indexAt = (y) => Math.floor((y - Math.min(extra, Math.max(0, y - (expandedIndex + 1) * height))) / height);
+    const first = Math.max(0, indexAt(list.scrollTop) - 5);
+    const last = indexAt(list.scrollTop + list.clientHeight) + 6;
+    setWindowRows((old) => old.first === first && old.last === last && old.height === height && old.extra === extra
+      ? old : { first, last, height, extra });
+    if (list.scrollHeight - list.scrollTop - list.clientHeight < 320) onLoadMore();
+  };
+  useEffect(() => {
+    const list = root.current?.querySelector('.mobile-records-list');
+    if (!onLoadMore || !visible || !active || !list) return;
+    measureList();
+    const observer = new ResizeObserver(measureList);
+    observer.observe(list);
+    const expanded = list.querySelector('article button[aria-expanded=true]')?.closest('article');
+    if (expanded) observer.observe(expanded);
+    return () => observer.disconnect();
+  }, [active, visible, onLoadMore, filtered.length, expandedIndex, loading]);
+  const first = Math.min(windowRows.first, filtered.length);
+  const last = Math.min(windowRows.last, filtered.length);
+  const shown = onLoadMore ? filtered.slice(first, last) : filtered;
+  const gap = (count, includesExpanded) => count * windowRows.height + (includesExpanded ? windowRows.extra : 0);
   const title = (record) => titleFor?.(record) || `${record.first_name || ''} ${record.last_name || ''}`.trim() || 'Untitled person';
   return <div ref={root} className="mobile-records" data-kind={kind} style={active ? undefined : { display: 'none' }}>
     <div className="mobile-records-toolbar">
@@ -100,8 +138,9 @@ export default function MobileRecords({ active = true, records, loading, totalCo
       {addFieldContent && <button type="button" aria-label="Add custom field" onClick={() => setPanel('Add field')}>Add field</button>}
       <button type="button" className={addFieldContent ? 'mobile-records-add-person' : ''} aria-label={`Add ${kind}`} onClick={() => setEditor({ ...newRecord })}>Add {kind}</button>
     </div>
-    <div className="mobile-records-list">
-      {loading && !records.length ? <div className="mobile-records-empty dashboard-mobile-viewport-loader"><CubePreloader /></div> : !filtered.length ? <div className="mobile-records-empty"><p>{totalCount ? 'No matching records' : `No ${kind === 'person' ? 'people' : 'appointments'} yet`}</p><span>{totalCount ? 'Try another search or clear your filters.' : `Add your first ${kind} to get started.`}</span>{totalCount > 0 && <button type="button" onClick={() => { onSearch(''); onSourceFilter('All'); setStateFilter('all'); }}>Clear filters</button>}</div> : filtered.map((record) => {
+    <div className="mobile-records-list" onScroll={onLoadMore ? measureList : undefined}>
+      {onLoadMore && !loading && <div aria-hidden="true" style={{ height: gap(first, expandedIndex >= 0 && expandedIndex < first) }} />}
+      {loading && (onLoadMore || !records.length) ? <div className="mobile-records-empty dashboard-mobile-viewport-loader"><CubePreloader /></div> : !filtered.length ? <div className="mobile-records-empty"><p>{totalCount ? 'No matching records' : `No ${kind === 'person' ? 'people' : 'appointments'} yet`}</p><span>{totalCount ? 'Try another search or clear your filters.' : `Add your first ${kind} to get started.`}</span>{totalCount > 0 && <button type="button" onClick={() => { onSearch(''); onSourceFilter('All'); setStateFilter('all'); }}>Clear filters</button>}</div> : shown.map((record) => {
         const expanded = expandedId === record.id;
         return <article key={record.id} data-record-id={record.id} className="mobile-record-card">
           <div className="mobile-record-summary-row">
@@ -120,6 +159,8 @@ export default function MobileRecords({ active = true, records, loading, totalCo
           </AnimatePresence>
         </article>;
       })}
+      {onLoadMore && !loading && <div aria-hidden="true" style={{ height: gap(filtered.length - last, expandedIndex >= last) }} />}
+      {visible && loadingMore && <span role="status" className="crm-loading-more sticky bottom-0 block h-0 -translate-y-5 text-[11px] text-zinc-500">Loading more {kind === 'person' ? 'people' : 'appointments'}…</span>}
     </div>
     {panel && <MobileSheet title={panel} onClose={() => setPanel(null)}>
       {panel === 'Sort' ? sortContent : panel === 'CRM tools' ? tools : panel === 'Add field' ? <div onClick={(event) => { if (event.target.closest('button')) setPanel(null); }}>{addFieldContent}</div> : <div className="mobile-record-form"><label>Source<select aria-label="Filter by source" value={sourceFilter} onChange={(e) => onSourceFilter(e.target.value)}><option value="All">All sources</option>{sourceOptions.map(optionFor).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label><label>{kind === 'person' ? 'Contact preference' : 'Status'}<select aria-label={kind === 'person' ? 'Contact preference' : 'Appointment status filter'} value={stateFilter} onChange={(e) => setStateFilter(e.target.value)}>{(kind === 'person' ? [['all','All people'],['do-not-call','Do not call'],['callable','Can be called']] : [['all','All statuses'],['pending','Pending'],['confirmed','Confirmed'],['completed','Completed'],['missed','Missed'],['cancelled','Cancelled']]).map(([key, text]) => <option key={key} value={key}>{text}</option>)}</select></label><button type="button" onClick={() => { onSearch(''); onSourceFilter('All'); setStateFilter('all'); }}>Clear filters</button><button type="button" className="dashboard-mobile-primary" onClick={() => setPanel(null)}>Show results</button></div>}

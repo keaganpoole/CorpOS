@@ -220,6 +220,8 @@ app.include_router(demo_reports.build_router(getattr(supabase_admin, "raw", supa
 from . import demo_import
 app.include_router(demo_import.build_router(getattr(supabase_admin, "raw", supabase_admin)))
 from .record_reads import router as record_read_router
+from .appointment_pages import AppointmentPage, appointment_page
+from .people_pages import PeoplePage, people_page
 app.include_router(record_read_router)
 app.include_router(build_visitor_router(supabase_admin, get_current_user))
 app.include_router(build_visitor_intelligence_router(supabase_admin, get_current_user))
@@ -5439,7 +5441,7 @@ def get_escalation_staff_for_business(business_id) -> Optional[dict]:
     try:
         rows = (
             supabase.table("staff")
-            .select("id,full_name,first_name,last_name,phone,is_active,escalations,escalation_hours")
+            .select("id,full_name,first_name,last_name,phone,is_active,escalations,escalation_hours,working_hours")
             .eq("business_id", business_id)
             .eq("is_active", True)
             .limit(200)
@@ -12690,6 +12692,14 @@ async def upload_staff_avatar(file: UploadFile = File(...), current_user=Depends
     return {'url':url if isinstance(url,str) else url.get('publicUrl')}
 
 
+@app.post("/api/sonar/people/page", tags=["Sonar People"])
+def list_people_page(payload: PeoplePage, current_user: dict = Depends(get_current_user)):
+    business_id = crm_read_business_id(current_user)
+    if not business_id:
+        return {"rows": [], "count": 0, "total": 0}
+    return people_page(supabase, business_id, payload)
+
+
 @app.get("/api/sonar/people", tags=["Sonar People"])
 async def list_sonar_people(limit: int = 100, offset: int = 0, current_user: dict = Depends(get_current_user)):
     business = load_business_by_user_id(business_owner_id(current_user))
@@ -13472,13 +13482,34 @@ async def delete_sonar_service(service_id: UUID, current_user: dict = Depends(ge
     queue_business_knowledge_refresh(business, reason="service deleted")
     return {"ok": True}
 
-@app.get("/api/sonar/appointments", tags=["Sonar Appointments"])
-def list_sonar_appointments(limit: int = 100, current_user: dict = Depends(get_current_user), offset: int = 0):
+@app.post("/api/sonar/appointments/page", tags=["Sonar Appointments"])
+def list_appointment_page(payload: AppointmentPage, current_user: dict = Depends(get_current_user)):
+    business_id = crm_read_business_id(current_user)
+    if not business_id:
+        return {"rows": [], "count": 0, "total": 0}
+    return appointment_page(supabase, business_id, payload, lambda: get_sonar_agents(current_user=current_user))
+
+
+def crm_read_business_id(current_user):
+    tenant = current_tenant.get()
+    if tenant:
+        return tenant.business_id
     business = load_business_by_user_id(business_owner_id(current_user))
-    if not business:
+    return business["id"] if business else None
+
+
+@app.get("/api/sonar/appointments", tags=["Sonar Appointments"])
+def list_sonar_appointments(limit: int = 100, current_user: dict = Depends(get_current_user), offset: int = 0,
+                            start: Optional[date] = None, end: Optional[date] = None):
+    business_id = crm_read_business_id(current_user)
+    if not business_id:
         return []
     query = supabase.table("appointments").select("id,date,time,duration,status,source,notes,person_id,service_id,staff_id,business_id,receptionist_id,created_at,updated_at")
-    query = query.eq("business_id", business["id"])
+    query = query.eq("business_id", business_id)
+    if start is not None:
+        query = query.gte("date", start.isoformat())
+    if end is not None:
+        query = query.lt("date", end.isoformat())
     page_size = max(1, min(limit, 500))
     offset = max(0, offset)
     response = query.order("date").order("time").order("id").range(offset, offset + page_size - 1).execute()

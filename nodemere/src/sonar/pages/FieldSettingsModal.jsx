@@ -17,7 +17,7 @@ import { AVAILABLE_ICONS } from '../lib/fieldConfig';
 import { normalizeOptionValue } from '../lib/leadSchema';
 import ResponsiveDialog from '../components/ResponsiveDialog';
 
-const ICON_MAP = {
+export const ICON_MAP = {
   building: Building2, user: User, briefcase: Briefcase, factory: Factory,
   flag: Flag, compass: Compass, target: Target, 'dollar-sign': DollarSign,
   'trending-up': TrendingUp, mail: Mail, phone: Phone, globe: Globe,
@@ -314,7 +314,7 @@ const FieldSettingsModal = ({
   allowNameEditing = true,
   showIntake = true,
 }) => {
-  const [name, setName] = useState(fieldConfig?.name || fieldKey);
+  const [name, setName] = useState(fieldConfig?.name || fieldMeta?.label || fieldKey);
   const [icon, setIcon] = useState(fieldConfig?.icon || 'tag');
   const [description, setDescription] = useState(fieldMeta?.description || fieldConfig?.description || '');
   const [intakeEnabled, setIntakeEnabled] = useState(Boolean(fieldConfig?.intakeEnabled));
@@ -339,14 +339,14 @@ const FieldSettingsModal = ({
   const intakeLocked = fieldKey === 'phone' || isDocsField;
 
   useEffect(() => {
-    setName(fieldConfig?.name || fieldKey);
+    setName(fieldConfig?.name || fieldMeta?.label || fieldKey);
     setIcon(fieldConfig?.icon || 'tag');
     setDescription(fieldMeta?.description || fieldConfig?.description || '');
     setIntakeEnabled(Boolean(fieldConfig?.intakeEnabled));
     setOptionColors(fieldConfig?.optionColors || {});
     setOptionDrafts(buildOptionDrafts(normalizedOptions, fieldConfig?.optionColors || {}));
     setActiveColorOption('');
-  }, [fieldKey, normalizedOptions, fieldConfig?.optionColors, fieldMeta?.description, fieldConfig?.description, fieldConfig?.icon, fieldConfig?.intakeEnabled]);
+  }, [fieldKey, normalizedOptions, fieldConfig?.optionColors, fieldMeta?.label, fieldMeta?.description, fieldConfig?.description, fieldConfig?.icon, fieldConfig?.intakeEnabled]);
 
   useEffect(() => {
     if (!activeColorOption) return undefined;
@@ -389,7 +389,7 @@ const FieldSettingsModal = ({
   };
 
   const handleReset = () => {
-    setName(fieldKey.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()));
+    setName(fieldMeta?.label || fieldKey.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()));
     setIcon('tag');
     setDescription('');
     setIntakeEnabled(false);
@@ -427,7 +427,7 @@ const FieldSettingsModal = ({
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.92, y: 16 }}
         transition={{ type: 'spring', damping: 28, stiffness: 350 }}
-        className="flex h-[640px] w-[480px] flex-col rounded-2xl border border-white/[0.06] bg-[#0d0d0f] shadow-[0_40px_80px_rgba(0,0,0,0.9)] overflow-visible"
+        className="flex h-[min(640px,calc(100dvh-32px))] w-[480px] flex-col overflow-hidden rounded-2xl border border-white/[0.06] bg-[#0d0d0f] shadow-[0_40px_80px_rgba(0,0,0,0.9)]"
         onClick={(e) => e.stopPropagation()}
       >
         <svg aria-hidden="true" className="pointer-events-none absolute h-0 w-0" focusable="false">
@@ -438,7 +438,7 @@ const FieldSettingsModal = ({
             </linearGradient>
           </defs>
         </svg>
-        <div className="flex items-center justify-between border-b border-white/[0.04] px-6 pt-5 pb-3">
+        <div className="flex shrink-0 items-center justify-between border-b border-white/[0.04] px-6 pt-5 pb-3">
           <div className="flex items-center gap-2.5">
             <div>
               <h3 className="text-[14px] font-semibold tracking-[-0.03em] text-white">Edit Field</h3>
@@ -464,7 +464,7 @@ const FieldSettingsModal = ({
           </div>
         </div>
 
-        <div className="flex gap-1 border-b border-white/[0.03] px-6 pt-3">
+        <div className="flex shrink-0 gap-1 border-b border-white/[0.03] px-6 pt-3">
           {tabs.map((tab) => (
             <button
               key={tab.key}
@@ -487,7 +487,7 @@ const FieldSettingsModal = ({
           ))}
         </div>
 
-        <div className={`flex-1 p-6 ${activeTab === 'name' ? '' : 'overflow-y-auto custom-scrollbar'}`}>
+        <div className="min-h-0 flex-1 overflow-y-auto p-6 custom-scrollbar">
           <div className="space-y-5">
           {activeTab === 'name' && (
             <>
@@ -499,7 +499,7 @@ const FieldSettingsModal = ({
                       type="text"
                       value={name}
                       onChange={(e) => setName(e.target.value)}
-                      className="w-full rounded-xl border border-white/[0.06] bg-black/40 px-4 py-3 text-[13px] leading-relaxed text-white transition-colors focus:border-white/[0.18] focus:!outline-none"
+                      className="w-full rounded-xl border border-white/[0.06] bg-white/[0.035] px-4 py-3 text-[13px] leading-relaxed text-white transition-colors focus:border-white/[0.18] focus:!outline-none"
                       placeholder="Field name..."
                     />
                     <div className="absolute right-3 top-1/2 -translate-y-1/2 text-[8px] font-mono tracking-[-0.01em] text-zinc-700">
@@ -519,7 +519,7 @@ const FieldSettingsModal = ({
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
                     rows={3}
-                    className="w-full resize-none rounded-xl border border-white/[0.06] bg-black/40 px-4 py-3 text-[13px] leading-relaxed text-white transition-colors focus:border-white/[0.18] focus:!outline-none"
+                    className="w-full resize-none rounded-xl border border-white/[0.06] bg-white/[0.035] px-4 py-3 text-[13px] leading-relaxed text-white transition-colors focus:border-white/[0.18] focus:!outline-none"
                     placeholder="Give your receptionist more context into what this is for."
                   />
                   <p className="mt-1.5 text-[8px] text-zinc-700">Used in AI collection instructions and custom-field metadata.</p>
@@ -693,7 +693,7 @@ const FieldSettingsModal = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 border-t border-white/[0.04] px-6 py-4">
+        <div className="flex shrink-0 items-center gap-2 border-t border-white/[0.04] px-6 py-4">
           <button
             onClick={handleReset}
             className="rounded-xl border border-white/[0.06] bg-white/[0.03] px-3 py-2 text-[11px] font-semibold tracking-[-0.02em] text-zinc-500 transition-all hover:text-white"

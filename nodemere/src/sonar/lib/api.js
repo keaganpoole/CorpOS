@@ -172,6 +172,7 @@ export const api = {
   getVoiceCatalog: ({ includeUnavailable = false, recheck = false } = {}) => strictGetJSON(`/api/voice-catalog?include_unavailable=${includeUnavailable ? 'true' : 'false'}&recheck=${recheck ? 'true' : 'false'}`),
   getVoiceCatalogVoice: (voiceId) => strictGetJSON(`/api/voice-catalog/${encodeURIComponent(voiceId)}`),
   getPeople: (limit = 500) => fetchJSON(`/api/sonar/people?limit=${limit}`),
+  getPeoplePage: (options) => postJSON('/api/sonar/people/page', options, CRM_READ_TIMEOUT_MS),
   getPeopleForCRM: (limit = 500, offset = 0) => strictGetJSON(`/api/sonar/people?limit=${limit}&offset=${offset}`, CRM_READ_TIMEOUT_MS),
   previewPeopleImport: async (file) => {
     const body = new FormData();
@@ -196,7 +197,10 @@ export const api = {
   updateService: (id, service) => putJSON(`/api/sonar/services/${encodeURIComponent(id)}`, service),
   deleteService: (id) => deleteJSON(`/api/sonar/services/${encodeURIComponent(id)}`),
   getAppointments: (limit = 500, offset = 0) => fetchJSON(`/api/sonar/appointments?limit=${limit}&offset=${offset}`),
-  getAppointmentsForCRM: (limit = 500, offset = 0) => strictGetJSON(`/api/sonar/appointments?limit=${limit}&offset=${offset}`, CRM_READ_TIMEOUT_MS),
+  getAppointmentPage: (options) => postJSON('/api/sonar/appointments/page', options, CRM_READ_TIMEOUT_MS),
+  getCalendarAppointments: (start, end, limit, offset) => strictGetJSON(
+    `/api/sonar/appointments?start=${start}&end=${end}&limit=${limit}&offset=${offset}`, CRM_READ_TIMEOUT_MS,
+  ),
   getPayments: (limit = 100) => fetchJSON(`/api/sonar/payments?limit=${limit}`),
   getInvoices: (limit = 100) => fetchJSON(`/api/sonar/invoices?limit=${limit}`),
   createAppointment: (appointment) => postJSON('/api/sonar/appointments', appointment),

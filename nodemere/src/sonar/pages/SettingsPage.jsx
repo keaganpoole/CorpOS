@@ -1219,7 +1219,7 @@ const SettingsScheduleBuilder = ({ value, onChange, outboundLateHoursAccepted, o
   );
 };
 
-const StaffScheduleBuilder = ({ value, onChange, businessHours, acknowledgements = {}, onAcknowledge, escalationsValue, onEscalationsChange, escalationLocked = false, onEscalationBlocked, colorblindMode = false, onColorblindModeChange }) => {
+const StaffScheduleBuilder = ({ value, onChange, salonDemo = false, businessHours, acknowledgements = {}, onAcknowledge, escalationsValue, onEscalationsChange, escalationLocked = false, onEscalationBlocked, colorblindMode = false, onColorblindModeChange }) => {
   const restrictDemo = useDemoRestriction();
   const { isPhone, isCompact } = useDashboardViewport();
   const dragPreviewRef = useRef(null);
@@ -1506,6 +1506,7 @@ const StaffScheduleBuilder = ({ value, onChange, businessHours, acknowledgements
           { ...scheduleLayer, enabled: DAYS.some((day) => schedule[day]?.enabled), onToggle: toggleAllStaff },
           ...(escalationsValue ? [{
             ...escalationsLayer,
+            label: salonDemo ? 'Escalation Calls' : escalationsLayer.label,
             enabled: DAYS.some((day) => escalationsSchedule[day]?.enabled),
             blocked: escalationLocked && !DAYS.some((day) => escalationsSchedule[day]?.enabled),
             onToggle: toggleEscalations,
@@ -2442,19 +2443,6 @@ export const StaffManager = ({ businessId, ensureBusinessRecord, onBusinessLinke
   ));
   const escalationLockedByAnotherStaff = !salonDemo && Boolean(escalationOwner);
 
-  const selectEscalationContact = async (id) => {
-    setSaving(true);
-    setError('');
-    try {
-      await api.updateStaff(id, { escalations: true });
-      await loadStaff();
-    } catch (err) {
-      setError(err.message || 'Could not change the escalation contact.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const openCreateModal = () => {
     setEditingStaffId(null);
     const nextForm = createStaffFormState(null, defaultHours);
@@ -2479,7 +2467,10 @@ export const StaffManager = ({ businessId, ensureBusinessRecord, onBusinessLinke
     setSelectedStaff(null);
     setEditingStaffId(staff.id);
     setForm({
-      ...createStaffFormState(staff, defaultHours),
+      ...createStaffFormState(salonDemo ? {
+        ...staff, escalations: staff.escalations === true, escalation_hours: staff.working_hours,
+        phone: staff.phone?.replace(/^\+1(?=\d{10}$)/, ''),
+      } : staff, defaultHours),
       acknowledgements: { ...(staff.acknowledgements || {}), ...readStaffAcknowledgements(staff.id) },
     });
     setStaffSlide(0);
@@ -2609,12 +2600,22 @@ export const StaffManager = ({ businessId, ensureBusinessRecord, onBusinessLinke
 
       if (salonDemo) {
         delete payload.escalation_hours;
-        if (editingStaffId) delete payload.escalations;
-        else payload.escalations = false;
+        const originalPhone = staffMembers.find((member) => member.id === editingStaffId)?.phone;
+        if (editingStaffId && form.phone === maskStaffPhone(originalPhone?.replace(/^\+1(?=\d{10}$)/, ''))) {
+          delete payload.phone;
+        }
+        if (payload.escalations && !hasEnabledScheduleHours(payload.working_hours)) {
+          setStaffSlide(1);
+          setError('Set working hours before enabling escalation calls.');
+          return;
+        }
       }
       if (!editingStaffId) {
         const data = await api.createStaff(payload);
-        setStaffMembers((prev) => [data, ...prev]);
+        setStaffMembers((prev) => [data, ...prev.map((member) => (
+          salonDemo && data.escalations && member.escalations
+            ? { ...member, escalations: false, escalation_hours: {} } : member
+        ))]);
         api.claimNestMilestone('first_staff_member_added', {
           source_id: data?.id,
           message: data?.full_name || fullName,
@@ -2623,7 +2624,13 @@ export const StaffManager = ({ businessId, ensureBusinessRecord, onBusinessLinke
         });
       } else {
         const data = await api.updateStaff(editingStaffId, payload);
-        setStaffMembers((prev) => prev.map((member) => (member.id === data.id ? data : member)));
+        setStaffMembers((prev) => prev.map((member) => {
+          if (member.id === data.id) return data;
+          if (salonDemo && data.escalations && member.escalations) {
+            return { ...member, escalations: false, escalation_hours: {} };
+          }
+          return member;
+        }));
       }
       closeModal();
     } catch (err) {
@@ -2739,12 +2746,19 @@ export const StaffManager = ({ businessId, ensureBusinessRecord, onBusinessLinke
       return (
         <StaffScheduleBuilder
           value={form.working_hours}
-          escalationsValue={salonDemo ? null : form.escalation_hours}
+          salonDemo={salonDemo}
+          escalationsValue={form.escalation_hours}
           businessHours={businessHours}
           acknowledgements={form.acknowledgements}
           onAcknowledge={acknowledgeStaffWarning}
-          onChange={(nextHours) => setForm((prev) => ({ ...prev, working_hours: nextHours }))}
-          onEscalationsChange={(nextHours) => setForm((prev) => ({ ...prev, escalation_hours: nextHours }))}
+          onChange={(nextHours) => setForm((prev) => ({
+            ...prev, working_hours: nextHours,
+            ...(salonDemo && hasEnabledScheduleHours(prev.escalation_hours) ? { escalation_hours: nextHours } : {}),
+          }))}
+          onEscalationsChange={(nextHours) => setForm((prev) => ({
+            ...prev,
+            escalation_hours: salonDemo && hasEnabledScheduleHours(nextHours) ? prev.working_hours : nextHours,
+          }))}
           escalationLocked={escalationLockedByAnotherStaff}
           onEscalationBlocked={showEscalationBlockedWarning}
           colorblindMode={staffScheduleColorblindMode}
@@ -2809,22 +2823,6 @@ export const StaffManager = ({ businessId, ensureBusinessRecord, onBusinessLinke
             Add Staff
           </button>
         </div>}
-
-        {salonDemo && !loading && staffMembers.length > 0 && (
-          <label className="flex items-center gap-3 text-sm text-zinc-300">
-            Escalation contact
-            <select
-              className="rounded-xl border border-white/10 bg-zinc-950 px-3 py-2 text-white"
-              value={staffMembers.find((member) => member.escalations === true)?.id || ''}
-              onChange={(event) => selectEscalationContact(event.target.value)}
-              disabled={saving}
-            >
-              <option value="" disabled>Select staff member</option>
-              {staffMembers.filter((member) => member.is_active !== false && hasEnabledScheduleHours(member.working_hours))
-                .map((member) => <option key={member.id} value={member.id}>{member.full_name}</option>)}
-            </select>
-          </label>
-        )}
 
         {loading ? (
           <div className={loaderClassName || 'flex min-h-[260px] items-center justify-center pb-20'}>
@@ -3784,10 +3782,14 @@ const DemoContactSettings = ({ generation }) => {
     const fields = new FormData(event.currentTarget);
     const number = fields.get('phone').trim();
     const email = fields.get('email').trim();
+    const escalationPhone = fields.get('escalation_phone').trim();
     const normalize = (value) => value.replace(/[\s().-]/g, '').replace(/^\+1(?=\d{10}$)/, '');
     setError('');
     setFeedback('');
-    if (details.complete && normalize(number) === normalize(details.phone) && email === details.email) {
+    const escalationChanged = normalize(escalationPhone) !== normalize(details.escalation_phone || '');
+    const matches = (saved) => saved?.complete && normalize(saved.phone) === normalize(number)
+      && saved.email === email && normalize(saved.escalation_phone || '') === normalize(escalationPhone);
+    if (matches(details)) {
       setFeedback('Contact details are already up to date.');
       return;
     }
@@ -3795,9 +3797,10 @@ const DemoContactSettings = ({ generation }) => {
     try {
       await api.saveDemoOutboundDestination({
         phone: number, email, generation, contact_version: details.contact_version ?? null,
+        ...(escalationChanged ? { escalation_phone: escalationPhone } : {}),
       });
       const saved = await load();
-      if (saved?.complete && normalize(saved.phone) === normalize(number) && saved.email === email) {
+      if (matches(saved)) {
         setFeedback('Demo contact details saved.');
       } else if (saved) {
         setError('The saved contact details changed. Review the current values before trying again.');
@@ -3805,13 +3808,13 @@ const DemoContactSettings = ({ generation }) => {
     } catch (err) {
       if (err?.status === 503 || err?.message?.includes('Request timed out')) {
         const saved = await load();
-        if (saved?.complete && normalize(saved.phone) === normalize(number) && saved.email === email) {
+        if (matches(saved)) {
           setFeedback('Demo contact details saved.');
         } else if (saved) {
           setError('The save was not confirmed. Review the current values before trying again.');
         }
       } else {
-        setError(err?.status === 422 ? 'Check the phone number and email address.'
+        setError(err?.status === 422 ? 'Check the phone numbers and email address.'
           : err?.status === 409 ? err.message : 'Could not save demo contact details. Try again.');
       }
     } finally {
@@ -3820,7 +3823,8 @@ const DemoContactSettings = ({ generation }) => {
   };
 
   if (!details) return <p role="status" className="text-sm text-zinc-400">{error || 'Checking demo contact details…'}</p>;
-  const phone = details.phone?.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, '($1) $2-$3');
+  const displayPhone = (value) => value?.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, '($1) $2-$3');
+  const phone = displayPhone(details.phone);
   const fieldClass = 'w-full rounded-2xl border border-white/[0.08] bg-white/[0.035] px-4 py-3 text-sm text-white placeholder:text-zinc-700';
   return (
     <form key={details.contact_version || 'missing'} onSubmit={save}
@@ -3838,6 +3842,11 @@ const DemoContactSettings = ({ generation }) => {
         <span>Email</span>
         <input type="email" name="email" disabled={saving} required placeholder="you@example.com"
           defaultValue={details.email || ''} className={fieldClass} />
+      </label>
+      <label className="block space-y-2 text-sm text-zinc-400">
+        <span>Escalation manager phone number</span>
+        <input type="tel" name="escalation_phone" disabled={saving} placeholder="(207) 555-0123"
+          defaultValue={displayPhone(details.escalation_phone) || ''} className={fieldClass} />
       </label>
       {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
       {feedback && <p role="status" className="text-sm text-emerald-300">{feedback}</p>}

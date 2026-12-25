@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import CalendarMonthView from './CalendarMonthView';
 import AppointmentsPage from './AppointmentsPage';
 import { useAppointments } from '../hooks/useAppointments';
-import useDashboardViewport from '../hooks/useDashboardViewport';
+import useDashboardViewport, { useMediaQuery } from '../hooks/useDashboardViewport';
 
 const CALENDAR_BASE_MIN_WIDTH = 34 * 16;
 const CALENDAR_MIN_WIDTH = Math.round(CALENDAR_BASE_MIN_WIDTH * 1.15) + 64;
@@ -13,9 +13,13 @@ const DESKTOP_SPLIT_QUERY = '(min-width: 1536px)';
 
 export default function CalendarPage({ onToolbarMetaChange = null }) {
   const { isCompact } = useDashboardViewport();
-  const appointmentsData = useAppointments();
+  const split = useMediaQuery(DESKTOP_SPLIT_QUERY);
   const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [mobilePanel, setMobilePanel] = useState('appointments');
+  const appointmentsData = useAppointments({
+    listVisible: split || mobilePanel === 'appointments',
+    calendarVisible: split || mobilePanel === 'calendar',
+  });
   const [calendarWidth, setCalendarWidth] = useState(null);
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
   const splitContainerRef = useRef(null);
@@ -96,11 +100,11 @@ export default function CalendarPage({ onToolbarMetaChange = null }) {
       String(appointment.person_id || '').trim().length > 0
     ));
     onToolbarMetaChange?.({
-      count: appointmentsData.allAppointments.length,
+      count: appointmentsData.totalCount,
       loading: appointmentsData.loading,
       hasAppointmentWithPerson,
     });
-  }, [appointmentsData.allAppointments, appointmentsData.loading, onToolbarMetaChange]);
+  }, [appointmentsData.allAppointments, appointmentsData.totalCount, appointmentsData.loading, onToolbarMetaChange]);
 
   return (
     <div className="calendar-page h-full overflow-hidden bg-[#020202] px-4 pb-5 pt-8 md:px-5 md:pb-5 md:pt-8" style={{ fontFamily: "'Inter', sans-serif" }}>
@@ -145,7 +149,7 @@ export default function CalendarPage({ onToolbarMetaChange = null }) {
         <div aria-hidden={isCompact && mobilePanel !== 'appointments' ? true : undefined} inert={isCompact && mobilePanel !== 'appointments' ? '' : undefined} className={`min-w-0 overflow-hidden border-b border-white/[0.04] transition-[flex-basis,opacity] duration-300 ease-out 2xl:min-h-0 2xl:min-w-[32rem] 2xl:flex-1 2xl:border-b-0 ${
           mobilePanel === 'appointments' ? 'min-h-0 flex-[1_1_auto] opacity-100' : 'flex-[0_0_0px] opacity-0 2xl:opacity-100'
         }`}>
-          <AppointmentsPage data={appointmentsData} defaultAppointmentDate={selectedDate} hideTitle />
+          <AppointmentsPage data={appointmentsData} visible={split || mobilePanel === 'appointments'} defaultAppointmentDate={selectedDate} hideTitle />
         </div>
 
         <div

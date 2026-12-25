@@ -2,9 +2,9 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useAppointments } from '../hooks/useAppointments';
 import AppointmentsTable from './AppointmentsTable';
 
-const AppointmentsPageBody = ({ data, className = '', defaultAppointmentDate = null, hideTitle = false, onToolbarMetaChange = null }) => {
+const AppointmentsPageBody = ({ data, visible = true, className = '', defaultAppointmentDate = null, hideTitle = false, onToolbarMetaChange = null }) => {
   const {
-    appointments, allAppointments, people, services, receptionists, lookups, loading, error,
+    appointments, totalCount, people, services, receptionists, lookups, loading, error,
     justAddedAppointmentIds,
     selectedId, setSelectedId,
     searchQuery, setSearchQuery,
@@ -17,8 +17,8 @@ const AppointmentsPageBody = ({ data, className = '', defaultAppointmentDate = n
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
-    onToolbarMetaChange?.({ count: allAppointments.length, loading });
-  }, [allAppointments.length, loading, onToolbarMetaChange]);
+    onToolbarMetaChange?.({ count: totalCount, loading });
+  }, [totalCount, loading, onToolbarMetaChange]);
 
   const handleInlineCreate = useCallback(async () => {
     if (creating) return;
@@ -67,6 +67,12 @@ const AppointmentsPageBody = ({ data, className = '', defaultAppointmentDate = n
         onSaveRecord={updateAppointment}
         defaultAppointmentDate={defaultAppointmentDate}
         appointments={appointments}
+        visible={visible}
+        loadMore={data.loadMore}
+        loadingMore={data.loadingMore}
+        hasMore={data.hasMore}
+        onSortRules={data.setSortRules}
+        onStatusFilter={data.setStatusFilter}
         loading={loading}
         selectedId={selectedId}
         justAddedAppointmentIds={justAddedAppointmentIds}
@@ -77,7 +83,7 @@ const AppointmentsPageBody = ({ data, className = '', defaultAppointmentDate = n
         sortBy={sortBy}
         sortDir={sortDir}
         onSort={handleSort}
-        totalCount={allAppointments.length}
+        totalCount={totalCount}
         onCreateInline={handleInlineCreate}
         creating={creating}
         onDeleteMany={handleDeleteMany}

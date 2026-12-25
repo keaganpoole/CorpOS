@@ -11,12 +11,12 @@ const SALON_DEMO_ZONES = [
 const PeoplePage = ({ hideTitle = false, onToolbarMetaChange = null }) => {
   const { workforce } = useAuth();
   const {
-    leads, allLeads, loading, error,
+    leads, totalCount, loading, error, loadMore, hasMore, loadingMore,
     justAddedLeadIds,
     selectedId, setSelectedId,
     searchQuery, setSearchQuery,
     sourceFilter, setSourceFilter,
-    sortBy, sortDir, handleSort, clearSort,
+    setSortRules, setContactFilter,
     createLead, updateLead, deleteLead, refresh,
   } = useLeads();
 
@@ -24,8 +24,8 @@ const PeoplePage = ({ hideTitle = false, onToolbarMetaChange = null }) => {
   const [tableSchema, setTableSchema] = useState(null);
 
   useEffect(() => {
-    onToolbarMetaChange?.({ count: allLeads.length, loading });
-  }, [allLeads.length, loading, onToolbarMetaChange]);
+    onToolbarMetaChange?.({ count: totalCount, loading });
+  }, [totalCount, loading, onToolbarMetaChange]);
 
   const handleInlineCreate = async () => {
     try {
@@ -76,8 +76,9 @@ const PeoplePage = ({ hideTitle = false, onToolbarMetaChange = null }) => {
         justAddedLeadIds={justAddedLeadIds}
         searchQuery={searchQuery} onSearchChange={setSearchQuery}
         sourceFilter={sourceFilter} onSourceFilterChange={setSourceFilter}
-        sortBy={sortBy} sortDir={sortDir} onSort={handleSort} onClearSort={clearSort}
-        totalCount={allLeads.length}
+        onSortRules={setSortRules} onContactFilter={setContactFilter}
+        loadMore={loadMore} hasMore={hasMore} loadingMore={loadingMore}
+        totalCount={totalCount}
         onCreateInline={handleInlineCreate}
         onDeleteMany={handleDeleteMany}
         onUpdateLead={handleInlineUpdate}

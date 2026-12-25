@@ -57,7 +57,7 @@ def route_permission(path, method):
         return 'operations.read' if read else 'operations.manage'
     if path == '/api/sonar/tasks' or path.startswith('/api/sonar/tasks/'):
         return "operations.manage"
-    if path in {'/api/sonar/people/read','/api/sonar/appointments/read'} and method == 'POST':
+    if path in {'/api/sonar/people/read','/api/sonar/appointments/read','/api/sonar/appointments/page','/api/sonar/people/page'} and method == 'POST':
         return 'operations.read'
     if path.startswith('/api/workforce/'):
         return "security"

@@ -1227,6 +1227,11 @@ const RowHeightPopover = ({ value, onChange }) => {
 const LeadsTable = ({
   leads,
   loading,
+  loadMore,
+  hasMore,
+  loadingMore,
+  onSortRules,
+  onContactFilter,
   justAddedLeadIds = [],
   selectedId,
   onSelect,
@@ -1319,7 +1324,7 @@ const LeadsTable = ({
     if (!loading) setHasLoadedOnce(true);
   }, [loading]);
 
-  const showInitialLoader = loading && !hasLoadedOnce;
+  const showInitialLoader = loading && (!hasLoadedOnce || Boolean(loadMore));
 
   const column_options = CUSTOM_FIELD_TYPES;
   const specialColumnOptions = SPECIAL_FIELD_TYPES.filter((option) => !customFields.some((field) => field.type === option.type));
@@ -1374,7 +1379,7 @@ const LeadsTable = ({
       { id: existingRule?.id || `header_sort_${key}`, field: key, direction },
       ...rules.filter((rule) => rule.field !== key),
     ]);
-    if (!isCustomFieldKey(key)) onSort?.(key);
+    if (!onSortRules && !isCustomFieldKey(key)) onSort?.(key);
   };
 
   useEffect(() => {
@@ -1775,7 +1780,13 @@ const LeadsTable = ({
     persistFieldConfig(next);
   }, [allDataColumns, fieldConfig]);
 
+  useEffect(() => {
+    onSortRules?.((viewSettings.sortRules || []).filter((rule) => rule.field)
+      .map(({ field, direction }) => ({ field, direction })));
+  }, [viewSettings.sortRules, onSortRules]);
+
   const sortedLeads = useMemo(() => {
+    if (onSortRules) return leads;
     const rules = (viewSettings.sortRules || []).filter((rule) => rule.field);
     if (!rules.length) return leads;
     return [...leads].sort((a, b) => {
@@ -1794,7 +1805,98 @@ const LeadsTable = ({
       }
       return 0;
     });
-  }, [leads, viewSettings.sortRules]);
+  }, [leads, viewSettings.sortRules, onSortRules]);
+
+  const [viewport, setViewport] = useState({ top: 0, height: 0 });
+  const [measuredHeights, setMeasuredHeights] = useState(() => new Map());
+  const rowHeight = 32 + density * 4 + 1;
+  // A multi-select can wrap. Both panes share measured heights and the same offsets.
+  const offsets = useMemo(() => {
+    const positions = [0];
+    for (const row of sortedLeads) {
+      positions.push(positions[positions.length - 1] + (measuredHeights.get(row.id) || rowHeight));
+    }
+    return positions;
+  }, [sortedLeads, measuredHeights, rowHeight]);
+  const indexAt = (y) => {
+    let lo = 0;
+    let hi = leads.length;
+    while (lo < hi) {
+      const middle = Math.floor((lo + hi) / 2);
+      if (offsets[middle + 1] <= y) lo = middle + 1;
+      else hi = middle;
+    }
+    return lo;
+  };
+  const first = loadMore ? Math.max(0, indexAt(viewport.top) - 5) : 0;
+  const last = loadMore ? Math.min(leads.length, indexAt(viewport.top + viewport.height) + 7) : leads.length;
+  const visibleLeads = sortedLeads.slice(first, last);
+  const spacers = { paddingTop: offsets[first] };
+  const remainingHeight = offsets[leads.length] - offsets[last];
+  const measureViewport = useCallback(() => {
+    const node = tableScrollRef.current;
+    if (!loadMore || phoneView || !node?.clientHeight) return;
+    const top = Math.floor(node.scrollTop / rowHeight) * rowHeight;
+    const height = node.clientHeight;
+    setViewport((old) => old.top === top && old.height === height ? old : { top, height });
+    if (hasMore && !loading && node.scrollHeight - node.scrollTop - height < rowHeight * 15) loadMore();
+  }, [phoneView, hasMore, loading, loadMore, rowHeight]);
+
+  useLayoutEffect(() => {
+    const node = tableScrollRef.current;
+    if (!loadMore || !node || phoneView) return;
+    measureViewport();
+    const observer = new ResizeObserver(measureViewport);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [measureViewport, loadMore, phoneView, leads.length]);
+
+  useLayoutEffect(() => {
+    setMeasuredHeights(new Map());
+  }, [density, columns, viewSettings.frozenCount, phoneView]);
+
+  useLayoutEffect(() => {
+    const node = tableScrollRef.current;
+    if (!loadMore || !node || phoneView || showInitialLoader) return;
+    const rows = node.querySelectorAll('[data-person-row]');
+    const measure = () => {
+      const heights = new Map();
+      for (const row of rows) {
+        const id = sortedLeads[Number(row.dataset.personRow)]?.id;
+        if (id == null || !row.offsetHeight) continue;
+        // Measure the intrinsic cells, not the row's own minHeight or its
+        // changing first-child divider. Both panes must agree on one height.
+        let contentHeight = 32;
+        for (const cell of row.children) {
+          if (cell.classList.contains('shrink-0')) contentHeight = Math.max(contentHeight, cell.offsetHeight);
+        }
+        const height = contentHeight + density * 4 + 1;
+        heights.set(id, Math.max(heights.get(id) || 0, height));
+      }
+      setMeasuredHeights((old) => {
+        if (![...heights].some(([id, height]) => (old.get(id) || rowHeight) !== height)) return old;
+        const updated = new Map(old);
+        for (const [id, height] of heights) {
+          if (height === rowHeight) updated.delete(id);
+          else updated.set(id, height);
+        }
+        return updated;
+      });
+    };
+    const observer = new ResizeObserver(measure);
+    rows.forEach((row) => {
+      for (const cell of row.children) {
+        if (cell.classList.contains('shrink-0')) observer.observe(cell);
+      }
+    });
+    return () => observer.disconnect();
+  }, [loadMore, phoneView, showInitialLoader, first, last, sortedLeads, rowHeight, columns, viewSettings.frozenCount]);
+
+  useEffect(() => {
+    if (!loadMore) return;
+    if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0;
+    setViewport((old) => ({ ...old, top: 0 }));
+  }, [searchQuery, sourceFilter, viewSettings.sortRules]);
 
   const frozenCount = Math.min(Math.max(viewSettings.frozenCount || 0, 0), columns.length);
 
@@ -2202,7 +2304,7 @@ const LeadsTable = ({
   );
 
   const renderSplitTable = () => (
-    <div ref={tableScrollRef} className="relative flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar">
+    <div ref={tableScrollRef} onScroll={loadMore ? measureViewport : undefined} style={loadMore ? { overflowAnchor: 'none' } : undefined} className="relative flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar">
       <div className="sticky top-0 z-20 flex min-w-0 border-b border-white/[0.04] bg-[#0a0a0a]/95 backdrop-blur-sm">
         <div
           className="shrink-0 overflow-hidden border-r border-white/[0.04]"
@@ -2221,20 +2323,24 @@ const LeadsTable = ({
           className="shrink-0 overflow-hidden border-r border-white/[0.04] bg-[#0a0a0a]"
           style={{ width: frozenPaneWidth, minWidth: frozenPaneWidth }}
         >
-          <div className="divide-y divide-white/[0.02]">
-            {!showInitialLoader && leads.length > 0 && sortedLeads.map((lead, idx) => {
+          <div className="divide-y divide-white/[0.02]" style={spacers}>
+            {!showInitialLoader && frozenCount > 0 && visibleLeads.map((lead, idx) => {
               const isJustAdded = justAddedLeadIds.includes(lead.id);
               const isRowSelected = selectedId === lead.id;
               const isRowBulkSelected = selectedIds.includes(lead.id);
               return (
                 <motion.div
                   key={`frozen-${lead._clientKey || lead.id}`}
-                  initial={{ opacity: 0, y: 3 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: Math.min(idx * 0.012, 0.35) }}
+                  data-person-row={loadMore ? first + idx : undefined}
+                  initial={loadMore ? false : { opacity: 0, y: 3 }}
+                  animate={loadMore ? undefined : { opacity: 1, y: 0 }}
+                  transition={loadMore ? undefined : { delay: Math.min(idx * 0.012, 0.35) }}
                   onContextMenu={(event) => handleContextMenu(event, lead.id)}
-                  className={`group pl-5 pr-0 ${dc.row} flex items-center gap-3 transition-all duration-150 relative ${demoEntrance ? 'crm-demo-entrance-row' : ''} ${isRowSelected ? 'bg-white/[0.02]' : 'hover:bg-white/[0.02]'} ${isRowBulkSelected ? 'bg-white/[0.02]' : ''}`}
-                  style={demoEntrance ? { '--crm-row-index': idx } : undefined}
+                  className={`group pl-5 pr-0 ${dc.row} flex items-center gap-3 transition-colors duration-150 relative ${demoEntrance ? 'crm-demo-entrance-row' : ''} ${isRowSelected ? 'bg-white/[0.02]' : 'hover:bg-white/[0.02]'} ${isRowBulkSelected ? 'bg-white/[0.02]' : ''}`}
+                  style={{
+                    ...(demoEntrance ? { '--crm-row-index': idx } : {}),
+                    minHeight: loadMore ? offsets[first + idx + 1] - offsets[first + idx] - (idx === 0 ? 1 : 0) : undefined,
+                  }}
                 >
                   {isJustAdded && (
                     <motion.div
@@ -2260,7 +2366,8 @@ const LeadsTable = ({
               <button
                 type="button"
                 onClick={onCreateInline}
-                className={`w-full pl-5 pr-0 ${dc.row} flex items-center gap-3 text-left transition-all duration-150 hover:bg-white/[0.02]`}
+                style={{ marginTop: remainingHeight }}
+                className={`w-full pl-5 pr-0 ${dc.row} flex items-center gap-3 text-left transition-colors duration-150 hover:bg-white/[0.02]`}
               >
                 {frozenColumns.map((col) => renderCreateColumn(col, columns.findIndex((column) => column.id === col.id)))}
               </button>
@@ -2416,23 +2523,25 @@ const LeadsTable = ({
               </div>
             </div>, headerPortalTarget)}
 
-            <div className="divide-y divide-white/[0.02]">
+            <div className="divide-y divide-white/[0.02]" style={spacers}>
               {showInitialLoader ? null : leads.length === 0 ? null : (
                 <>
-                  {sortedLeads.map((lead, idx) => {
+                  {visibleLeads.map((lead, idx) => {
                     const isJustAdded = justAddedLeadIds.includes(lead.id);
                     const isRowSelected = selectedId === lead.id;
                     const isRowBulkSelected = selectedIds.includes(lead.id);
                     return (
                       <motion.div
                         key={lead._clientKey || lead.id}
-                        initial={{ opacity: 0, y: 3 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ delay: Math.min(idx * 0.012, 0.35) }}
+                        data-person-row={loadMore ? first + idx : undefined}
+                        initial={loadMore ? false : { opacity: 0, y: 3 }}
+                        animate={loadMore ? undefined : { opacity: 1, y: 0 }}
+                        transition={loadMore ? undefined : { delay: Math.min(idx * 0.012, 0.35) }}
                         onContextMenu={(event) => handleContextMenu(event, lead.id)}
                         className={`group pr-5 ${dc.row} flex items-center gap-3 min-w-max transition-all duration-150 relative ${demoEntrance ? 'crm-demo-entrance-row' : ''} ${isRowSelected ? 'bg-white/[0.02]' : 'hover:bg-white/[0.02]'} ${isRowBulkSelected ? 'bg-white/[0.02]' : ''}`}
                         style={{
                           paddingLeft: splitPaneScrollPadding,
+                          minHeight: loadMore ? offsets[first + idx + 1] - offsets[first + idx] - (idx === 0 ? 1 : 0) : undefined,
                           ...(demoEntrance ? { '--crm-row-index': idx } : {}),
                         }}
                       >
@@ -2459,8 +2568,8 @@ const LeadsTable = ({
                   <button
                     type="button"
                     onClick={onCreateInline}
-                    className={`w-full pr-5 ${dc.row} flex items-center gap-3 min-w-max text-left transition-all duration-150 hover:bg-white/[0.02]`}
-                    style={{ paddingLeft: splitPaneScrollPadding }}
+                    className={`w-full pr-5 ${dc.row} flex items-center gap-3 min-w-max text-left transition-colors duration-150 hover:bg-white/[0.02]`}
+                    style={{ paddingLeft: splitPaneScrollPadding, marginTop: remainingHeight }}
                   >
                     {scrollableColumns.map((col) => renderCreateColumn(col, columns.findIndex((column) => column.id === col.id)))}
                   </button>
@@ -2480,6 +2589,11 @@ const LeadsTable = ({
       >
         <div ref={stickyHorizontalContentRef} className="h-px" />
       </div>
+      {loadingMore && (
+        <span role="status" className="crm-loading-more sticky bottom-4 left-5 block h-0 w-fit -translate-y-5 text-[11px] text-zinc-500">
+          Loading more people…
+        </span>
+      )}
       {!showInitialLoader && leads.length === 0 ? renderNewRecordEmptyState() : null}
       {showInitialLoader ? renderPeopleLoader() : null}
     </div>
@@ -2489,6 +2603,7 @@ const LeadsTable = ({
     <div className={`dashboard-crm-table flex-1 flex flex-col min-w-0 h-full ${demoEntrance ? 'crm-demo-entrance-table' : ''}`}>
       {responsive && !demoMode && <MobileRecords active={phoneView} rowHeight={density}
         records={sortedLeads} loading={loading} totalCount={totalCount}
+        onLoadMore={loadMore} loadingMore={loadingMore} onStatusFilter={onContactFilter}
         fields={[...TABLE_COLUMNS, ...customFields.map((field) => ({ ...field, custom: true }))]}
         visibleFields={columns.map((column) => column.id)} config={fieldConfig}
         search={searchQuery} onSearch={onSearchChange} onRefresh={onRefresh}

@@ -139,7 +139,7 @@ async def finish_request(request, response, db):
     if not re.fullmatch(r'[A-Za-z0-9_./{}:-]{1,160}', resource): resource='unresolved_route'
     ids = [v for k,v in request.path_params.items() if k.endswith('_id')]
     status = response.status_code
-    read = request.method in {'GET','HEAD'} or request.url.path in {'/api/sonar/people/read','/api/sonar/appointments/read'}
+    read = request.method in {'GET','HEAD'} or request.url.path in {'/api/sonar/people/read','/api/sonar/appointments/read','/api/sonar/appointments/page','/api/sonar/people/page'}
     try:
         append(db, **event, action='api.read' if read else 'api.write',
                resource=resource, record_ids=ids, status_code=status,

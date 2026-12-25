@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import { api } from '../lib/api';
+import { useRecordPages } from './useRecordPages';
 import {
   normalizeOptionValue,
   titleCase,
@@ -31,21 +32,6 @@ const TRIMMED_TEXT_FIELDS = new Set([
 ]);
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
-const sortPeople = (rows, key, direction) => {
-  if (!key) return rows;
-  return [...rows].sort((left, right) => {
-  const a = left?.[key];
-  const b = right?.[key];
-  if (a == null && b == null) return 0;
-  if (a == null) return 1;
-  if (b == null) return -1;
-  const comparison = typeof a === 'number' && typeof b === 'number'
-    ? a - b
-    : String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
-  return direction === 'asc' ? comparison : -comparison;
-  });
-};
-
 const timestampMs = (value) => {
   const time = Date.parse(value || '');
   return Number.isFinite(time) ? time : 0;
@@ -116,15 +102,15 @@ const normalizePayload = (payload = {}, { isCreate = false } = {}) => {
 };
 
 export function useLeads() {
-  const [leads, setLeads] = useState([]);
+  const [revision, setRevision] = useState(0);
   const [justAddedLeadIds, setJustAddedLeadIds] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [sourceFilter, setSourceFilter] = useState('All');
-  const [sortBy, setSortBy] = useState(null);
-  const [sortDir, setSortDir] = useState('desc');
+  const [sortRules, setSortRules] = useState([]);
+  const [contactFilter, setContactFilter] = useState('all');
+  const queryActive = useRef(false);
   const abortRef = useRef(false);
   const pendingInsertPlacementRef = useRef(new Map());
   const pendingLocalUpdatesRef = useRef(new Map());
@@ -138,6 +124,11 @@ export function useLeads() {
   const shimmerTimersRef = useRef(new Map());
 
   useEffect(() => {
+    queryActive.current = Boolean(searchQuery || sourceFilter !== 'All' || contactFilter !== 'all' || sortRules.length);
+    if (queryActive.current) pendingInsertPlacementRef.current.clear();
+  }, [searchQuery, sourceFilter, contactFilter, sortRules]);
+
+  useEffect(() => {
     const warnWhileSaving = (event) => {
       if (!pendingCreatesRef.current.size && !saveJobsRef.current.size && !deletingRef.current.size) return;
       event.preventDefault();
@@ -147,13 +138,13 @@ export function useLeads() {
     return () => window.removeEventListener('beforeunload', warnWhileSaving);
   }, []);
 
-  const rememberConfirmed = (row) => {
+  const rememberConfirmed = useCallback((row) => {
     const key = String(row.id);
     const previous = confirmedRowsRef.current.get(key);
     if (!previous || timestampMs(row.updated_at) >= timestampMs(previous.updated_at)) {
       confirmedRowsRef.current.set(key, row);
     }
-  };
+  }, []);
 
   const markLeadJustAdded = useCallback((leadId) => {
     if (!leadId) return;
@@ -167,41 +158,35 @@ export function useLeads() {
     shimmerTimersRef.current.set(leadId, timeout);
   }, []);
 
-  const fetchLeads = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = [];
-      let page = [];
-      do {
-        page = await api.getPeopleForCRM(500, data.length);
-        if (!Array.isArray(page)) throw new Error('People data was not returned.');
-        data.push(...page);
-      } while (page.length === 500 && !abortRef.current);
-      if (!Array.isArray(data)) throw new Error('People data was not returned.');
-      if (!abortRef.current) {
-        const loaded = data.map((row) => clientKeysRef.current.has(String(row.id))
-          ? { ...row, _clientKey: clientKeysRef.current.get(String(row.id)) }
-          : row);
-        loaded.forEach(rememberConfirmed);
-        setLeads((current) => {
-          const rows = mergePendingRows(loaded.filter((row) => !pendingDeletesRef.current.has(String(row.id))), pendingLocalUpdatesRef.current);
-          const fetchedIds = new Set(rows.map((row) => String(row.id)));
-          const drafts = current.filter((row) => pendingCreatesRef.current.has(String(row.id)));
-          const recent = [...recentCreatesRef.current.values()].filter((row) => !fetchedIds.has(String(row.id)));
-          return [...drafts, ...recent, ...rows];
-        });
-      }
-    } catch (err) {
-      if (!abortRef.current) setError(err.message);
-    } finally {
-      if (!abortRef.current) setLoading(false);
+  const mergeRows = useCallback((loaded, current) => {
+    const byId = new Map();
+    for (const row of loaded) {
+      const id = String(row.id);
+      if (pendingDeletesRef.current.has(id)) continue;
+      const key = clientKeysRef.current.get(id);
+      byId.set(id, key ? { ...row, _clientKey: key } : row);
     }
+    const rows = mergePendingRows([...byId.values()], pendingLocalUpdatesRef.current);
+    const drafts = current.filter((row) => pendingCreatesRef.current.has(String(row.id)));
+    const recent = queryActive.current ? [] : [...recentCreatesRef.current.values()].filter((row) => !byId.has(String(row.id)));
+    const atEnd = (row) => pendingInsertPlacementRef.current.get(row.id) === 'end';
+    const records = [...drafts, ...recent, ...rows];
+    return [...records.filter((row) => !atEnd(row)), ...records.filter(atEnd)];
+  }, []);
+  const pages = useRecordPages({
+    readPage: api.getPeoplePage, resource: 'people', revision, mergeRows, setError,
+    query: { search: searchQuery, source: sourceFilter, contact: contactFilter, sort: sortRules },
+  });
+  const { rows: leads, setRows: setLeads } = pages;
+  useEffect(() => { leads.forEach(rememberConfirmed); }, [leads, rememberConfirmed]);
+  const fetchLeads = useCallback(() => {
+    setError(null);
+    pendingInsertPlacementRef.current.clear();
+    setRevision((value) => value + 1);
   }, []);
 
   useEffect(() => {
     abortRef.current = false;
-    fetchLeads();
     return () => {
       abortRef.current = true;
       shimmerTimersRef.current.forEach((timeout) => clearTimeout(timeout));
@@ -209,7 +194,7 @@ export function useLeads() {
       pendingLocalUpdatesRef.current.forEach(({ timeout }) => clearTimeout(timeout));
       pendingLocalUpdatesRef.current.clear();
     };
-  }, [fetchLeads]);
+  }, []);
 
   const notifyBackend = useCallback(async (eventType, record, oldRecord) => {
     try {
@@ -245,7 +230,6 @@ export function useLeads() {
             const withoutExisting = prev.filter((row) => row.id !== payload.new.id);
             const placement = pendingInsertPlacementRef.current.get(payload.new.id);
             if (placement === 'end') {
-              pendingInsertPlacementRef.current.delete(payload.new.id);
               return [...withoutExisting, payload.new];
             }
             return [payload.new, ...withoutExisting];
@@ -266,9 +250,13 @@ export function useLeads() {
         } else if (payload.eventType === 'DELETE') {
           confirmedRowsRef.current.delete(String(payload.old.id));
           clientKeysRef.current.delete(String(payload.old.id));
+          pendingInsertPlacementRef.current.delete(payload.old.id);
           setLeads((prev) => prev.filter((row) => row.id !== payload.old.id));
           notifyBackend('DELETE', null, {id:payload.old.id});
         }
+        // A regular edit does not change the default created-at ordering. Only
+        // re-query when membership, count or the active ordering can change.
+        if (payload.eventType !== 'UPDATE' || queryActive.current) setRevision((value) => value + 1);
       })
       .subscribe();
 
@@ -348,6 +336,7 @@ export function useLeads() {
     if (options.placement === 'end') {
       pendingInsertPlacementRef.current.set(data.id, 'end');
     }
+    setRevision((value) => value + 1);
     return data;
   };
 
@@ -426,6 +415,7 @@ export function useLeads() {
     };
     pendingLocalUpdatesRef.current.set(pendingKey, confirmedPending);
     setLeads((prev) => prev.map((row) => (row.id === id ? { ...mergePendingLocalUpdate(data, confirmedPending), _clientKey: row._clientKey } : row)));
+    if (queryActive.current) setRevision((value) => value + 1);
     return data;
   };
 
@@ -464,68 +454,23 @@ export function useLeads() {
     }
     confirmedRowsRef.current.delete(key);
     clientKeysRef.current.delete(key);
+    pendingInsertPlacementRef.current.delete(id);
+    setRevision((value) => value + 1);
     setTimeout(() => pendingDeletesRef.current.delete(key), 15000);
   };
 
-  const sortedLeads = useMemo(() => sortPeople(leads, sortBy, sortDir), [leads, sortBy, sortDir]);
-
-  const filteredLeads = sortedLeads.filter((row) => {
-    if (sourceFilter !== 'All' && titleCase(row.source).toLowerCase() !== sourceFilter.toLowerCase()) return false;
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
-      const searchable = [
-        row.first_name,
-        row.last_name,
-        row.phone,
-        row.email,
-        row.street_address,
-        row.city,
-        row.state,
-        row.zip_code,
-        row.preferred_contact_method,
-        row.preferred_language,
-        row.best_time_to_contact,
-        row.source,
-        row.lead_source_detail,
-        row.updated_at,
-        row.last_inbound_call_at,
-        row.last_outbound_call_at,
-        row.last_call_status,
-        row.missed_call_count,
-        row.callback_due_at,
-        row.payment_status,
-        row.balance_due,
-        row.special_instructions,
-        row.stripe_customer_id,
-        row.stripe_payment_method_id,
-      ].filter(Boolean).join(' ').toLowerCase();
-      if (!searchable.includes(q)) return false;
-    }
-    return true;
-  });
+  const filteredLeads = useMemo(() => leads.filter((row) => (
+    sourceFilter === 'All' || titleCase(row.source).toLowerCase() === titleCase(sourceFilter).toLowerCase()
+  )), [leads, sourceFilter]);
 
   const selectedLead = leads.find((row) => row.id === selectedId) || null;
 
-  const handleSort = (key) => {
-    if (sortBy === key) {
-      setSortDir((dir) => (dir === 'asc' ? 'desc' : 'asc'));
-    } else {
-      setSortBy(key);
-      setSortDir('asc');
-    }
-  };
-
-  const clearSort = (key) => {
-    if (sortBy !== key) return;
-    setSortBy(null);
-    setSortDir('desc');
-  };
-
   return {
+    ...pages,
     leads: filteredLeads,
-    allLeads: sortedLeads,
+    setSortRules,
+    setContactFilter,
     justAddedLeadIds,
-    loading,
     error,
     selectedId,
     setSelectedId,
@@ -534,10 +479,6 @@ export function useLeads() {
     setSearchQuery,
     sourceFilter,
     setSourceFilter,
-    sortBy,
-    sortDir,
-    handleSort,
-    clearSort,
     createLead,
     updateLead,
     deleteLead,

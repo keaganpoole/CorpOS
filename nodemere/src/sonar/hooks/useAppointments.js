@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase';
 import { getCurrentBusinessId } from '../lib/customFields';
 import { computeEndTime, normalizeOptionValue, titleCase } from '../lib/appointmentSchema';
 import { api } from '../lib/api';
+import { useAppointmentPages } from './useAppointmentPages';
 import { readAllPages } from '../lib/pagination';
 
 const getReceptionistBannerUrl = (bannerId) => (
@@ -64,27 +65,6 @@ const normalizePayload = (payload = {}, { isCreate = false } = {}) => {
   return next;
 };
 
-const matchesSearch = (appointment, query, lookups) => {
-  if (!query) return true;
-  const q = query.toLowerCase();
-  const personName = lookups.peopleById.get(String(appointment.person_id || ''))?.display_name || '';
-  const serviceName = lookups.servicesById.get(String(appointment.service_id || ''))?.name || '';
-  const receptionistName = lookups.receptionistsById.get(String(appointment.receptionist_id || ''))?.full_name || '';
-  const searchable = [
-    personName,
-    serviceName,
-    appointment.date,
-    appointment.time,
-    appointment.status,
-    appointment.source,
-    appointment.notes,
-    receptionistName,
-    appointment.created_at,
-    appointment.updated_at,
-  ].filter(Boolean).join(' ').toLowerCase();
-  return searchable.includes(q);
-};
-
 const decorateAppointment = (appointment, lookups) => {
   const person = lookups.peopleById.get(String(appointment.person_id || ''));
   const service = lookups.servicesById.get(String(appointment.service_id || ''));
@@ -107,20 +87,20 @@ const decorateAppointment = (appointment, lookups) => {
   };
 };
 
-export function useAppointments() {
-  const [appointments, setAppointments] = useState([]);
+export function useAppointments({ listVisible = true, calendarVisible = false } = {}) {
   const [people, setPeople] = useState([]);
   const [services, setServices] = useState([]);
   const [receptionists, setReceptionists] = useState([]);
   const [receptionistCatalog, setReceptionistCatalog] = useState([]);
   const [justAddedAppointmentIds, setJustAddedAppointmentIds] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [revision, setRevision] = useState(0);
+  const [sortRules, setSortRules] = useState([]);
+  const [statusFilter, setStatusFilter] = useState('all');
   const [error, setError] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [sourceFilter, setSourceFilter] = useState('All');
-  const [sortBy, setSortBy] = useState('updated_at');
-  const [sortDir, setSortDir] = useState('desc');
+  const { field: sortBy, direction: sortDir } = sortRules[0] || {};
   const abortRef = useRef(false);
   const businessIdRef = useRef(null);
   const pendingInsertPlacementRef = useRef(new Map());
@@ -144,13 +124,13 @@ export function useAppointments() {
     return () => window.removeEventListener('beforeunload', warnWhileSaving);
   }, []);
 
-  const rememberConfirmed = (row) => {
+  const rememberConfirmed = useCallback((row) => {
     const key = String(row.id);
     const previous = confirmedRowsRef.current.get(key);
     if (!previous || timestampMs(row.updated_at) >= timestampMs(previous.updated_at)) {
       confirmedRowsRef.current.set(key, row);
     }
-  };
+  }, []);
 
   const appointmentError = (err) => err?.detail?.reason || err?.message || 'The request failed.';
 
@@ -189,32 +169,31 @@ export function useAppointments() {
     return { userId: user.id, businessId };
   }, []);
 
-  const fetchAppointments = useCallback(async (background = false) => {
-    if (!background) setLoading(true);
-    if (!background) setError(null);
-    try {
-      const appointmentRows = await readAllPages(api.getAppointmentsForCRM, () => abortRef.current);
-      if (abortRef.current) return;
-      if (!abortRef.current && Array.isArray(appointmentRows)) {
-        const loaded = appointmentRows.map((row) => clientKeysRef.current.has(String(row.id))
-          ? { ...row, _clientKey: clientKeysRef.current.get(String(row.id)) }
-          : row);
-        loaded.forEach(rememberConfirmed);
-        setAppointments((current) => {
-          const rows = mergePendingRows(loaded.filter((row) => !pendingDeletesRef.current.has(String(row.id))), pendingLocalUpdatesRef.current);
-          const fetchedIds = new Set(rows.map((row) => String(row.id)));
-          const drafts = current.filter((row) => pendingCreatesRef.current.has(String(row.id)));
-          const recent = [...recentCreatesRef.current.values()].filter((row) => !fetchedIds.has(String(row.id)));
-          return [...drafts, ...recent, ...rows];
-        });
-        if (!background) setLoading(false);
-      }
-      if (!abortRef.current && !Array.isArray(appointmentRows)) {
-        setError('Could not refresh appointments. Showing the last loaded records.');
-        if (!background) setLoading(false);
-        return;
-      }
+  const mergeRows = useCallback((loaded, current) => {
+    const unique = new Map();
+    for (const row of loaded) {
+      const id = String(row.id);
+      if (pendingDeletesRef.current.has(id)) continue;
+      const key = clientKeysRef.current.get(id);
+      unique.set(id, key ? { ...row, _clientKey: key } : row);
+    }
+    const rows = mergePendingRows([...unique.values()], pendingLocalUpdatesRef.current);
+    const drafts = current.filter((row) => pendingCreatesRef.current.has(String(row.id)));
+    const recent = [...recentCreatesRef.current.values()].filter((row) => !unique.has(String(row.id)));
+    return [...drafts, ...recent, ...rows];
+  }, []);
+  const pages = useAppointmentPages({
+    listVisible, calendarVisible, revision, mergeRows, setError,
+    query: { search: searchQuery, source: sourceFilter, status: statusFilter, sort: sortRules },
+  });
+  const { appointments, setAppointments, calendarRows } = pages;
+  useEffect(() => {
+    appointments.forEach(rememberConfirmed);
+    calendarRows.forEach(rememberConfirmed);
+  }, [appointments, calendarRows, rememberConfirmed]);
 
+  const fetchLookups = useCallback(async () => {
+    try {
       const [peopleResult, servicesResult, agentsResult] = await Promise.allSettled([
         readAllPages(api.getPeopleForCRM, () => abortRef.current),
         api.getServices(),
@@ -259,14 +238,18 @@ export function useAppointments() {
       }
     } catch (err) {
       if (!abortRef.current) setError(err.message);
-    } finally {
-      if (!abortRef.current && !background) setLoading(false);
     }
   }, []);
 
+  const refresh = useCallback(() => {
+    setError(null);
+    setRevision((value) => value + 1);
+    fetchLookups();
+  }, [fetchLookups]);
+
   useEffect(() => {
     abortRef.current = false;
-    fetchAppointments();
+    fetchLookups();
     return () => {
       abortRef.current = true;
       shimmerTimersRef.current.forEach((timeout) => clearTimeout(timeout));
@@ -274,20 +257,20 @@ export function useAppointments() {
       pendingLocalUpdatesRef.current.forEach(({ timeout }) => clearTimeout(timeout));
       pendingLocalUpdatesRef.current.clear();
     };
-  }, [fetchAppointments]);
+  }, [fetchLookups]);
 
   useEffect(() => {
     const channel = supabase
       .channel('appointments-changes')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'appointments' }, async (payload) => {
         if (businessIdRef.current && payload.new?.business_id && payload.new.business_id !== businessIdRef.current) return;
-        await fetchAppointments(true);
+        setRevision((value) => value + 1);
         if (payload.eventType === 'INSERT' && payload.new?.id) markJustAdded(payload.new.id);
       })
       .subscribe();
 
     return () => { supabase.removeChannel(channel); };
-  }, [fetchAppointments, markJustAdded]);
+  }, [markJustAdded]);
 
   const createAppointment = async (appointmentData, options = {}) => {
     const temporaryId = `pending-${crypto.randomUUID()}`;
@@ -379,13 +362,9 @@ export function useAppointments() {
     }
     const recent = recentCreatesRef.current.get(String(id));
     if (recent) recentCreatesRef.current.set(String(id), { ...recent, ...payload });
-    let previousRow = appointments.find((row) => row.id === id) || null;
+    const previousRow = [...appointments, ...calendarRows].find((row) => row.id === id) || null;
     setError(null);
-    setAppointments((prev) => prev.map((row) => {
-      if (row.id !== id) return row;
-      previousRow = row;
-      return { ...row, ...payload };
-    }));
+    setAppointments((prev) => prev.map((row) => row.id === id ? { ...row, ...payload } : row));
     const pendingKey = String(id);
     const existingPending = pendingLocalUpdatesRef.current.get(pendingKey);
     if (existingPending?.timeout) clearTimeout(existingPending.timeout);
@@ -442,6 +421,7 @@ export function useAppointments() {
     };
     pendingLocalUpdatesRef.current.set(pendingKey, confirmedPending);
     setAppointments((prev) => prev.map((row) => (row.id === id ? { ...mergePendingLocalUpdate(data, confirmedPending), _clientKey: row._clientKey } : row)));
+    if (payload.date && payload.date !== previousRow?.date) setRevision((value) => value + 1);
     return data;
   };
 
@@ -453,7 +433,7 @@ export function useAppointments() {
       if (selectedId === id) setSelectedId(null);
       return;
     }
-    const previous = confirmedRowsRef.current.get(String(id)) || appointments.find((row) => row.id === id);
+    const previous = confirmedRowsRef.current.get(String(id)) || [...appointments, ...calendarRows].find((row) => row.id === id);
     const key = String(id);
     if (pendingDeletesRef.current.has(key)) return;
     const recent = recentCreatesRef.current.get(key);
@@ -488,31 +468,34 @@ export function useAppointments() {
     [appointments, lookups],
   );
 
+  const calendarAppointments = useMemo(
+    () => calendarRows.map((appointment) => decorateAppointment(appointment, lookups)),
+    [calendarRows, lookups],
+  );
   const filteredAppointments = useMemo(() => allAppointments.filter((appointment) => {
-    if (sourceFilter !== 'All' && titleCase(appointment.source).toLowerCase() !== sourceFilter.toLowerCase()) return false;
-    return matchesSearch(appointment, searchQuery, lookups);
-  }), [allAppointments, lookups, searchQuery, sourceFilter]);
+    if (sourceFilter !== 'All' && titleCase(appointment.source).toLowerCase() !== titleCase(sourceFilter).toLowerCase()) return false;
+    return statusFilter === 'all' || appointment.status?.toLowerCase() === statusFilter;
+  }), [allAppointments, sourceFilter, statusFilter]);
 
   const selectedAppointment = allAppointments.find((row) => row.id === selectedId) || null;
 
-  const handleSort = (key) => {
-    if (sortBy === key) {
-      setSortDir((dir) => (dir === 'asc' ? 'desc' : 'asc'));
-    } else {
-      setSortBy(key);
-      setSortDir('asc');
-    }
+  const handleSort = (field) => {
+    const direction = sortBy === field && sortDir === 'asc' ? 'desc' : 'asc';
+    setSortRules([{ field, direction }]);
   };
 
   return {
+    ...pages,
     appointments: filteredAppointments,
+    calendarAppointments,
+    setSortRules,
+    setStatusFilter,
     allAppointments,
     people,
     services,
     receptionists,
     lookups,
     justAddedAppointmentIds,
-    loading,
     error,
     selectedId,
     setSelectedId,
@@ -527,6 +510,6 @@ export function useAppointments() {
     createAppointment,
     updateAppointment,
     deleteAppointment,
-    refresh: () => fetchAppointments(),
+    refresh,
   };
 }

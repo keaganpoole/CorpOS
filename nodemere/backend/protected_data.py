@@ -112,11 +112,18 @@ class ProtectedClient:
         row = dict(row)
         engine = engine or Envelope(self.database)
         record_id = row.get(RECORD_ID_FIELDS.get(table, 'id'))
+        # The salon trigger copies the authenticated working-hours envelope.
+        # Its field binding remains working_hours, even on the escalation track.
+        mirrored = (table == 'staff' and row.get('escalations') is True
+                    and is_encrypted(row.get('working_hours'))
+                    and row.get('working_hours') == row.get('escalation_hours'))
         for field in FIELDS[table]:
             if is_encrypted(row.get(field)):
                 if record_id is None: raise KeyUnavailable()
                 row[field] = engine.decode(row[field], business_id=self.business(table, row),
                     resource=table, record_id=record_id, field=field)
+        if mirrored:
+            row['escalation_hours'] = row['working_hours']
         row.pop('security_revision', None)
         if table in RECORD_ID_FIELDS: row.pop(RECORD_ID_FIELDS[table], None)
         return row

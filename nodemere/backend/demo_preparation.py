@@ -10,7 +10,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, ValidationError
 
 from .audit import StampedQuery
-from .authorization import current_tenant, tenant_scope
+from .authorization import ScopedClient, current_tenant, tenant_scope
 from .demo import PreparationStopped
 from .demo_catalog import Review, build_catalog
 from .demo_research import ResearchEngine, research_demo
@@ -53,6 +53,7 @@ class DemoContactDetails(BaseModel):
     email: EmailStr
     generation: int = Field(gt=0)
     contact_version: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    escalation_phone: str | None = Field(default=None, min_length=8, max_length=32)
 
 
 class PreparationContacts(Cursor):
@@ -107,6 +108,35 @@ def assigned_demo_line(store, user):
             .eq("business_id", user.business_id).eq("kind", "assigned_line")
             .eq("is_active", True).eq("status", "active").limit(2).execute().data or [])
     return rows[0]["phone_number"] if len(rows) == 1 else None
+
+
+def demo_staff_phones(store, user):
+    with tenant_scope(user):
+        rows = (ScopedClient(store).table("staff").select("id,phone")
+                .eq("business_id", user.business_id).order("id").limit(201).execute().data)
+        return list(rows or [])
+
+
+def save_demo_escalation_phone(store, user, phone):
+    """Only the prepared demo roster, including inactive members, receives this number."""
+    roster = demo_staff_phones(store, user)
+    if not roster or len(roster) > 200:
+        raise HTTPException(409, "Check the demo staff list before updating the escalation number.")
+    ids = [row["id"] for row in roster if row.get("phone") != phone]
+    if not ids:
+        return
+    try:
+        with tenant_scope(user):
+            changed = (ScopedClient(store).table("staff").update({"phone": phone})
+                       .eq("business_id", user.business_id).in_("id", ids).execute().data or [])
+        verified = demo_staff_phones(store, user)
+        if (len(changed) != len(ids) or [row["id"] for row in roster] != [row["id"] for row in verified]
+                or any(row.get("phone") != phone for row in verified)):
+            raise HTTPException(409, "The staff list changed. Refresh Settings and retry the escalation number.")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(503, "Could not confirm all staff numbers. Refresh Settings and retry.") from None
 
 
 def contact_context(user, job):
@@ -395,6 +425,9 @@ def build_router(store):
                   "inbound_phone": assigned_demo_line(store, user)}
         if complete:
             result.update(read_contacts(store, user, job), contact_version=contact_version(job))
+        staff = demo_staff_phones(store, user)
+        if staff and staff[0].get("phone") and all(row.get("phone") == staff[0]["phone"] for row in staff):
+            result["escalation_phone"] = staff[0]["phone"]
         return result
 
     @router.post("/outbound-destination")
@@ -405,10 +438,17 @@ def build_router(store):
         if command.generation != user.demo_generation:
             raise HTTPException(409, "This demo session has changed. Refresh before saving.")
         details = {"phone": normalize_demo_phone(command.phone), "email": str(command.email)}
+        escalation_phone = None
+        if command.escalation_phone is not None:
+            escalation_phone = normalize_demo_phone(command.escalation_phone)
+            if not re.fullmatch(r"\+1[0-9]{10}", escalation_phone):
+                raise HTTPException(422, "Enter a 10-digit escalation manager phone number.")
         job, people = prepared_demo_people(store, user)
         if not job:
             raise HTTPException(409, "The prepared demo stage is unavailable. Check readiness before continuing.")
         updated = save_demo_contacts(store, user, job, people, details, command.contact_version)
+        if escalation_phone:
+            save_demo_escalation_phone(store, user, escalation_phone)
         return {"enabled": True, "complete": True, "updated": updated}
 
     @router.post("/research")

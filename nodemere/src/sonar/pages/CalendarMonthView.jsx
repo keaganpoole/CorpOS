@@ -225,16 +225,20 @@ function CalendarMonthViewBody({ data, className = '', selectedDate: selectedDat
   const reducedMotion = useReducedMotion();
   const { isPhone } = useDashboardViewport();
   const {
-    allAppointments,
+    calendarAppointments: allAppointments,
+    setCalendarMonth,
     services,
     lookups,
     createAppointment,
-    loading,
+    calendarLoading: loading,
   } = data;
 
   const today = new Date();
   const [currentYear, setCurrentYear] = useState(today.getFullYear());
   const [currentMonth, setCurrentMonth] = useState(today.getMonth());
+  useEffect(() => {
+    setCalendarMonth(currentYear, currentMonth);
+  }, [currentYear, currentMonth, setCalendarMonth]);
   const [hasAnimatedDots, setHasAnimatedDots] = useState(false);
   const [expandedAppointmentId, setExpandedAppointmentId] = useState(null);
   const [activeAppointmentActionsId, setActiveAppointmentActionsId] = useState(null);
@@ -490,11 +494,12 @@ function CalendarMonthViewBody({ data, className = '', selectedDate: selectedDat
   }, [showDetailFieldPicker]);
 
   useEffect(() => {
+    if (loading) return;
     const fallbackDate = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-01`;
     const selected = new Date(`${selectedDate}T12:00:00`);
     if (selected.getFullYear() === currentYear && selected.getMonth() === currentMonth) return;
     setSelectedDate(getCurrentMonthInitialDate(appointmentsByDate, fallbackDate));
-  }, [appointmentsByDate, currentMonth, currentYear, selectedDate]);
+  }, [appointmentsByDate, currentMonth, currentYear, selectedDate, loading]);
 
   const runDropIn = async (appointment, selection) => {
     if (callLock.current) return;
@@ -1069,7 +1074,7 @@ function CalendarMonthViewBody({ data, className = '', selectedDate: selectedDat
 }
 
 function StandaloneCalendarMonthView(props) {
-  const appointmentsData = useAppointments();
+  const appointmentsData = useAppointments({ listVisible: false, calendarVisible: true });
   return <CalendarMonthViewBody {...props} data={appointmentsData} />;
 }
 
