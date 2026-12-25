@@ -9,8 +9,9 @@ import {
   User, Phone, Mail, Flag, Compass, Clock, Tag, Search as SearchIcon, FileText, Activity,
   Users, MapPin, Map as MapIcon, Shield, DollarSign, Target, Navigation, Type, Hash, CalendarDays, Trash2,
   ToggleLeft, Repeat, Wrench, Briefcase, Factory, TrendingUp, Globe, Calendar, MessageSquare, Gauge,
-  Star, Heart, Zap, Award, Bookmark, Layers, Database, Cpu, Settings, Package, Truck, BarChart3, PieChart, Wifi, Anchor, Aperture,
+  Star, Heart, Zap, Award, Bookmark, Layers, Database, Cpu, Settings, Package, Truck, BarChart3, PieChart, Wifi, Anchor, Aperture, Download,
 } from 'lucide-react';
+import toast from 'react-hot-toast';
 import {
   TABLE_COLUMNS, SOURCE_OPTIONS, CONTACT_METHOD_OPTIONS,
   CALL_STATUS_OPTIONS, PAYMENT_STATUS_OPTIONS, formatTimestamp, formatCurrency,
@@ -193,6 +194,66 @@ const InlineText = ({ value, onSave, placeholder = '', className = '' }) => {
   );
 };
 
+const TextPreview = ({ value, children, onlyTruncated = false }) => {
+  const [position, setPosition] = useState(null);
+  const timer = useRef(null);
+  const preview = useRef(null);
+  const cancel = () => clearTimeout(timer.current);
+  const hide = () => { cancel(); setPosition(null); };
+  const leave = () => { cancel(); timer.current = setTimeout(hide, 140); };
+  const show = (event) => {
+    if (event.pointerType !== 'mouse' || !value) return;
+    cancel();
+    const anchor = event.currentTarget;
+    timer.current = setTimeout(() => {
+      if (!anchor.isConnected || !anchor.matches(':hover')) return;
+      const cell = anchor.firstElementChild;
+      if (onlyTruncated && (!cell || cell.scrollWidth <= cell.clientWidth)) return;
+      const rect = anchor.getBoundingClientRect();
+      const width = Math.min(420, document.documentElement.clientWidth - 24);
+      const below = window.innerHeight - rect.bottom - 18;
+      const above = rect.top - 18;
+      const openAbove = below < 240 && above > below;
+      setPosition({
+        width,
+        left: Math.max(12, Math.min(rect.left, document.documentElement.clientWidth - width - 12)),
+        maxHeight: Math.min(320, openAbove ? above : below),
+        ...(openAbove ? { bottom: window.innerHeight - rect.top + 6 } : { top: rect.bottom + 6 }),
+      });
+    }, 500);
+  };
+  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    if (!position) return;
+    const dismiss = (event) => {
+      if (event.type === 'keydown' && event.key !== 'Escape') return;
+      if (event.type === 'scroll' && preview.current?.contains(event.target)) return;
+      clearTimeout(timer.current);
+      setPosition(null);
+    };
+    window.addEventListener('scroll', dismiss, true);
+    window.addEventListener('resize', dismiss);
+    window.addEventListener('keydown', dismiss);
+    return () => {
+      window.removeEventListener('scroll', dismiss, true);
+      window.removeEventListener('resize', dismiss);
+      window.removeEventListener('keydown', dismiss);
+    };
+  }, [position]);
+  return <>
+    <div className="w-full min-w-0" onPointerEnter={show} onPointerLeave={leave}
+      onClickCapture={hide} onFocusCapture={hide}>
+      {children}
+    </div>
+    {position && value && createPortal(
+      <div ref={preview} role="tooltip" style={position} onPointerEnter={cancel} onPointerLeave={leave}
+        className="custom-scrollbar fixed z-[280] overflow-auto overscroll-contain whitespace-pre-wrap rounded-xl border border-white/[0.08] bg-[#0a0a0a] px-3 py-2.5 text-[13px] leading-[1.5] text-zinc-300 shadow-[0_10px_28px_rgba(0,0,0,0.48)] [overflow-wrap:anywhere]">
+        {value}
+      </div>, document.body,
+    )}
+  </>;
+};
+
 const InlineNotes = ({ value, onSave }) => {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(value || '');
@@ -204,11 +265,13 @@ const InlineNotes = ({ value, onSave }) => {
     if (next !== (value || null)) onSave(next);
   };
   return <>
-    <button type="button" onClick={(event) => { event.stopPropagation(); setOpen(true); }}
-      title={value || 'Add notes'}
-      className="block h-4 w-full truncate text-left text-[11px] leading-4 text-zinc-400 hover:text-zinc-200">
-      {value || <span className="text-zinc-700">Add notes</span>}
-    </button>
+    <TextPreview value={value}>
+      <button type="button" onClick={(event) => { event.stopPropagation(); setOpen(true); }}
+        aria-label={value || 'Add notes'}
+        className="block h-4 w-full truncate text-left text-[11px] leading-4 text-zinc-400 hover:text-zinc-200">
+        {value || <span className="text-zinc-700">Add notes</span>}
+      </button>
+    </TextPreview>
     {open && createPortal(
       <div className="fixed inset-0 z-[320] flex items-center justify-center bg-black/70 p-4" onClick={close}>
         <section role="dialog" aria-modal="true" aria-labelledby="people-notes-title"
@@ -702,7 +765,8 @@ const LeadCell = ({ colId, lead, dc, autoSave, onSelect, fieldConfig = {}, custo
     if (customField.type === 'date') return <InlineDateOnly value={value} onSave={saveCustom} />;
     if (customField.type === 'select') return <InlineSelect value={value} options={customField.options || []} onSave={saveCustom} optionColors={fieldConfig[colId]?.optionColors || {}} />;
     if (customField.type === 'multi_select') return <InlineMultiSelect value={value} options={customField.options || []} onSave={saveCustom} optionColors={fieldConfig[colId]?.optionColors || {}} />;
-    return <InlineText value={value} onSave={saveCustom} className="block truncate text-[12px] font-normal tracking-[-0.02em] text-zinc-400" placeholder="" />;
+    const textCell = <InlineText value={value} onSave={saveCustom} className="block truncate text-[12px] font-normal tracking-[-0.02em] text-zinc-400" placeholder="" />;
+    return customField.type === 'text' ? <TextPreview value={value} onlyTruncated>{textCell}</TextPreview> : textCell;
   }
 
   switch (colId) {
@@ -1284,6 +1348,7 @@ const LeadsTable = ({
   const [settingsField, setSettingsField] = useState(null);
   const [showColorbarStudio, setShowColorbarStudio] = useState(false);
   const [showImportPeople, setShowImportPeople] = useState(false);
+  const [exportingPeople, setExportingPeople] = useState(false);
   const [showColumnOptions, setShowColumnOptions] = useState(false);
   const [personDocuments, setPersonDocuments] = useState([]);
   const [documentViewer, setDocumentViewer] = useState(null);
@@ -1353,6 +1418,72 @@ const LeadsTable = ({
       console.error("LeadsTable.jsx:event_1189");
     }
   }, [demoMode]);
+
+  const exportPeople = useCallback(async () => {
+    if (demoMode || exportingPeople) return;
+    setExportingPeople(true);
+    try {
+      const pageSize = 500;
+      const people = [];
+      for (let offset = 0; ; offset += pageSize) {
+        const page = await api.getPeopleForCRM(pageSize, offset);
+        const rows = Array.isArray(page) ? page : [];
+        people.push(...rows);
+        if (rows.length < pageSize) break;
+      }
+
+      const documents = [];
+      const documentPageSize = 1000;
+      for (let offset = 0; ; offset += documentPageSize) {
+        const page = await api.getPeopleDocuments(documentPageSize, offset);
+        const rows = Array.isArray(page) ? page : [];
+        documents.push(...rows);
+        if (rows.length < documentPageSize) break;
+      }
+
+      const documentsWithFiles = [];
+      for (const documentRecord of documents) {
+        if (!documentRecord.person_id || !documentRecord.id) {
+          documentsWithFiles.push(documentRecord);
+          continue;
+        }
+        const blob = await api.getPersonDocumentBlob(documentRecord.person_id, documentRecord.id);
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        let binary = '';
+        const chunkSize = 0x8000;
+        for (let index = 0; index < bytes.length; index += chunkSize) {
+          binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
+        }
+        documentsWithFiles.push({
+          ...documentRecord,
+          file_encoding: 'base64',
+          file_content: btoa(binary),
+        });
+      }
+
+      const exportData = {
+        format: 'nodemere-people-export',
+        exported_at: new Date().toISOString(),
+        people,
+        documents: documentsWithFiles,
+      };
+      const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `nodemere-people-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      toast.success(`Exported ${people.length} People records`);
+    } catch (error) {
+      console.error('LeadsTable.jsx:people_export_failed', error);
+      toast.error('Could not export People records. Please try again.');
+    } finally {
+      setExportingPeople(false);
+    }
+  }, [demoMode, exportingPeople]);
 
   const updateViewSettings = useCallback((updates) => {
     setViewSettings((current) => {
@@ -2671,6 +2802,11 @@ const LeadsTable = ({
         </div>
         <div className="flex-1" />
         <div className="flex items-center gap-2">
+          {!demoMode && <button type="button" onClick={exportPeople} disabled={exportingPeople}
+            className="inline-flex items-center gap-1.5 bg-[#0a0a0a] px-1 text-[12px] text-zinc-500 transition-colors hover:text-white disabled:cursor-wait disabled:opacity-50"
+            title="Export all People records as JSON">
+            <Download size={13} />{exportingPeople ? 'Exporting...' : 'Export'}
+          </button>}
           {!demoMode && <button type="button" onClick={() => setShowImportPeople(true)}
             className="bg-[#0a0a0a] px-1 text-[12px] text-zinc-500 transition-colors hover:text-white">Import</button>}
           {onRefresh && (

@@ -1,0 +1,270 @@
+.offer-page {
+  --ink: #081938;
+  --blue: #0347d9;
+  --line: #d5e2ef;
+  --badge: 2.5rem;
+  min-height: 100dvh;
+  background: #021631;
+  color: #f8f8fa;
+  font: 400 1rem/1.55 Inter, sans-serif;
+}
+
+.offer-banner { background: #090c0c; }
+.offer-page :is(h1, h2, h3) { margin: 0; }
+
+.offer-header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  padding: 4rem 0 3.25rem;
+  max-width: 75rem;
+  margin: auto;
+  background:
+    linear-gradient(45deg, transparent 52%, #1b242a 52% 72%, transparent 72%) left top / 29% 100% no-repeat,
+    linear-gradient(45deg, transparent 60%, #0e1213 60%, transparent) right top / 32% 100% no-repeat;
+}
+
+.offer-header::before {
+  content: '';
+  width: 4.75rem;
+  aspect-ratio: 1;
+  background: url('/logo/nodemere.svg') center / contain no-repeat;
+}
+
+.offer-header::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 13%;
+  aspect-ratio: 0.65;
+  clip-path: polygon(76% 0, 100% 0, 100% 17%, 48% 43%, 100% 75%, 100% 100%, 0 38%);
+  background: linear-gradient(135deg, #9700ff 18%, #ff0ae6 32%, #b555ff 51%, #8400ff 70%, #fa00de 90%);
+}
+
+.offer-title {
+  border-left: 1px solid #9a9b9c;
+  padding-left: 1.25rem;
+}
+
+.offer-title span {
+  font-size: 1.2rem;
+  letter-spacing: 0.34em;
+  line-height: 1.3;
+  font-weight: 500;
+  text-transform: uppercase;
+}
+
+.offer-title h1 {
+  font-size: clamp(1.4rem, 3vw, 2.125rem);
+}
+
+.offer-plan {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 0.875rem;
+  max-width: 75rem;
+  margin: auto;
+  padding: clamp(1rem, 20vw - 11rem, 4rem) 1.5rem 2.5rem;
+  color: var(--ink);
+  font-size: 0.975rem;
+  line-height: 1.5;
+}
+
+.offer-page .offer-plan p {
+  color: #1a345c;
+  margin: 0;
+  text-wrap: pretty;
+}
+
+.offer-panel {
+  grid-column: span 6;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1.125rem;
+  background: #fff;
+  border-radius: 0.8rem;
+  box-shadow: 0 4px 14px #0002;
+}
+
+.offer-purpose { grid-column: span 7; }
+.offer-rates { grid-column: span 5; gap: 0.75rem; }
+.offer-examples { grid-column: 1 / -1; }
+
+.offer-panel :is(h2, h3) {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  font-size: 1.35rem;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+
+.offer-panel h2 span {
+  display: grid;
+  place-items: center;
+  flex: 0 0 var(--badge);
+  height: var(--badge);
+  border-radius: 50%;
+  background: linear-gradient(130deg, #0056e8, #0085fc);
+  color: white;
+  font-size: 1.1rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.offer-intro, .offer-note, .offer-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 1.125rem;
+}
+
+.offer-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 4rem;
+  height: 4rem;
+  color: var(--blue);
+  background: linear-gradient(120deg, #e1eeff, #edf8ff);
+  border-radius: 50%;
+}
+
+.offer-icon svg { width: 50%; height: 50%; stroke-width: 2.4; }
+.offer-purpose .offer-intro { margin-block: auto; }
+.offer-purpose p { max-width: 45ch; font-size: 1.05rem; }
+.offer-note, .offer-example {
+  background: linear-gradient(110deg, #dff3ff, #e2f6ff);
+  border-radius: 0.65rem;
+  padding: 1.25rem;
+}
+
+.offer-note > svg { flex: 0 0 1.7rem; height: 1.7rem; color: #0064ee; }
+.offer-note h3 { margin-bottom: 0.4rem; font-size: 1.15rem; color: var(--blue); }
+.offer-payroll { align-items: center; padding-block: 0.8rem; background: #e5f2ff; }
+.offer-payroll svg { color: var(--blue); }
+.offer-plan .offer-rates h2 + p { margin-left: calc(var(--badge) + 1rem); }
+.offer-fine, .offer-payroll { font-size: 0.875rem; }
+
+.offer-heading { align-items: center; }
+.offer-heading h2 { flex-shrink: 0; }
+
+.offer-billing {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 1rem;
+}
+
+.offer-example { background: linear-gradient(115deg, #d6f6ff, #e2f8ff); }
+.offer-example + .offer-example { background: linear-gradient(115deg, #e4f3ff, #dfedff); }
+.offer-example .offer-icon { background: #fff; }
+.offer-example .offer-icon svg { width: 54%; height: 62%; }
+.offer-example h3 { margin-bottom: 1rem; }
+
+.offer-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
+.offer-table :is(th, td) { padding: 0.625rem 0.5rem; }
+.offer-table th:first-child { text-align: left; }
+.offer-table thead th, .offer-mobile-label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-wrap: balance;
+}
+
+.offer-table td { font-size: 1rem; font-weight: 700; }
+.offer-table small {
+  display: block;
+  font-size: 0.8rem;
+  color: #25446e;
+  font-weight: 400;
+  margin-top: 0.2rem;
+}
+
+.offer-rates table {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+}
+
+.offer-rates :is(th, td) { border-bottom: 1px solid var(--line); }
+.offer-rates tbody tr:last-child > * { border-bottom: none; }
+.offer-rates :is(td, th + th) { border-left: 1px solid var(--line); }
+.offer-rates thead, .offer-rates tbody tr:last-child { background: #f6f9fc; }
+.offer-rates tbody tr:last-child th { font-size: 0.85rem; }
+.offer-rates tbody tr:nth-child(2) { background: #d5f6ff; color: var(--blue); }
+
+.offer-example thead th { height: 4.5rem; }
+.offer-example tbody :is(th, td) { border-top: 1px solid #a4c8ee; }
+.offer-example td:nth-child(2) { color: var(--blue); font-size: 1.25rem; }
+.offer-mobile-label { display: none; }
+
+@media (max-width: 70rem) {
+  .offer-example { padding: 1rem; }
+  .offer-example :is(th, td) { padding-inline: 0.375rem; }
+}
+
+@media (max-width: 62rem) {
+  .offer-header { max-width: 48rem; padding-block: 3rem 2rem; }
+  .offer-header::after { width: 10%; }
+  .offer-plan { max-width: 48rem; padding-top: 1rem; }
+  .offer-billing { grid-template-columns: minmax(0, 1fr); }
+  .offer-panel { grid-column: 1 / -1; }
+  .offer-heading { align-items: flex-start; flex-direction: column; gap: 0.875rem; }
+  .offer-purpose p { max-width: none; font-size: inherit; }
+}
+
+@media (max-width: 40rem) {
+  .offer-page { --badge: 2.125rem; }
+  .offer-header { gap: 0.65rem; padding: 2.5rem 12% 1.25rem 5%; }
+  .offer-header::before { flex: 0 0 3rem; }
+  .offer-title { padding-left: 0.75rem; }
+  .offer-title h1 { font-size: 1.25rem; text-wrap: balance; }
+  .offer-title span { font-size: 0.8rem; }
+  .offer-plan { padding-inline: 0.75rem; gap: 0.75rem; }
+  .offer-panel { padding: 1rem; }
+  .offer-panel :is(h2, h3) { font-size: 1.2rem; gap: 0.75rem; }
+  .offer-panel h2 span { font-size: 1rem; }
+  .offer-panel .offer-icon { flex-basis: 2.625rem; height: 2.625rem; }
+  .offer-intro, .offer-note { gap: 0.75rem; }
+  .offer-note, .offer-example { padding: 0.875rem; }
+  .offer-plan .offer-rates h2 + p { margin-left: 0; }
+  .offer-example h3 { margin-bottom: 0.5rem; }
+  .offer-example table, .offer-example tbody, .offer-example tr, .offer-example tbody th { display: block; }
+  .offer-example thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .offer-example tbody th { padding: 0.875rem 0 0.25rem; font-size: 1.125rem; }
+  .offer-example tbody td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    border: none;
+    text-align: right;
+    padding: 0.625rem 0;
+  }
+  .offer-example .offer-mobile-label { display: block; text-align: left; color: var(--ink); }
+  .offer-rates :is(th, td) { padding: 0.5rem 0.25rem; font-size: 0.875rem; }
+  .offer-rates :is(thead th, small) { font-size: 0.75rem; }
+}
+
+@media (max-width: 26rem) {
+  .offer-intro { flex-direction: column; }
+  .offer-intro .offer-icon { width: 2.625rem; }
+  .offer-example tbody td { flex-direction: column; align-items: flex-start; text-align: left; }
+  .offer-mobile-label small { display: inline; margin-left: 0.25rem; }
+}
+
+@media (max-width: 22rem) {
+  .offer-rates table, .offer-rates tbody, .offer-rates tr, .offer-rates tbody th { display: block; }
+  .offer-rates thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .offer-rates tbody td { display: flex; align-items: center; justify-content: space-between; border-left: none; }
+  .offer-rates .offer-mobile-label { display: block; text-align: left; font-size: 0.8rem; }
+}

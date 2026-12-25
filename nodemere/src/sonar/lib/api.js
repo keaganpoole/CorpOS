@@ -184,7 +184,10 @@ export const api = {
     return response.json();
   },
   checkPeopleImport: (payload) => postJSON('/api/sonar/people/import/check', payload, 300000),
+  checkPeopleNotesImport: (payload) => postJSON('/api/sonar/people/import/notes/check', payload, 300000),
   importPeopleBatch: (payload) => postJSON('/api/sonar/people/import/batch', payload, 120000),
+  replacePeopleImport: (payload) => postJSON('/api/sonar/people/import/replace', payload, 300000),
+  updatePeopleNotesImport: (payload) => postJSON('/api/sonar/people/import/notes/update', payload, 300000),
   getPerson: (id) => fetchJSON(`/api/sonar/people/${encodeURIComponent(id)}`),
   getBusinessProfile: () => fetchJSON('/api/sonar/business/profile', BUSINESS_PROFILE_TIMEOUT_MS),
   updateBusinessProfile: (business) => putJSON('/api/sonar/business/profile', business),
@@ -206,7 +209,12 @@ export const api = {
   createAppointment: (appointment) => postJSON('/api/sonar/appointments', appointment),
   updateAppointment: (id, appointment) => putJSON(`/api/sonar/appointments/${encodeURIComponent(id)}`, appointment, APPOINTMENT_WRITE_TIMEOUT_MS),
   deleteAppointment: (id) => deleteJSON(`/api/sonar/appointments/${encodeURIComponent(id)}`),
-  getPeopleDocuments: () => fetchJSON('/api/sonar/people/documents'),
+  getPeopleDocuments: (limit = 1000, offset = 0) => fetchJSON(`/api/sonar/people/documents?limit=${limit}&offset=${offset}`),
+  getPersonDocumentBlob: async (personId, documentId) => {
+    const res = await fetchWithTimeout(`${API_BASE}/api/sonar/people/${encodeURIComponent(personId)}/documents/${encodeURIComponent(documentId)}/download`, {headers:await buildAuthHeaders()});
+    if (!res.ok) throw await parseApiError(res);
+    return res.blob();
+  },
   getPersonDocumentUrl: async (personId, documentId) => {
     const res = await fetchWithTimeout(`${API_BASE}/api/sonar/people/${encodeURIComponent(personId)}/documents/${encodeURIComponent(documentId)}/download`, {headers:await buildAuthHeaders()});
     if (!res.ok) throw await parseApiError(res);

@@ -249,7 +249,8 @@ def row_import_key(file_hash, line):
     return hashlib.sha256(f"{file_hash}:{line}".encode()).hexdigest()
 
 
-def prepare_people_import(rows, file_hash, field_types, owner, business_id, known_keys, known_markers):
+def prepare_people_import(rows, file_hash, field_types, owner, business_id, known_keys, known_markers,
+                         *, allow_duplicate_identifiers=False):
     if not isinstance(rows, list) or len(rows) > MAX_IMPORT_ROWS:
         raise HTTPException(400, "Import up to 20,000 records at a time.")
     if not isinstance(file_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", file_hash):
@@ -265,11 +266,12 @@ def prepare_people_import(rows, file_hash, field_types, owner, business_id, know
         except (ValueError, TypeError) as exc:
             decisions.append({"line": line, "status": "invalid", "reason": str(exc)})
             continue
-        if marker in seen_markers or any(key in seen_keys for key in keys):
+        if marker in seen_markers or (not allow_duplicate_identifiers and any(key in seen_keys for key in keys)):
             decisions.append({"line": line, "status": "duplicate"})
             continue
         seen_markers.add(marker)
-        seen_keys.update(keys)
+        if not allow_duplicate_identifiers:
+            seen_keys.update(keys)
         custom = {key: values.pop(key) for key in list(values) if key.startswith("custom_")}
         custom[IMPORT_MARKER] = marker
         values.update({"user_id": owner, "business_id": business_id, "custom_fields": custom})

@@ -12759,18 +12759,23 @@ async def check_sonar_people_import(payload: dict, current_user: dict = Depends(
     fields = import_fields(load_people_schema_rows(str(business["id"])))
     field_types = {field["key"]: field["type"] for field in fields}
     count, known_keys, known_markers = _people_import_existing(owner, business["id"])
+    replace_all = payload.get("replace_all") is True
+    if replace_all:
+        known_keys, known_markers = set(), set()
     decisions, prepared = prepare_people_import(
         payload.get("rows"), payload.get("file_hash"), field_types,
         owner, business["id"], known_keys, known_markers,
+        allow_duplicate_identifiers=replace_all,
     )
     limit = plan["entitlements"].get("max_contacts")
-    available = max(0, int(limit) - count) if limit is not None else None
+    available = max(0, int(limit) - (0 if replace_all else count)) if limit is not None else None
     return {
         "decisions": decisions,
         "ready": len(prepared),
         "duplicate": sum(item["status"] == "duplicate" for item in decisions),
         "invalid": sum(item["status"] == "invalid" for item in decisions),
         "available": available,
+        "existing": count,
     }
 
 
@@ -12811,6 +12816,201 @@ async def import_sonar_people_batch(payload: dict, current_user: dict = Depends(
             for item in decisions
         ],
         "imported": len(prepared),
+    }
+
+
+@app.post("/api/sonar/people/import/replace", tags=["Sonar People"])
+async def replace_sonar_people_import(payload: dict, current_user: dict = Depends(get_current_user)):
+    owner, business, plan = _people_import_scope(current_user)
+    require_permission(current_tenant.get(), "delete")
+    rows = payload.get("rows")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 500:
+        raise HTTPException(400, "Replace imports must contain between 1 and 500 records.")
+
+    fields = import_fields(load_people_schema_rows(str(business["id"])))
+    field_types = {field["key"]: field["type"] for field in fields}
+    existing_count, _, _ = _people_import_existing(owner, business["id"])
+    decisions, prepared = prepare_people_import(
+        rows, payload.get("file_hash"), field_types, owner, business["id"], set(), set(),
+        allow_duplicate_identifiers=True,
+    )
+    if len(prepared) != len(rows):
+        raise HTTPException(400, "Fix invalid or duplicate rows before replacing People records.")
+
+    limit = plan["entitlements"].get("max_contacts")
+    if limit is not None and len(prepared) > int(limit):
+        raise HTTPException(402, {
+            "code": "plan_limit_reached", "resource": "contacts", "limit": int(limit), "current": existing_count,
+            "message": "This replacement would exceed your plan's contact limit.",
+        })
+
+    related_tables = ((supabase, "appointments"), (supabase, "call_logs"), (supabase_admin, "people_docs"))
+    try:
+        for reader, table_name in related_tables:
+            related = (
+                reader.table(table_name).select("id")
+                .eq("business_id", business["id"])
+                .not_.is_("person_id", "null")
+                .limit(1).execute().data or []
+            )
+            if related:
+                raise HTTPException(
+                    status_code=409,
+                    detail="People records have linked appointments, call history, or documents. Export or remove that linked data before replacing People.",
+                )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logging.error("main.replace_sonar_people_import.related_check_failed")
+        raise HTTPException(500, "Linked People data could not be checked. Nothing was replaced.") from exc
+
+    insert_rows = [{column: record.get(column) for column in set().union(*(row.keys() for row in prepared))} for record in prepared]
+    try:
+        saved = supabase.table("people").insert(insert_rows).execute().data or []
+    except Exception as exc:
+        logging.error("main.replace_sonar_people_import.insert_failed", extra={"row_count": len(prepared)})
+        raise HTTPException(500, "The replacement could not be prepared. Existing People records were not changed.") from exc
+
+    new_ids = [row.get("id") for row in saved if row.get("id") is not None]
+    if len(saved) != len(prepared) or len(new_ids) != len(prepared):
+        if new_ids:
+            try:
+                supabase.table("people").delete().eq("business_id", business["id"]).in_("id", new_ids).execute()
+            except Exception:
+                logging.error("main.replace_sonar_people_import.incomplete_insert_cleanup_failed")
+        raise HTTPException(500, "The replacement could not be prepared. Existing People records were not changed.")
+
+    try:
+        supabase.table("people").delete().eq("business_id", business["id"]).not_.in_("id", new_ids).execute()
+    except Exception as exc:
+        try:
+            current_count = count_user_rows("people", owner, business_id=business["id"])
+            inserted_now = (
+                supabase.table("people").select("id")
+                .eq("business_id", business["id"]).in_("id", new_ids).execute().data or []
+            )
+        except Exception as verify_exc:
+            logging.error("main.replace_sonar_people_import.outcome_unverified")
+            raise HTTPException(503, "Replacement status could not be verified. Refresh People before retrying.") from verify_exc
+
+        if current_count == len(new_ids) and len(inserted_now) == len(new_ids):
+            # The delete may have committed even if its response was lost.
+            pass
+        elif current_count == existing_count + len(new_ids) and len(inserted_now) == len(new_ids):
+            # The old rows are still present, so the inserted rows can be rolled back safely.
+            try:
+                supabase.table("people").delete().eq("business_id", business["id"]).in_("id", new_ids).execute()
+            except Exception:
+                logging.error("main.replace_sonar_people_import.rollback_failed")
+                raise HTTPException(503, "Replacement did not finish. Refresh People before retrying.") from exc
+            raise HTTPException(409, "Replacement could not remove the existing People records. Nothing was replaced.") from exc
+        else:
+            logging.error("main.replace_sonar_people_import.outcome_unverified")
+            raise HTTPException(503, "Replacement status could not be verified. Refresh People before retrying.") from exc
+
+    return {
+        "decisions": [
+            {**item, "status": "imported"}
+            for item in decisions
+        ],
+        "imported": len(prepared),
+        "replaced": existing_count,
+    }
+
+
+def _validated_people_notes_rows(rows, business_id):
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 500:
+        raise HTTPException(400, "Notes updates must contain between 1 and 500 records.")
+    incoming_ids = []
+    for item in rows:
+        if not isinstance(item, dict):
+            raise HTTPException(400, "A file row is invalid.")
+        record_id = str(item.get("record_id") or "").strip()
+        if len(record_id) > 100:
+            raise HTTPException(400, "A People record ID is invalid.")
+        values = item.get("values")
+        if not isinstance(values, dict) or not isinstance(values.get("notes"), str):
+            raise HTTPException(400, "Every row must include a Notes value.")
+        if len(values["notes"]) > 20000:
+            raise HTTPException(400, "A Notes value is too long.")
+        incoming_ids.append(record_id)
+
+    current_people = []
+    offset = 0
+    while True:
+        page = (
+            supabase.table("people").select("id,first_name,last_name")
+            .eq("business_id", business_id).order("id")
+            .range(offset, offset + 499).execute().data or []
+        )
+        current_people.extend(page)
+        if len(page) < 500:
+            break
+        offset += 500
+    existing_ids = {str(person["id"]) for person in current_people if person.get("id") is not None}
+    if all(incoming_ids) and len(set(incoming_ids)) == len(incoming_ids) and set(incoming_ids) == existing_ids:
+        return incoming_ids
+
+    def name_key(value):
+        return " ".join(str(value or "").casefold().split())
+
+    incoming_names = [name_key(item.get("match_name")) for item in rows]
+    existing_by_name = {}
+    ambiguous_names = set()
+    for person in current_people:
+        name = name_key(" ".join(filter(None, (person.get("first_name"), person.get("last_name")))))
+        if not name:
+            continue
+        if name in existing_by_name:
+            ambiguous_names.add(name)
+        else:
+            existing_by_name[name] = str(person["id"])
+    if (all(incoming_names) and len(set(incoming_names)) == len(incoming_names)
+            and not ambiguous_names and set(incoming_names) == set(existing_by_name)
+            and len(incoming_names) == len(current_people)):
+        return [existing_by_name[name] for name in incoming_names]
+
+    raise HTTPException(
+        409,
+        "This file does not match the current People list. Use a file with the current People record IDs, or unique names for every current Person.",
+    )
+
+
+@app.post("/api/sonar/people/import/notes/check", tags=["Sonar People"])
+async def check_sonar_people_notes_import(payload: dict, current_user: dict = Depends(get_current_user)):
+    _, business, _ = _people_import_scope(current_user)
+    require_permission(current_tenant.get(), "operations.write")
+    rows = payload.get("rows")
+    ids = _validated_people_notes_rows(rows, business["id"])
+    return {
+        "decisions": [{"line": item.get("line"), "status": "ready"} for item in rows],
+        "ready": len(ids), "duplicate": 0, "invalid": 0,
+        "existing": len(ids), "available": len(ids),
+    }
+
+
+@app.post("/api/sonar/people/import/notes/update", tags=["Sonar People"])
+async def update_sonar_people_notes_import(payload: dict, current_user: dict = Depends(get_current_user)):
+    _, business, _ = _people_import_scope(current_user)
+    require_permission(current_tenant.get(), "operations.write")
+    rows = payload.get("rows")
+    ids = _validated_people_notes_rows(rows, business["id"])
+    try:
+        for item, record_id in zip(rows, ids):
+            result = (
+                supabase.table("people").update({"notes": item["values"]["notes"]})
+                .eq("id", record_id).eq("business_id", business["id"]).execute()
+            )
+            if not result.data:
+                raise HTTPException(409, "A Person changed during the update. Review the current list before retrying.")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logging.error("main.update_sonar_people_notes_import.failed", extra={"row_count": len(rows)})
+        raise HTTPException(503, "The Notes update stopped before completion. Refresh People before retrying.") from exc
+    return {
+        "decisions": [{"line": item.get("line"), "status": "imported"} for item in rows],
+        "updated": len(rows),
     }
 
 
@@ -12988,17 +13188,20 @@ def attach_document_receptionists(documents: list[dict], *, user_id: str, busine
 
 
 @app.get("/api/sonar/people/documents", tags=["Sonar People"])
-async def list_sonar_people_documents(current_user: dict = Depends(get_current_user)):
+async def list_sonar_people_documents(limit: int = 1000, offset: int = 0, current_user: dict = Depends(get_current_user)):
     business = load_business_by_user_id(business_owner_id(current_user))
     if not business:
         return []
     try:
+        page_size = max(1, min(limit, 1000))
+        page_start = max(0, offset)
         response = (
             supabase_admin.table("people_docs")
             .select("id,request_id,person_id,file_name,content_type,file_size,created_at")
             .eq("business_id", business["id"])
             .order("created_at", desc=True)
-            .limit(1000)
+            .order("id", desc=True)
+            .range(page_start, page_start + page_size - 1)
             .execute()
         )
         documents = attach_document_receptionists(
