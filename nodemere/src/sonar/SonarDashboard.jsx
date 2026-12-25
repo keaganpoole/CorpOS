@@ -635,69 +635,120 @@ const displayAgentDirection = (value) => {
   return 'All';
 };
 
+function useToolbarTitlePreview(active) {
+  const [previewTitle, setPreviewTitle] = useState('');
+
+  useEffect(() => {
+    if (!active) {
+      setPreviewTitle('');
+      return undefined;
+    }
+    const handlePreview = (event) => setPreviewTitle(event.detail || '');
+    window.addEventListener('sonar:nav-title-preview', handlePreview);
+    return () => window.removeEventListener('sonar:nav-title-preview', handlePreview);
+  }, [active]);
+
+  return previewTitle;
+}
+
+function ToolbarTitleLabel({ previewTitle, children }) {
+  return (
+    <span className={`inline-flex items-center gap-2 text-[13px] font-semibold leading-none tracking-[-0.02em] transition-colors duration-200 ${previewTitle ? 'text-zinc-400' : 'text-white'}`}>
+      {previewTitle ? (
+        <motion.span
+          animate={{
+            opacity: [0.72, 1, 0.72],
+            textShadow: [
+              '0 0 0 rgba(161, 161, 170, 0)',
+              '0 0 7px rgba(161, 161, 170, 0.24)',
+              '0 0 0 rgba(161, 161, 170, 0)',
+            ],
+          }}
+          transition={{ duration: 0.8, ease: 'linear', repeat: Infinity }}
+          className="inline-flex items-center leading-none"
+        >
+          {children}
+        </motion.span>
+      ) : children}
+    </span>
+  );
+}
+
 function CallLogsToolbarTitle({ active, action = null, loading: loadingOverride = null }) {
   const { calls, loading, hasMore } = useCallLogs();
+  const previewTitle = useToolbarTitlePreview(active);
   if (!active) return null;
   const isLoading = loadingOverride ?? loading;
 
   return (
     <div className="nest-toolbar-title absolute left-[76px] top-1/2 z-10 flex -translate-y-1/2 items-center gap-3">
-      <span className="text-[13px] font-semibold tracking-[-0.02em] text-white">Call Logs</span>
-      <span className="nest-toolbar-meta hidden h-4 w-px bg-white/[0.12] md:block" aria-hidden="true" />
-      <span className="nest-toolbar-meta hidden text-[12px] font-medium text-zinc-500 md:inline">
-        {isLoading ? 'Loading calls' : `${calls.length}${hasMore ? '+' : ''} recent calls`}
-      </span>
-      {action}
+      <ToolbarTitleLabel previewTitle={previewTitle}>{previewTitle || 'Call Logs'}</ToolbarTitleLabel>
+      {!previewTitle && <>
+        <span className="nest-toolbar-meta hidden h-4 w-px bg-white/[0.12] md:block" aria-hidden="true" />
+        <span className="nest-toolbar-meta hidden text-[12px] font-medium leading-none text-zinc-500 md:inline">
+          {isLoading ? 'Loading calls' : `${calls.length}${hasMore ? '+' : ''} recent calls`}
+        </span>
+        {action}
+      </>}
     </div>
   );
 }
 
 function PeopleToolbarTitle({ active, count, loading, action = null }) {
+  const previewTitle = useToolbarTitlePreview(active);
   if (!active) return null;
 
   return (
     <div className="nest-toolbar-title absolute left-[76px] top-1/2 z-10 flex -translate-y-1/2 items-center gap-3">
-      <span className="text-[13px] font-semibold tracking-[-0.02em] text-white">People</span>
-      <span className="nest-toolbar-meta hidden h-4 w-px bg-white/[0.12] md:block" aria-hidden="true" />
-      <span className="nest-toolbar-meta hidden text-[12px] font-medium text-zinc-500 md:inline">
-        {loading ? 'Loading people' : `${count} People`}
-      </span>
-      {action}
+      <ToolbarTitleLabel previewTitle={previewTitle}>{previewTitle || 'People'}</ToolbarTitleLabel>
+      {!previewTitle && <>
+        <span className="nest-toolbar-meta hidden h-4 w-px bg-white/[0.12] md:block" aria-hidden="true" />
+        <span className="nest-toolbar-meta hidden text-[12px] font-medium leading-none text-zinc-500 md:inline">
+          {loading ? 'Loading people' : `${count} People`}
+        </span>
+        {action}
+      </>}
     </div>
   );
 }
 
 function StaticToolbarTitle({ active, title, description, beta = false, action = null }) {
+  const previewTitle = useToolbarTitlePreview(active);
   if (!active) return null;
 
   return (
     <div className="nest-toolbar-title absolute left-[76px] top-1/2 z-10 flex -translate-y-1/2 items-center gap-3">
-      <span className="inline-flex items-center gap-2 text-[13px] font-semibold tracking-[-0.02em] text-white">
-        {title}
-        {beta && (
+      <ToolbarTitleLabel previewTitle={previewTitle}>
+        {previewTitle || title}
+        {!previewTitle && beta && (
           <span className="brand-gradient-text text-[10px] font-bold uppercase tracking-[0.14em]">
             Beta
           </span>
         )}
-      </span>
-      <span className="nest-toolbar-meta hidden h-4 w-px bg-white/[0.12] md:block" aria-hidden="true" />
-      <span className="nest-toolbar-meta hidden text-[12px] font-medium text-zinc-500 md:inline">{description}</span>
-      {action}
+      </ToolbarTitleLabel>
+      {!previewTitle && <>
+        <span className="nest-toolbar-meta hidden h-4 w-px bg-white/[0.12] md:block" aria-hidden="true" />
+        <span className="nest-toolbar-meta hidden text-[12px] font-medium leading-none text-zinc-500 md:inline">{description}</span>
+        {action}
+      </>}
     </div>
   );
 }
 
 function CalendarToolbarTitle({ active, count, loading, action = null }) {
+  const previewTitle = useToolbarTitlePreview(active);
   if (!active) return null;
 
   return (
     <div className="nest-toolbar-title absolute left-[76px] top-1/2 z-10 flex -translate-y-1/2 items-center gap-3">
-      <span className="text-[13px] font-semibold tracking-[-0.02em] text-white">Calendar</span>
-      <span className="nest-toolbar-meta hidden h-4 w-px bg-white/[0.12] md:block" aria-hidden="true" />
-      <span className="nest-toolbar-meta hidden text-[12px] font-medium text-zinc-500 md:inline">
-        {loading ? 'Loading appointments' : `${count} Appointments`}
-      </span>
-      {action}
+      <ToolbarTitleLabel previewTitle={previewTitle}>{previewTitle || 'Calendar'}</ToolbarTitleLabel>
+      {!previewTitle && <>
+        <span className="nest-toolbar-meta hidden h-4 w-px bg-white/[0.12] md:block" aria-hidden="true" />
+        <span className="nest-toolbar-meta hidden text-[12px] font-medium leading-none text-zinc-500 md:inline">
+          {loading ? 'Loading appointments' : `${count} Appointments`}
+        </span>
+        {action}
+      </>}
     </div>
   );
 }
@@ -1193,7 +1244,7 @@ const GradientBleed = ({
   );
 };
 
-const NavButton = ({ item, isActive, onClick, collapsed = false }) => {
+const NavButton = ({ item, isActive, onClick, onHover, collapsed = false }) => {
   const [sweeping, setSweeping] = useState(false);
 
   const handleClick = () => {
@@ -1207,9 +1258,9 @@ const NavButton = ({ item, isActive, onClick, collapsed = false }) => {
   return (
     <button
       onClick={handleClick}
+      onMouseEnter={onHover}
       aria-label={item.label}
       className={`no-drag w-full flex items-center gap-3.5 rounded-xl px-3 py-2.5 lg:py-[9px] text-xs relative group overflow-hidden ${isActive ? 'text-zinc-100 bg-white/5' : 'text-zinc-500 hover:bg-white/5 hover:text-white'}`}
-      title={collapsed ? item.label : undefined}
     >
       <span className={`relative w-5 shrink-0 ${isActive ? '' : 'text-zinc-600 group-hover:text-white'} transition-colors duration-300`}>
         <span className={`block transition-opacity duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] ${isActive ? 'opacity-0' : 'opacity-100'}`}>
@@ -1230,7 +1281,7 @@ const NavButton = ({ item, isActive, onClick, collapsed = false }) => {
       </span>
       <span
         className={`overflow-hidden font-semibold tracking-tight whitespace-nowrap transition-[max-width,opacity,transform,margin] duration-200 ease-out ${
-          collapsed ? 'ml-0 max-w-0 opacity-0 translate-x-[-4px] group-hover/sidebar:ml-0.5 group-hover/sidebar:max-w-[140px] group-hover/sidebar:translate-x-0 group-hover/sidebar:opacity-100' : 'ml-0.5 max-w-[140px] opacity-100 translate-x-0'
+          collapsed ? 'ml-0 max-w-0 opacity-0 translate-x-[-4px]' : 'ml-0.5 max-w-[140px] opacity-100 translate-x-0'
         }`}
         style={{ fontFamily: 'Inter, sans-serif' }}
       >
@@ -1284,6 +1335,30 @@ const NavButton = ({ item, isActive, onClick, collapsed = false }) => {
         }
       `}} />
     </button>
+  );
+};
+
+const SidebarNavigation = ({ navItems, currentRoute, collapsed, onNavigate }) => {
+  const setPreviewTitle = (label = '') => {
+    window.dispatchEvent(new CustomEvent('sonar:nav-title-preview', { detail: label }));
+  };
+
+  return (
+    <nav className="relative space-y-1" onMouseLeave={() => setPreviewTitle()}>
+      {navItems.map((item) => (
+        <NavButton
+          key={item.id}
+          item={item}
+          isActive={currentRoute === item.id}
+          collapsed={collapsed}
+          onHover={() => setPreviewTitle(item.id === currentRoute ? '' : item.label)}
+          onClick={() => {
+            setPreviewTitle();
+            onNavigate(item.id);
+          }}
+        />
+      ))}
+    </nav>
   );
 };
 
@@ -3033,23 +3108,18 @@ const SonarDashboard = () => {
       {/* Layout */}
       <div className="flex flex-1 min-h-0">
         <aside
-          className={`sonar-dashboard-chrome ${teamExperience !== 'team' ? 'nodemere-studio-sidebar' : ''} group/sidebar flex flex-col border-r border-white/5 bg-[#020202] transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${railCollapsed ? `w-[76px] ${!isCompact || !responsiveEnabled ? 'hover:w-[240px]' : ''}` : 'w-[240px]'}`}
+          className={`sonar-dashboard-chrome ${teamExperience !== 'team' ? 'nodemere-studio-sidebar' : ''} flex flex-col border-r border-white/5 bg-[#020202] transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${railCollapsed ? 'w-[76px]' : 'w-[240px]'}`}
         >
           <div className="px-3 pt-10">
-            <nav className="space-y-1">
-              {navItems.map((item) => (
-                <NavButton
-                  key={item.id}
-                  item={item}
-                  isActive={currentRoute === item.id}
-                  onClick={() => {
-                    setSidebarCollapsed(true);
-                    navigateDashboard(item.id);
-                  }}
-                  collapsed={railCollapsed}
-                />
-              ))}
-            </nav>
+            <SidebarNavigation
+              navItems={navItems}
+              currentRoute={currentRoute}
+              collapsed={railCollapsed}
+              onNavigate={(id) => {
+                setSidebarCollapsed(true);
+                navigateDashboard(id);
+              }}
+            />
           </div>
           <div className="mt-auto px-3 pb-5 pt-3">
             <button
@@ -3058,11 +3128,11 @@ const SonarDashboard = () => {
                 setSidebarCollapsed(true);
                 if (!restrictDemo()) setReportProblemOpen(true);
               }}
-              title="Report a problem"
+              aria-label="Report a problem"
               className="no-drag group mb-1 flex w-full items-center gap-3.5 rounded-xl px-3 py-2.5 text-xs text-zinc-500 transition-colors hover:bg-white/5 hover:text-white lg:hidden"
             >
               <CircleQuestionMark size={15} className="shrink-0 text-zinc-600 transition-colors duration-300 group-hover:text-white" />
-              <span className={`overflow-hidden font-medium tracking-tight whitespace-nowrap transition-[max-width,opacity,transform,margin] duration-200 ease-out ${railCollapsed ? 'ml-0 max-w-0 opacity-0 translate-x-[-4px] group-hover/sidebar:ml-0.5 group-hover/sidebar:max-w-[140px] group-hover/sidebar:translate-x-0 group-hover/sidebar:opacity-100' : 'ml-0.5 max-w-[140px] opacity-100 translate-x-0'}`} style={{ fontFamily: 'Inter, sans-serif' }}>
+              <span className={`overflow-hidden font-medium tracking-tight whitespace-nowrap transition-[max-width,opacity,transform,margin] duration-200 ease-out ${railCollapsed ? 'ml-0 max-w-0 opacity-0 translate-x-[-4px]' : 'ml-0.5 max-w-[140px] opacity-100 translate-x-0'}`} style={{ fontFamily: 'Inter, sans-serif' }}>
                 Report a problem
               </span>
             </button>
@@ -3072,11 +3142,11 @@ const SonarDashboard = () => {
                 setSidebarCollapsed(true);
                 navigateDashboard('settings');
               }}
-              title={railCollapsed ? 'Settings' : undefined}
+              aria-label="Settings"
               className="no-drag group flex w-full items-center gap-3.5 rounded-xl px-3 py-2.5 text-xs text-zinc-500 transition-colors hover:bg-white/5 hover:text-white"
             >
               <Settings size={15} className="shrink-0 text-zinc-600 transition-colors duration-300 group-hover:text-white" />
-              <span className={`overflow-hidden font-medium tracking-tight whitespace-nowrap transition-[max-width,opacity,transform,margin] duration-200 ease-out ${railCollapsed ? 'ml-0 max-w-0 opacity-0 translate-x-[-4px] group-hover/sidebar:ml-0.5 group-hover/sidebar:max-w-[140px] group-hover/sidebar:translate-x-0 group-hover/sidebar:opacity-100' : 'ml-0.5 max-w-[140px] opacity-100 translate-x-0'}`} style={{ fontFamily: 'Inter, sans-serif' }}>
+              <span className={`overflow-hidden font-medium tracking-tight whitespace-nowrap transition-[max-width,opacity,transform,margin] duration-200 ease-out ${railCollapsed ? 'ml-0 max-w-0 opacity-0 translate-x-[-4px]' : 'ml-0.5 max-w-[140px] opacity-100 translate-x-0'}`} style={{ fontFamily: 'Inter, sans-serif' }}>
                 Settings
               </span>
             </button>}
