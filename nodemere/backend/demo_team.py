@@ -87,7 +87,7 @@ def build_router(store):
     @router.post('/workspace')
     def create_workspace():
         actor = owner()
-        if store.table('businesses').select('id').eq('is_demo',True).limit(1).execute().data:
+        if store.table('businesses').select('id').eq('is_demo',True).eq('prospect_demo',False).limit(1).execute().data:
             raise HTTPException(409, 'A demo workspace is already connected.')
         try:
             created = store.auth.admin.create_user({

@@ -15,6 +15,8 @@ from . import demo_salon_history as history
 from .drop_in_templates import STATUS_STARTERS, for_industry, starter_id_for
 
 VERSION = "salon-v2"
+NEW_VERSION = "salon-v3"
+SUPPORTED_VERSIONS = frozenset((VERSION, NEW_VERSION))
 DAY = timedelta(days=1)
 UTC = timezone.utc
 
@@ -93,6 +95,44 @@ def _people(business):
                                "custom_hair_density": rng.choice(("Low", "Medium", "Medium", "High")),
                                "custom_products_last_visit": [],
                                "custom_last_keratin_treatment": None})
+    return schema, config, people
+
+
+def _polished_people(business):
+    """Salon CRM reference, kept separate from the historical v2 renderer."""
+    schema, _, people = _people(business)
+    by_key = {row["field_key"]: row for row in schema}
+    labels = (
+        ("custom_stylist", "Preferred Stylist", "180px"),
+        ("custom_product_sensitivities", "Allergies & Sensitivities", "220px"),
+        ("custom_texture", "Hair texture", None),
+        ("custom_hair_density", "Hair Density", "140px"),
+        ("custom_last_keratin_treatment", "Last keratin treatment", None),
+        ("custom_goal", "Hair Goals", "180px"),
+    )
+    schema = []
+    config = {key: {"intakeEnabled": True} for key in ("first_name", "last_name", "phone")}
+    config["email"] = {"intakeEnabled": False}
+    for index, (key, label, width) in enumerate(labels):
+        row = by_key[key]
+        row.update(label=label, position=index)
+        if key == "custom_product_sensitivities":
+            row["config"]["options"] = ["Fragrance Free Preferred", "Avoid Heavy Oils",
+                                        "Avoid Silicones", "Gentle Cleanser Preferred"]
+        if width:
+            row["config"]["tableWidth"] = width
+        config[key] = {"name": label, "description": row["config"]["description"],
+                       "intakeEnabled": key == "custom_stylist"}
+        if row["config"]["options"]:
+            config[key]["options"] = row["config"]["options"]
+        schema.append(row)
+    config["source"] = {"name": "Referral Source", "icon": "compass", "intakeEnabled": True,
+                        "options": ["Instagram", "Facebook", "Google", "Tiktok", "Referral",
+                                    "Walk In", "Website", "Phone", "Email", "Manual"],
+                        "optionColors": {"Google": "#f59e0b", "Facebook": "#3b82f6", "Instagram": "#d946ef"}}
+    config["custom_hair_density"]["optionColors"] = {v: "#ec4899" for v in ("Low", "Medium", "High")}
+    config["__zones"] = [{"id": "salon-hair-details", "color": "#d946ef",
+                          "startColumnId": "custom_texture", "endColumnId": "custom_last_keratin_treatment"}]
     return schema, config, people
 
 
@@ -418,8 +458,10 @@ def salon_demo(store, generation, offerings, *, closed_dates=(), now=None):
 
 
 def render_salon(business, offerings, *, closed_dates=(), now=None, store=None,
-                 services=None, staff=None):
+                 services=None, staff=None, template=VERSION):
     """Render against a claimed catalog or a staged catalog for an atomic empty-workspace load."""
+    if template not in SUPPORTED_VERSIONS:
+        raise ValueError("The requested salon template version is unavailable")
     generation = business["demo_generation"]
     try:
         zone = ZoneInfo(business["business_timezone"])
@@ -441,15 +483,29 @@ def render_salon(business, offerings, *, closed_dates=(), now=None, store=None,
     if any(not str(r.get("full_name") or "").strip() or r.get("staff_type") not in ("team_member", "both")
            for r in staff.values()):
         raise ValueError("Every stylist must be a named, bookable team member")
-    schema, config, people = _people(business)
+    schema, config, people = (_polished_people(business) if template == NEW_VERSION else _people(business))
+    if template == NEW_VERSION:
+        # Appointment and call narratives must use the same reference notes
+        # that will be shown in the People table.
+        for index, person in enumerate(people.values()):
+            person["notes"] = history.polished_note(index)
     calendar = _Calendar(business, now, services, staff, offerings,
                          _busy(store, business["id"], now.date()) if store is not None else {},
                          {date.fromisoformat(d).isoformat() for d in closed_dates})
     visits = calendar.populate(people)
     calls = _calls(calendar, people, *visits)
-    if store is not None and claimed_demo(store, generation)["id"] != business["id"]:
+    if template == NEW_VERSION:
+        for index, person in enumerate(people.values()):
+            person["notes"] = history.polished_note(index)
+            values = {old: new for old, new in zip(SENSITIVITY_OPTIONS,
+                ("Fragrance Free Preferred", "Avoid Heavy Oils", "Avoid Silicones", "Gentle Cleanser Preferred"))}
+            person["custom_fields"]["custom_product_sensitivities"] = [
+                values[value] for value in person["custom_fields"]["custom_product_sensitivities"]]
+            for key in ("custom_last_service", "custom_products_last_visit"):
+                person["custom_fields"].pop(key, None)
+    if store is not None and claimed_demo(store, generation, workspace=business["id"])["id"] != business["id"]:
         raise PreparationStopped("Demo workspace changed")
-    return dict(template=VERSION, business_id=business["id"], generation=generation,
+    return dict(template=template, business_id=business["id"], generation=generation,
                 as_of=now.isoformat(), timezone=zone.key, warnings=calendar.warnings,
                 origins={"people_schema": "industry preset", "people_field_config": "industry preset",
                          "drop_ins": "industry preset", "people": "fictional",

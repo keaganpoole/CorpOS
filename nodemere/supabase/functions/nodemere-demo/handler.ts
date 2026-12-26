@@ -40,6 +40,12 @@ const review = z.strictObject({
   answers: z.array(fact.extend({ fictional: z.boolean().optional() })).max(500).optional(),
   allow_fiction: z.boolean().optional(),
 })
+const crmOverrides = z.strictObject({
+  fields: z.array(z.strictObject({
+    field_key: value.max(80), label: value.max(100).optional(), description: z.string().max(500).optional(),
+  })).max(8).optional(),
+  notes: z.array(z.strictObject({ ref: z.enum(['client-1', 'client-2']), notes: value.max(2000) })).max(2).optional(),
+})
 
 const tools = [
   [
@@ -49,12 +55,18 @@ const tools = [
   ],
   [
     'contacts',
-    'After readiness, ask the preparing rep for their outbound phone and email. Save both privately before research. Never include these values in the prospect target.',
+    'After readiness, ask the preparing rep for their outbound phone, email and separate escalation phone. Save all three privately before research. Never include these values in the prospect target.',
     z.strictObject({
       revision,
       phone: value.max(32).refine((s) => /^\d{10}$/.test(s.replace(/[\s().-]/g, ''))),
       email: z.email(),
+      escalation_phone: value.max(32).refine((s) => /^\d{10}$/.test(s.replace(/[\s().-]/g, ''))),
     }),
+  ],
+  [
+    'mini_preview',
+    'Read an early fictional People CRM preview and two sample notes before the full preview. Does not save the draft.',
+    z.strictObject({ revision, review, crm_overrides: crmOverrides.optional() }),
   ],
   [
     'research',
@@ -84,7 +96,7 @@ const tools = [
   [
     'preview',
     'Save the complete human review for this revision. Zero-based fact and option numbers. Use fictional gaps only after asking.',
-    z.strictObject({ revision, review }),
+    z.strictObject({ revision, review, crm_overrides: crmOverrides.optional() }),
   ],
   [
     'apply',
@@ -158,7 +170,7 @@ export async function handle(request: Request, send: typeof fetch = fetch) {
         description,
         inputSchema: inputSchema as z.ZodObject,
         annotations: {
-          readOnlyHint: op === 'inspect' || op === 'receptionists_catalog' ||
+          readOnlyHint: op === 'inspect' || op === 'mini_preview' || op === 'receptionists_catalog' ||
             op === 'receptionists_status',
           destructiveHint: false,
           openWorldHint: op === 'research' || op === 'apply' || op === 'receptionists_prepare',
@@ -171,7 +183,7 @@ export async function handle(request: Request, send: typeof fetch = fetch) {
         }
         try {
           const response = await send(
-            'https://nodemere-backend.onrender.com/api/demo/preparation/' + op,
+            'https://nodemere-backend.onrender.com/api/demo/preparation/' + (op === 'mini_preview' ? 'mini-preview' : op),
             {
               method: 'POST',
               headers: { Authorization: authorization, 'Content-Type': 'application/json' },

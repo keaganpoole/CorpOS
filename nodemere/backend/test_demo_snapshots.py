@@ -126,6 +126,15 @@ def test_native_storage_paths_require_exact_project_and_candidate():
         cleanup.audition_path(store,dict(assets,portrait=url.replace(str(key),"other")),"portrait")
 
 
+def test_cleanup_rejects_assets_protected_by_database_safety_copy():
+    store = MagicMock()
+    store.rpc.return_value.execute.return_value.data = {'error':'safety_copy_unrestorable'}
+    with pytest.raises(HTTPException) as error:
+        cleanup.cleanup_call(store, OWNER, 'claim_delete', target=uuid4(), version=1)
+    assert error.value.status_code == 409
+    assert 'safety copy' in error.value.detail
+
+
 def test_shared_voice_never_deleted_and_partial_failure_retry():
     store=MagicMock()
     target=str(uuid4())
@@ -152,7 +161,8 @@ def test_reset_cleanup_never_deletes_other_workspace_file():
         remove.assert_not_called()
         assert rpc.call_args.kwargs["problem"] is not None
 
-def test_restore_remaps_escalation_owner_and_preserves_evidence(monkeypatch):
+@pytest.mark.parametrize("template", ["salon-v2", "salon-v3"])
+def test_restore_remaps_escalation_owner_and_preserves_evidence(monkeypatch, template):
     from copy import deepcopy
     from unittest.mock import MagicMock
     from backend import demo_snapshots as snapshots
@@ -167,12 +177,13 @@ def test_restore_remaps_escalation_owner_and_preserves_evidence(monkeypatch):
     owner["full_name"] = "SAM HALL"
     owner["working_hours"]["Monday"]["open"] = "10:00"
     catalog["staff_photos"] = {"matches": {owner["id"]: {"name": "Sam Hall"}}}
-    snapshot = dict(template=snapshots.VERSION, draft=dict(catalog=catalog, summary={}, report=report),
+    snapshot = dict(template=template, draft=dict(catalog=catalog, summary={}, report=report),
                     config=dict(staff=catalog["staff"], services=catalog["services"], drop_ins=[]),
                     baseline={"as_of": "2026-12-25T00:00:00+00:00"}, receptionist={}, assets={})
     previous = deepcopy(snapshot)
 
-    def render(catalog, config, *args):
+    def render(catalog, config, *args, **kwargs):
+        assert kwargs["template"] == template
         return dict(catalog, people={}, people_schema=[], appointments=[], call_logs=[], drop_ins=[],
                     as_of="2026-12-25T00:00:00+00:00", warnings=[])
 

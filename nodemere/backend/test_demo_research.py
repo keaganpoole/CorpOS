@@ -209,6 +209,37 @@ def test_large_site_uses_ai_inventory_and_keeps_obvious_menu_and_policy_pages():
     assert inventory["eligible_unique_pages"] > 48 and inventory["pages_selected"] < inventory["eligible_unique_pages"]
 
 
+def test_focused_research_only_expands_deferred_pages_when_gaps_remain(monkeypatch):
+    pages, calls, web = fixture()
+    pages[SITE + "/"] += '<a href="/information">Information</a>'
+    pages[SITE + "/information"] = "<p>Extra information</p>"
+    pages[SITE + "/sitemap.xml"] = ('<urlset><url><loc>' + SITE +
+                                    '/services/color</loc></url></urlset>')
+    pages[SITE + "/services/color"] = "<p>Color services</p>"
+    engine = ResearchEngine(maps=Maps(), extractor=Extractor(), web=web, cache=ResearchCache())
+    monkeypatch.setattr(engine, "_targeted_gaps", lambda: [])
+    result = engine.research(TARGET)
+    assert SITE + "/services/color" in calls
+    assert SITE + "/information" not in calls
+    stage = next(i for i, row in enumerate(result["coverage"]["attempts"])
+                 if row.get("kind") == "staged_research")
+    first_pass = [row for row in result["coverage"]["attempts"][:stage]
+                  if row.get("kind") == "extraction"]
+    assert len({row["url"] for row in first_pass}) <= 12
+    assert SITE + "/information" in result["coverage"]["unvisited_urls"]
+    assert any("complete site coverage is unverified" in warning for warning in result["coverage"]["limitations"])
+
+    pages, calls, web = fixture()
+    pages[SITE + "/"] += '<a href="/information">Information</a>'
+    pages[SITE + "/information"] = "<p>Extra information</p>"
+    engine = ResearchEngine(maps=Maps(), extractor=Extractor(), web=web, cache=ResearchCache())
+    monkeypatch.setattr(engine, "_targeted_gaps", lambda: ["services.price"])
+    result = engine.research(TARGET)
+    assert SITE + "/information" in calls
+    assert any(row.get("kind") == "staged_research" and row.get("status") == "expanded"
+               for row in result["coverage"]["attempts"])
+
+
 def test_bei_capelli_fixture_research_covers_exact_menu_and_policy_sources():
     from backend.demo_research_facts import ResearchTarget
 

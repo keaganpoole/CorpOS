@@ -77,6 +77,39 @@ def exercise(cur, scalar, rejected, act, owner, rep, viewer, connect):
     assert edit(replacement, sealed) == 200
     assert scalar("select count(*) from people where business_id=1 and phone='ndmenc:v1:new-phone' and email='ndmenc:v1:new-email'") == 200
     assert scalar("select nodemere_demo_contact_route(1,2)")["contact_details"] == updated.adapted
+    cur.execute("alter table staff add column phone text, add column security_revision bigint not null default 0")
+    cur.execute((root / "2026_12_25_demo_escalation_contacts.sql").read_text())
+    cur.execute("insert into staff(business_id,phone) values(1,'ndmenc:v1:staff-old') returning id")
+    staff_id = cur.fetchone()[0]
+    cur.execute("insert into people(business_id,user_id,encryption_record_id,phone,email) values (1,%s,gen_random_uuid(),'ndmenc:v1:old','ndmenc:v1:old') returning id,encryption_record_id", (rep,))
+    new_id, binding = cur.fetchone()
+    replacement.append(dict(id=new_id, binding=binding, revision=0, phone="ndmenc:v1:new-phone", email="ndmenc:v1:new-email"))
+    replacement = [dict(row, needs_update=True) for row in replacement]
+    staff = [dict(id=str(staff_id), revision=0, phone="ndmenc:v1:escalation", needs_update=True)]
+    third = Json({"_nodemere_envelope": {"test": "third"}})
+    def edit_all(rows, staff_rows):
+        return scalar("select nodemere_update_demo_all_contacts(%s,1,2,%s,%s,%s,%s,%s)",
+                      (rep, prep, Json(rows), third, updated, Json(staff_rows)))
+    try:
+        edit_all(replacement[:-1], staff)
+    except Error:
+        pass
+    else:
+        raise AssertionError("Partial roster succeeded")
+    assert scalar("select phone from staff where id=%s", (staff_id,)) == "ndmenc:v1:staff-old"
+    assert scalar("select nodemere_demo_contact_route(1,2)")["contact_details"] == updated.adapted
+    assert edit_all(replacement, staff) == 201
+    assert scalar("select phone from staff where id=%s", (staff_id,)) == "ndmenc:v1:escalation"
+    assert scalar("select count(*) from people where business_id=1 and phone='ndmenc:v1:new-phone'") == 201
+    unchanged = [dict(row, needs_update=False) for row in replacement]
+    staff_unchanged = [dict(staff[0], needs_update=False)]
+    assert scalar("select nodemere_update_demo_all_contacts(%s,1,2,%s,%s,%s,%s,%s)",
+                  (rep, prep, Json(unchanged), third, third, Json(staff_unchanged))) == 0
+    cur.execute("insert into people(business_id,user_id,encryption_record_id,phone,email) values (1,%s,gen_random_uuid(),'ndmenc:v1:old','ndmenc:v1:old') returning id,encryption_record_id", (rep,))
+    new_id, binding = cur.fetchone()
+    unchanged.append(dict(id=new_id, binding=binding, revision=0, phone="ndmenc:v1:new-phone", email="ndmenc:v1:new-email", needs_update=True))
+    assert scalar("select nodemere_update_demo_all_contacts(%s,1,2,%s,%s,%s,%s,%s)",
+                  (rep, prep, Json(unchanged), third, third, Json(staff_unchanged))) == 1
     print("PASS: stale generation, duplicate IDs, revision conflict, rollback, confirmation, replay and second save")
 
 

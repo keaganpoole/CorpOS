@@ -328,16 +328,38 @@ class ResearchEngine:
         official_host = domain(website)
         allowed = lambda url: domain(url) == official_host and eligible(url)
         queue = deque([(website, True)])
+        priority_sitemap = deque()
         sitemap_queue = deque()
         try:
-            sitemap_queue.extend((url, True) for url in self._sitemaps(website, allowed))
+            for url in self._sitemaps(website, allowed):
+                (priority_sitemap if RELEVANT.search(urlsplit(url).path) else sitemap_queue).append((url, True))
         except SourceError as error:
             self.cutoff.append(str(error))
         seen, bodies, booking = set(), {}, {}
         pages = []
-        while (queue or sitemap_queue) and len(seen) < self.max_pages:
+        initial_checked = False
+        extracted = set()
+        while (queue or priority_sitemap or sitemap_queue) and len(seen) < self.max_pages:
             self.check()
-            url, hub = (queue if queue else sitemap_queue).popleft()
+            if not queue and not priority_sitemap and not initial_checked:
+                # Assess actual extracted facts before fetching lower-priority
+                # pages. Relevant hubs and their detail links remain in queue.
+                initial_checked = True
+                # Keep the first assessment bounded; the remaining discovered
+                # pages still go through normal selection and extraction below.
+                for item in pages[:12]:
+                    self._extract(item["text"], item["response"], target, "website", item["single"],
+                                  target_anchored=item["target_anchored"])
+                    extracted.add(item["url"])
+                gaps = self._targeted_gaps()
+                self.attempts.append({"url": website, "kind": "staged_research", "status": "expanded" if gaps else "focused_pass",
+                                      "missing": gaps, "deferred_pages": len(sitemap_queue)})
+                if not gaps:
+                    if sitemap_queue:
+                        self.cutoff.append("Lower-priority pages were not checked; complete site coverage is unverified")
+                        self.unvisited.extend(dict.fromkeys(url for url, _ in sitemap_queue if url not in seen))
+                    break
+            url, hub = (queue if queue else priority_sitemap if priority_sitemap else sitemap_queue).popleft()
             if url in seen or not allowed(url):
                 continue
             seen.add(url)
@@ -375,8 +397,10 @@ class ResearchEngine:
                         # Crawl child detail pages even when slugs are only a
                         # stylist's name or an opaque service ID.
                         is_home = urlsplit(response.url).path.rstrip("/") == ""
-                        if relevant or (hub and not is_home and label.strip()) or (is_home and label.strip()):
+                        if relevant or (hub and not is_home and label.strip()):
                             queue.append((link, relevant))
+                        elif is_home and label.strip():
+                            sitemap_queue.append((link, False))
                 if digest not in bodies:
                     bodies[digest] = response.url
                     if page:
@@ -414,8 +438,8 @@ class ResearchEngine:
             except SourceError as error:
                 self.attempts.append({"url": url, "kind": "website", "status": "unavailable", "reason": str(error)})
                 self.cutoff.append("Official website coverage is incomplete")
-        remaining = [*queue, *sitemap_queue]
-        if any(url not in seen for url, _ in remaining):
+        remaining = [*queue, *priority_sitemap, *sitemap_queue]
+        if any(url not in seen for url, _ in remaining) and len(seen) >= self.max_pages:
             self.cutoff.append("Website page budget reached; relevant URLs remain")
             self.unvisited.extend(dict.fromkeys(url for url, _ in remaining if url not in seen))
         self._review_interior_images()
@@ -446,12 +470,15 @@ class ResearchEngine:
             chosen.extend(page for page in local if page["url"] not in {p["url"] for p in chosen}
                           and len(chosen) < max(48, len(must_keep) + 24))
             selected_pages = [pages_by_url[page["url"]] for page in chosen]
+            if len(selected_pages) < len(pages):
+                self.cutoff.append("Some discovered pages were not extracted; complete site coverage is unverified")
             self.attempts.append({"url": website, "kind": "inventory", "status": "prioritized",
                                   "eligible_unique_pages": len(pages), "pages_selected": len(selected_pages),
                                   "mandatory_operational_pages": len(must_keep)})
         for page in selected_pages:
-            self._extract(page["text"], page["response"], target, "website", page["single"],
-                          target_anchored=page["target_anchored"])
+            if page["url"] not in extracted:
+                self._extract(page["text"], page["response"], target, "website", page["single"],
+                              target_anchored=page["target_anchored"])
         gaps = self._targeted_gaps()
         if gaps:
             keyword_sets = {
@@ -764,10 +791,10 @@ class ResearchEngine:
                 "provider_receipts": self.receipts, "provider_usage": usage}
 
 
-def research_demo(store, generation, target, *, build_engine=ResearchEngine):
+def research_demo(store, generation, target, *, workspace=None, build_engine=ResearchEngine):
     """Service-side entry point for the future preparation worker, after atomic claim."""
     def guard():
-        claimed_demo(store, generation)
+        claimed_demo(store, generation, workspace=workspace)
     guard()
     result = build_engine(guard=guard).research(target)
     guard()

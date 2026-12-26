@@ -90,7 +90,6 @@ def test_rep_restrictions_preserve_owner_and_presentation_actions():
     owner = Tenant(OWNER, 7, OWNER, is_demo=True)
     restricted = [
         ('POST', '/api/sonar/bugs'),
-        ('POST', '/api/sonar/receptionists/created/123/archive'),
         ('GET', '/api/demo/reports/123/pdf'),
         ('GET', '/api/sonar/people/export'),
         ('POST', '/api/cron'),

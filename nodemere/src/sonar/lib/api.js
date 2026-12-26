@@ -119,6 +119,8 @@ export const api = {
   demoTeamPreview: (token) => postJSON('/api/demo/team/preview', {token}),
   demoTeamJoin: (input) => postJSON('/api/demo/team/join', input, 60000),
   demoStatus: (locker = false) => strictGetJSON('/api/demo/status' + (locker ? '?locker=true' : '')),
+  enrollDemo: email => postJSON('/api/demo/prospects', { email }),
+  inviteDemoOwner: email => postJSON('/api/demo/handoff', { email }),
   demoControl: (command) => postJSON('/api/demo/control', command, 60000),
   demoSnapshots: () => strictGetJSON('/api/demo/snapshots'),
   demoSnapshotAction: (command) => postJSON('/api/demo/snapshots', command, 120000),

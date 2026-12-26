@@ -15,7 +15,7 @@ from .demo import PreparationStopped
 from .demo_catalog import Review, build_catalog
 from .demo_research import ResearchEngine, research_demo
 from .demo_research_facts import FIELDS, ResearchTarget
-from .demo_salon import Offering, render_salon
+from .demo_salon import NEW_VERSION, Offering, render_salon
 from .envelope import Envelope, is_encrypted
 from .permissions import require_permission
 
@@ -39,12 +39,37 @@ class Inspect(Cursor):
                      "answers", "choices", "supplied"] = "questions"
 
 
+class CRMFieldOverride(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    field_key: str = Field(min_length=1, max_length=80)
+    label: str | None = Field(default=None, min_length=1, max_length=100)
+    description: str | None = Field(default=None, max_length=500)
+
+
+class CRMNoteOverride(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ref: Literal["client-1", "client-2"]
+    notes: str = Field(min_length=1, max_length=2000)
+
+
+class CRMOverrides(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    fields: list[CRMFieldOverride] = Field(default_factory=list, max_length=8)
+    notes: list[CRMNoteOverride] = Field(default_factory=list, max_length=2)
+
+
 class Preview(Cursor):
     review: Review
+    crm_overrides: CRMOverrides = Field(default_factory=CRMOverrides)
 
 
 class Apply(Cursor):
     confirm: Literal[True]
+
+
+class MiniPreview(Cursor):
+    review: Review
+    crm_overrides: CRMOverrides = Field(default_factory=CRMOverrides)
 
 
 class DemoContactDetails(BaseModel):
@@ -59,6 +84,7 @@ class DemoContactDetails(BaseModel):
 class PreparationContacts(Cursor):
     phone: str = Field(min_length=8, max_length=32)
     email: EmailStr
+    escalation_phone: str = Field(min_length=8, max_length=32)
 
 
 def contact_input(model, body):
@@ -66,7 +92,7 @@ def contact_input(model, body):
     try:
         return model.model_validate(body)
     except ValidationError:
-        raise HTTPException(422, "Enter a valid outbound phone number and email address.") from None
+        raise HTTPException(422, "Enter valid demo contact details.") from None
 
 
 def normalize_demo_phone(value):
@@ -95,10 +121,18 @@ def prepared_demo_people(store, user):
             or business[0].get("demo_state") != "active"):
         return None, []
     # Read only the binding and concurrency metadata, without decrypting People.
-    people = (store.database.table("people").select("id,business_id,encryption_record_id,security_revision")
-              .eq("business_id", user.business_id)
-              .limit(201).execute().data or [])
-    if len(people) != 200 or any(row.get("id") is None for row in people):
+    people = []
+    offset = 0
+    while True:
+        page = (store.database.table("people").select("id,business_id,encryption_record_id,security_revision,phone,email")
+                .eq("business_id", user.business_id).order("id").range(offset, offset + 499).execute().data or [])
+        people.extend(page)
+        if len(people) > 10000:
+            raise HTTPException(409, "The demo People list is too large to update safely.")
+        if len(page) < 500:
+            break
+        offset += 500
+    if any(row.get("id") is None for row in people) or len({row["id"] for row in people}) != len(people):
         raise HTTPException(409, "The prepared demo People list changed. Check demo readiness before retrying.")
     return job, people
 
@@ -115,6 +149,14 @@ def demo_staff_phones(store, user):
         rows = (ScopedClient(store).table("staff").select("id,phone")
                 .eq("business_id", user.business_id).order("id").limit(201).execute().data)
         return list(rows or [])
+
+
+def raw_demo_staff(store, user):
+    rows = (store.database.table("staff").select("id,business_id,security_revision,phone")
+            .eq("business_id", user.business_id).order("id").limit(201).execute().data or [])
+    if not rows or len(rows) > 200 or any(row.get("id") is None for row in rows):
+        raise HTTPException(409, "Check the demo staff list before updating the escalation number.")
+    return rows
 
 
 def save_demo_escalation_phone(store, user, phone):
@@ -144,14 +186,18 @@ def contact_context(user, job):
                 record_id=job["id"], field="contact_details")
 
 
-def read_contacts(store, user, job, engine=None):
+def read_contacts(store, user, job, engine=None, *, require_escalation=False):
     if not is_encrypted(job.get("contact_details")):
         raise HTTPException(409, "Set your demo contact details before continuing.")
     try:
         details = (engine or Envelope(store.database)).decode(job["contact_details"], **contact_context(user, job))
         if not details.get("phone") or not details.get("email"):
             raise ValueError()
+        if require_escalation and not re.fullmatch(r"\+1[0-9]{10}", str(details.get("escalation_phone") or "")):
+            raise HTTPException(409, "Set your demo escalation phone before continuing.")
         return details
+    except HTTPException:
+        raise
     except Exception:
         raise HTTPException(503, "Demo contact details could not be verified.") from None
 
@@ -159,16 +205,20 @@ def read_contacts(store, user, job, engine=None):
 def set_preparation_contacts(store, user, job, details):
     if "contact_details" not in job:
         raise HTTPException(409, "Demo contact details require the database update before saving.")
-    if job.get("contact_details"):
-        if read_contacts(store, user, job) != details:
+    previous = job.get("contact_details")
+    if previous:
+        old = read_contacts(store, user, job)
+        if old == details:
+            return
+        if old.get("escalation_phone") or any(old.get(k) != details[k] for k in ("phone", "email")):
             raise HTTPException(409, "This preparation already has confirmed contact details.")
-        return
     sealed = Envelope(store.database).encode(details, json_column=True, **contact_context(user, job))
     try:
-        saved = StampedQuery(store.rpc("nodemere_set_demo_contacts", {
-            "actor_id": user.actor_id, "workspace": user.business_id, "epoch": user.demo_generation,
-            "token": str(job["revision"]), "sealed": sealed,
-        })).execute().data
+        args = {"actor_id": user.actor_id, "workspace": user.business_id, "epoch": user.demo_generation,
+                "token": str(job["revision"]), "sealed": sealed}
+        if previous:
+            args["expected"] = previous
+        saved = StampedQuery(store.rpc("nodemere_upgrade_demo_contacts" if previous else "nodemere_set_demo_contacts", args)).execute().data
     except Exception:
         raise HTTPException(503, "Check demo readiness before retrying contact details.") from None
     if saved is not True:
@@ -181,28 +231,42 @@ def contact_version(job):
     return sha256(json.dumps(sealed, sort_keys=True).encode()).hexdigest() if sealed else None
 
 
-def save_demo_contacts(store, user, job, people, details, version):
+def save_demo_contacts(store, user, job, people, details, version, staff=None):
     """One transaction for the complete roster and the generation's encrypted confirmation."""
     if "contact_details" not in job:
         raise HTTPException(409, "Demo contact details require the database update before saving.")
     engine = Envelope(store.database)
     context = contact_context(user, job)
-    if job.get("contact_details") and read_contacts(store, user, job, engine) == details:
-        return 0
-    if version != contact_version(job):
+    current = read_contacts(store, user, job, engine) if job.get("contact_details") else {}
+    if current != details and version != contact_version(job):
         raise HTTPException(409, "Demo contact details changed. Refresh Settings before saving again.")
     changes = []
     for row in people:
         if row["business_id"] != user.business_id or not row.get("encryption_record_id"):
             raise HTTPException(409, "The prepared demo People list changed.")
-        encoded = store.encode("people", details, existing=row, engine=engine)
+        existing = store.decode("people", row, engine=engine)
+        needs_update = any(existing.get(k) != details[k] for k in ("phone", "email"))
+        encoded = (store.encode("people", {k: details[k] for k in ("phone", "email")}, existing=row, engine=engine)
+                   if needs_update else {k: row.get(k) for k in ("phone", "email")})
         changes.append(dict(id=row["id"], binding=row["encryption_record_id"],
-                            revision=row["security_revision"], **encoded))
+                            revision=row["security_revision"], needs_update=needs_update, **encoded))
+    staff_changes = None
+    if staff is not None:
+        staff_changes = []
+        for row in staff:
+            if row["business_id"] != user.business_id or not row.get("id"):
+                raise HTTPException(409, "The demo staff list changed.")
+            existing = store.decode("staff", row, engine=engine)
+            needs_update = existing.get("phone") != details["escalation_phone"]
+            encoded = (store.encode("staff", {"phone": details["escalation_phone"]}, existing=row, engine=engine)
+                       if needs_update else {"phone": row.get("phone")})
+            staff_changes.append(dict(id=row["id"], revision=row["security_revision"], needs_update=needs_update, **encoded))
     args = dict(actor_id=user.actor_id, workspace=user.business_id, epoch=user.demo_generation,
                 preparation=job["id"], contacts=changes, expected=job.get("contact_details"),
-                sealed=engine.encode(details, json_column=True, **context))
+                sealed=(job.get("contact_details") if current == details else
+                        engine.encode(details, json_column=True, **context)), staff_contacts=staff_changes)
     try:
-        result = StampedQuery(store.rpc("nodemere_update_demo_contacts", args)).execute().data
+        result = StampedQuery(store.rpc("nodemere_update_demo_all_contacts", args)).execute().data
     except Exception as exc:
         code = getattr(exc, "code", None)
         if code in ("PGRST202", "42883"):
@@ -213,7 +277,7 @@ def save_demo_contacts(store, user, job, people, details, version):
             raise HTTPException(409, "The demo or its People list changed. Refresh before saving again.") from None
         logging.warning("Demo contact batch failed (%s)", code if re.fullmatch(r"[A-Z0-9]{5}", str(code)) else "unconfirmed")
         raise HTTPException(503, "Could not confirm the save. Check demo contact details before retrying.") from None
-    if result != len(people):
+    if result != sum(change["needs_update"] for change in changes):
         raise HTTPException(409, "The demo changed. Refresh contact details before retrying.")
     return result
 
@@ -266,9 +330,15 @@ def advance(store, user, job, op, data, plan=None):
         raise HTTPException(409, BLOCKED) from None
 
 
-def state(job):
+def state(job, store=None, user=None):
+    ready = is_encrypted(job.get("contact_details"))
+    if ready and store is not None and user is not None:
+        try:
+            read_contacts(store, user, job, require_escalation=True)
+        except HTTPException:
+            ready = False
     return {**{key: job[key] for key in ("revision", "stage", "retryable")},
-            "contact_details_ready": is_encrypted(job.get("contact_details"))}
+            "contact_details_ready": ready}
 
 
 def research_worker(store, user, job, data):
@@ -279,6 +349,7 @@ def research_worker(store, user, job, data):
         try:
             guard()
             report = research_demo(store, user.demo_generation, ResearchTarget.model_validate(data["target"]),
+                                   workspace=user.business_id,
                                    build_engine=lambda **_: ResearchEngine(guard=guard))
             needs_identity = report["status"] == "needs_identity" or any(
                 q["kind"] == "identity" for q in report["questions"])
@@ -300,8 +371,8 @@ def can_use_listing(report):
             and len([c for c in report.get("candidates", []) if c["match"] == "verified"]) == 1)
 
 
-def inspect_draft(job, data, command):
-    result = state(job)
+def inspect_draft(job, data, command, store=None, user=None):
+    result = state(job, store, user)
     if job["stage"] == "ready":
         return result
     result["target"] = {k: v for k, v in data["target"].items() if v and k != "supplied"}
@@ -350,20 +421,49 @@ def inspect_draft(job, data, command):
     return result
 
 
-def encode_plan(store, user, job, catalog):
+def apply_crm_overrides(plan, overrides):
+    overrides = overrides if isinstance(overrides, CRMOverrides) else CRMOverrides.model_validate(overrides or {})
+    schema = {row["field_key"]: row for row in plan["people_schema"]}
+    seen = set()
+    for change in overrides.fields:
+        if change.field_key in seen or change.field_key not in schema:
+            raise ValueError("Choose each existing CRM field at most once.")
+        seen.add(change.field_key)
+        field = schema[change.field_key]
+        if change.label is not None:
+            label = change.label.strip()
+            if not label:
+                raise ValueError("CRM field labels cannot be blank.")
+            field["label"] = label
+            plan["people_field_config"].setdefault(change.field_key, {})["name"] = label
+        if change.description is not None:
+            field.setdefault("config", {})["description"] = change.description.strip()
+            plan["people_field_config"].setdefault(change.field_key, {})["description"] = change.description.strip()
+    seen = set()
+    for change in overrides.notes:
+        if change.ref in seen or change.ref not in plan["people"] or not change.notes.strip():
+            raise ValueError("Choose each sample record once and enter a note.")
+        seen.add(change.ref)
+        plan["people"][change.ref]["notes"] = change.notes.strip()
+    return plan
+
+
+def encode_plan(store, user, job, catalog, crm_overrides=None):
     business = dict(id=user.business_id, user_id=user.owner_id, demo_generation=user.demo_generation,
                     **catalog["profile"])
     services, staff = ({row["id"]: dict(row, business_id=user.business_id) for row in catalog[key]}
                        for key in ("services", "staff"))
     plan = render_salon(business, [Offering(**row) for row in catalog["offerings"]],
-                        services=services, staff=staff, closed_dates=catalog["closed_dates"])
+                        services=services, staff=staff, closed_dates=catalog["closed_dates"], template=NEW_VERSION)
+    apply_crm_overrides(plan, crm_overrides)
     engine = Envelope(store.database)
     binding = dict(id=user.business_id, encryption_record_id=job["binding"])
     plan["profile"] = store.encode("businesses", {**binding, **catalog["profile"]}, existing=binding, engine=engine)
     plan["services"] = list(services.values())
-    plan["staff"] = list(staff.values())
-    details = read_contacts(store, user, job, engine)
-    plan["people"] = {ref: store.encode("people", {**row, **details}, engine=engine)
+    details = read_contacts(store, user, job, engine, require_escalation=True)
+    plan["staff"] = [{**row, "phone": details["escalation_phone"]} for row in staff.values()]
+    people_details = {key: details[key] for key in ("phone", "email")}
+    plan["people"] = {ref: store.encode("people", {**row, **people_details}, engine=engine)
                       for ref, row in plan["people"].items()}
     encode_salon_rows(store, plan, engine)
     return plan
@@ -399,7 +499,8 @@ def build_router(store):
     def readiness(response: Response):
         response.headers["Cache-Control"] = "private, no-store"
         try:
-            return state(transition(store, session(), "check"))
+            user = session()
+            return state(transition(store, user, "check"), store, user)
         except PreparationStopped:
             return {"stage": "blocked", "message": BLOCKED}
 
@@ -409,7 +510,11 @@ def build_router(store):
         user = session()
         command = contact_input(PreparationContacts, body)
         job, _ = read(store, user, command, "ready", "identity", "failed", "review", "preview")
-        details = {"phone": normalize_demo_phone(command.phone), "email": str(command.email)}
+        escalation = normalize_demo_phone(command.escalation_phone)
+        if not re.fullmatch(r"\+1[0-9]{10}", escalation):
+            raise HTTPException(422, "Enter a 10-digit escalation phone number.")
+        details = {"phone": normalize_demo_phone(command.phone), "email": str(command.email),
+                   "escalation_phone": escalation}
         set_preparation_contacts(store, user, job, details)
         return {**state(job), "contact_details_ready": True}
 
@@ -426,8 +531,9 @@ def build_router(store):
         if complete:
             result.update(read_contacts(store, user, job), contact_version=contact_version(job))
         staff = demo_staff_phones(store, user)
-        if staff and staff[0].get("phone") and all(row.get("phone") == staff[0]["phone"] for row in staff):
-            result["escalation_phone"] = staff[0]["phone"]
+        confirmed = result.get("escalation_phone")
+        if not (confirmed and staff and all(row.get("phone") == confirmed for row in staff)):
+            result.pop("escalation_phone", None)
         return result
 
     @router.post("/outbound-destination")
@@ -446,16 +552,22 @@ def build_router(store):
         job, people = prepared_demo_people(store, user)
         if not job:
             raise HTTPException(409, "The prepared demo stage is unavailable. Check readiness before continuing.")
-        updated = save_demo_contacts(store, user, job, people, details, command.contact_version)
+        current = read_contacts(store, user, job) if job.get("contact_details") else {}
         if escalation_phone:
-            save_demo_escalation_phone(store, user, escalation_phone)
+            details["escalation_phone"] = escalation_phone
+        elif current.get("escalation_phone"):
+            details["escalation_phone"] = current["escalation_phone"]
+        if current != details and command.contact_version != contact_version(job):
+            raise HTTPException(409, "Demo contact details changed. Refresh Settings before saving again.")
+        staff = raw_demo_staff(store, user) if details.get("escalation_phone") else None
+        updated = save_demo_contacts(store, user, job, people, details, command.contact_version, staff)
         return {"enabled": True, "complete": True, "updated": updated}
 
     @router.post("/research")
     def research(command: Start, tasks: BackgroundTasks):
         user = session()
         job, previous = read(store, user, command, "ready", "identity", "researching", "failed")
-        read_contacts(store, user, job)
+        read_contacts(store, user, job, require_escalation=True)
         for fact in command.target.supplied:
             if fact.field not in FIELDS[fact.area] or (fact.area in {"staff", "services", "faqs"} and not fact.entity):
                 raise HTTPException(422, "Check the supplied fields and entity names before research.")
@@ -469,7 +581,7 @@ def build_router(store):
             report["questions"] = [q for q in report["questions"] if q["kind"] != "identity"]
             report["coverage"]["limitations"].append("No confirmed official website. Listing and supplied details only.")
             report["facts"] = [f for f in report["facts"] if (f["area"], f["field"]) != ("identity", "website")]
-            return state(advance(store, user, job, "review", previous))
+            return state(advance(store, user, job, "review", previous), store, user)
         if job["stage"] in ("researching", "failed"):
             if not job["retryable"] or target != previous["target"]:
                 raise HTTPException(409, "Check readiness. Only the interrupted research can be retried.")
@@ -480,12 +592,39 @@ def build_router(store):
             data["clarifications"].append(dict(target=previous["target"], questions=previous["report"]["questions"]))
         job = advance(store, user, job, "start", data)
         tasks.add_task(research_worker, store, user, job, data)
-        return state(job)
+        return state(job, store, user)
 
     @router.post("/inspect")
     def inspect(command: Inspect):
-        job, data = read(store, session(), command)
-        return inspect_draft(job, data, command)
+        user = session()
+        job, data = read(store, user, command)
+        return inspect_draft(job, data, command, store, user)
+
+    @router.post("/mini-preview")
+    def mini_preview(command: MiniPreview):
+        """Render the same salon preset for early review without saving a preview."""
+        user = session()
+        job, data = read(store, user, command, "review", "preview")
+        read_contacts(store, user, job, require_escalation=True)
+        try:
+            catalog = build_catalog(data["report"], command.review, data.get("fictional_answers", []))
+            business = dict(id=user.business_id, user_id=user.owner_id,
+                            demo_generation=user.demo_generation, **catalog["profile"])
+            services, staff = ({row["id"]: dict(row, business_id=user.business_id) for row in catalog[key]}
+                               for key in ("services", "staff"))
+            plan = render_salon(business, [Offering(**row) for row in catalog["offerings"]],
+                                services=services, staff=staff, closed_dates=catalog["closed_dates"],
+                                template=NEW_VERSION)
+            apply_crm_overrides(plan, command.crm_overrides)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        # The examples are synthetic; never expose the rep's delivery destinations.
+        samples = [dict(ref=ref, **{key: row.get(key) for key in ("first_name", "last_name", "notes", "custom_fields")})
+                   for ref, row in list(plan["people"].items())[:2]]
+        return {**state(job, store, user), "template": plan["template"],
+                "as_of": plan["as_of"], "fields": plan["people_schema"],
+                "field_config": plan["people_field_config"], "samples": samples,
+                "warnings": catalog["warnings"], "fictional": True}
 
     @router.post("/preview")
     def preview(command: Preview):
@@ -494,6 +633,15 @@ def build_router(store):
         try:
             previous = data.get("fictional_answers", [])
             catalog = build_catalog(data["report"], command.review, previous)
+            # Validate supported overrides against the actual preset before saving.
+            business = dict(id=user.business_id, user_id=user.owner_id,
+                            demo_generation=user.demo_generation, **catalog["profile"])
+            services, staff = ({row["id"]: dict(row, business_id=user.business_id) for row in catalog[key]}
+                               for key in ("services", "staff"))
+            validation_plan = render_salon(business, [Offering(**row) for row in catalog["offerings"]],
+                                services=services, staff=staff, closed_dates=catalog["closed_dates"],
+                                template=NEW_VERSION)
+            apply_crm_overrides(validation_plan, command.crm_overrides)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
         for row in catalog["evidence"] + catalog["defaults"]:
@@ -501,20 +649,20 @@ def build_router(store):
                 previous.append(row)
         from .demo_staff_photos import review_photos
         catalog["staff_photos"] = review_photos(data["report"], catalog)
-        data.update(review=command.review.model_dump(), catalog=catalog, fictional_answers=previous)
+        data.update(review=command.review.model_dump(), catalog=catalog, fictional_answers=previous,
+                    crm_overrides=command.crm_overrides.model_dump())
         job = advance(store, user, job, "preview", data)
-        return inspect_draft(job, data, Inspect(revision=job["revision"], section="fictional"))
+        return inspect_draft(job, data, Inspect(revision=job["revision"], section="fictional"), store, user)
 
     @router.post("/apply")
     def apply(command: Apply):
         user = session()
         job, data = read(store, user, command, "preview")
-        if not is_encrypted(job.get("contact_details")):
-            raise HTTPException(409, "Set your demo contact details before applying.")
+        read_contacts(store, user, job, require_escalation=True)
         if not data["catalog"].get("escalation_contact"):
             raise HTTPException(422, "Choose an available escalation contact in the preview before applying.")
         try:
-            plan = encode_plan(store, user, job, data["catalog"])
+            plan = encode_plan(store, user, job, data["catalog"], data.get("crm_overrides"))
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
         counts = {key: len(plan[key]) for key in ("services", "staff", "people_schema", "people",

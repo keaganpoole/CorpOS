@@ -17,7 +17,7 @@ import requests
 
 
 RESEND_SEND_URL = "https://api.resend.com/emails"
-EMAIL_KIND = Literal["verification", "document_upload", "workforce_invitation", "account_reset", "payment"]
+EMAIL_KIND = Literal["verification", "document_upload", "workforce_invitation", "demo_handoff", "account_reset", "payment"]
 
 
 class EmailDeliveryError(Exception):
@@ -67,6 +67,9 @@ def _validate_link(link: str) -> str:
 
 
 def _email_copy(kind: EMAIL_KIND, business_name: str) -> tuple[str, str, str, str]:
+    if kind == "demo_handoff":
+        return ("Take ownership of your Nodemere demo", "Review ownership transfer",
+                "Sign in with this email to review the transfer. The invitation expires in 24 hours.", "Demo ownership")
     if kind == "workforce_invitation":
         return ("You have a Nodemere workforce invitation", "Accept invitation",
                 "Sign in using this email address to review your business invitation. Invitations expire after seven days.", "Workforce invitation")

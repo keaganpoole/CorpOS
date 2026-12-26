@@ -7,7 +7,11 @@ ABBREVIATIONS = {"NW", "NE", "SW", "SE", "N", "S", "W", "E", "PO", "P.O.", "US",
                  "HQ", "CEO", "CFO", "COO", "HR", "VIP", "A+", "LGBTQ", "RN", "MD", "PhD"}
 
 
-def display(value, *, state=False):
+def display(value, *, state=False, lowercase=False):
+    # Website CSS can make an entire staff name or address lowercase. Only
+    # normalize those identified fields; mixed case and brands stay untouched.
+    if value and lowercase and value.islower():
+        value = value.upper()
     if not value or not value.isupper():
         return value
     if state and len(value.strip()) == 2:
@@ -20,12 +24,13 @@ def display(value, *, state=False):
         if token.startswith("MC") and len(token) > 3:
             return "Mc" + token[2:].capitalize()
         return token.capitalize()
-    return re.sub(r"[^\W\d_]+", word, value)
+    result = re.sub(r"[^\W\d_]+", word, value)
+    return re.sub(r"(?<=\w)(['’])S\b", r"\1s", result)
 
 
 def display_role(value):
     if value:
-        value = re.sub(r"\bLEVEL(?= \d)", "Level", display(value))
+        value = re.sub(r"\bLEVEL(?= \d)", "Level", display(value, lowercase=True))
     return value
 
 

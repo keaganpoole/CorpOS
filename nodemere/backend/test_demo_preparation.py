@@ -69,6 +69,59 @@ def decision(report):
     return {"choices": [{"fact": index, "option": 0}]}
 
 
+def test_mini_preview_uses_real_salon_template_without_contact_details(monkeypatch):
+    from backend import demo_preparation
+    user = Tenant("rep", 22, "owner", is_demo=True, demo_generation=3)
+    report = sample_report()
+    job = {"id": str(uuid4()), "revision": str(uuid4()), "stage": "review",
+           "retryable": False, "contact_details": {"_nodemere_envelope": {}}}
+    data = {"report": report, "target": TARGET}
+    monkeypatch.setattr(demo_preparation, "session", lambda: user)
+    monkeypatch.setattr(demo_preparation, "read", lambda *args: (job, data))
+    monkeypatch.setattr(demo_preparation, "read_contacts", lambda *args, **kwargs:
+                        {"phone": "+12075550123", "email": "private@example.org", "escalation_phone": "+12075550199"})
+    store = MagicMock()
+    app = FastAPI()
+    app.include_router(build_router(store))
+    with TestClient(app) as client:
+        response = client.post(BASE + "mini-preview", json={"revision": job["revision"], "review": decision(report)})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["template"] == "salon-v3" and body["fictional"] is True
+    assert len(body["samples"]) == 2 and all(sample["notes"] for sample in body["samples"])
+    assert [row["label"] for row in body["fields"]] == ["Preferred Stylist", "Allergies & Sensitivities", "Hair texture", "Hair Density", "Last keratin treatment", "Hair Goals"]
+    assert "private@example.org" not in response.text and "+12075550199" not in response.text
+
+    override = {"fields": [{"field_key": "custom_goal", "label": "Guest goals"}],
+                "notes": [{"ref": "client-1", "notes": "Prefers a quiet visit."}]}
+    with TestClient(app) as client:
+        changed = client.post(BASE + "mini-preview", json={"revision": job["revision"],
+                              "review": decision(report), "crm_overrides": override})
+    assert changed.status_code == 200, changed.text
+    assert next(field for field in changed.json()["fields"] if field["field_key"] == "custom_goal")["label"] == "Guest goals"
+    assert changed.json()["samples"][0]["notes"] == "Prefers a quiet visit."
+
+
+def test_plan_applies_rep_destinations_to_every_person_and_staff(monkeypatch):
+    from backend import demo_preparation
+    catalog = build_catalog(sample_report(), Review(**decision(sample_report())))
+    user = Tenant("rep", 22, "owner", is_demo=True, demo_generation=3)
+    job = {"id": str(uuid4()), "binding": str(uuid4())}
+    details = {"phone": "+12075550123", "email": "rep@example.org", "escalation_phone": "+12075550199"}
+    monkeypatch.setattr(demo_preparation, "read_contacts", lambda *args, **kwargs: details)
+    monkeypatch.setattr(demo_preparation, "Envelope", lambda *_: object())
+    store = MagicMock()
+    store.encode.side_effect = lambda _table, row, **_kwargs: dict(row)
+    override = {"fields": [{"field_key": "custom_goal", "label": "Guest goals"}],
+                "notes": [{"ref": "client-1", "notes": "Prefers a quiet visit."}]}
+    plan = demo_preparation.encode_plan(store, user, job, catalog, override)
+    assert len(plan["people"]) == 200
+    assert all((row["phone"], row["email"]) == (details["phone"], details["email"]) for row in plan["people"].values())
+    assert all(row["phone"] == details["escalation_phone"] for row in plan["staff"])
+    assert next(field for field in plan["people_schema"] if field["field_key"] == "custom_goal")["label"] == "Guest goals"
+    assert plan["people"]["client-1"]["notes"] == "Prefers a quiet visit."
+
+
 def test_conflict_resolved_explicitly_with_evidence_and_relationships():
     report = sample_report()
     with pytest.raises(ValueError, match="Choose"):
@@ -226,6 +279,11 @@ def test_salon_display_and_escalation_selection_do_not_modify_source():
     assert display("DeAvawna") == "DeAvawna"
     assert display("123 NW MAIN STREET") == "123 NW Main Street"
     assert display("MCDONALD") == "McDonald"
+    assert display("chelsea poole", lowercase=True) == "Chelsea Poole"
+    assert display("123 nw main street", lowercase=True) == "123 NW Main Street"
+    assert display("me", state=True, lowercase=True) == "ME"
+    assert display("DeAvawna", lowercase=True) == "DeAvawna"
+    assert display("iPhone Salon") == "iPhone Salon"
     staff = catalog["staff"]
     for row in staff:
         row.update(role="Manager", escalations=False)

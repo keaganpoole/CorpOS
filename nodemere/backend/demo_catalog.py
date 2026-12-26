@@ -154,10 +154,11 @@ def build_catalog(report, review, previous_fiction=()):
     if not identity.get("name"):
         raise ValueError("Confirm the salon name.")
     profile = {k: identity[k] for k in ("name", "phone", "email", "city", "state", "zip", "website") if k in identity}
+    profile["name"] = display(profile["name"], lowercase=True)
     for field in ("city", "state"):
         if field in profile:
-            profile[field] = display(profile[field], state=field == "state")
-    profile.update(address=display(identity.get("street")),
+            profile[field] = display(profile[field], state=field == "state", lowercase=True)
+    profile.update(address=display(identity.get("street"), lowercase=True),
                    industry=dict(industry="Beauty & Wellness", sub_industry=identity.get("subindustry") or identity.get("industry") or "Salon",
                                  appointment_settings={}),
                    business_timezone=identity.get("timezone") or fallback("timezone", "America/New_York", "identity", "timezone"),
@@ -219,8 +220,8 @@ def build_catalog(report, review, previous_fiction=()):
         if not variant and key in variants and not item.get("price"):
             continue
         row = {**catalog.get((key, ""), {}), **item}
-        name = row.get("name", row["entity"])
-        label = f'{name} ({row["variant"]})' if variant else name
+        name = display(row.get("name", row["entity"]), lowercase=True)
+        label = f'{name} ({display(row["variant"], lowercase=True)})' if variant else name
         price = price_value(row.get("price") or fallback(label + " price", "$55", "services", "price", row["entity"]))
         kind = price["kind"]
         if kind == "unavailable":
@@ -234,7 +235,7 @@ def build_catalog(report, review, previous_fiction=()):
             raise ValueError(f"Check the duration for {label}.")
         service_id = str(uuid4())
         durations[service_id] = minutes
-        services.append(dict(id=service_id, name=label, category=row.get("category", "General"),
+        services.append(dict(id=service_id, name=label, category=display(row.get("category", "General"), lowercase=True),
                              description="\n".join(row[k] for k in ("description", "requirements", "booking_guidance") if row.get(k)),
                              unit=row.get("unit", ""), price_type="starting_at" if kind == "starting" else kind,
                              price_min=None if kind in ("quote", "free") else price["minimum"],
@@ -248,8 +249,9 @@ def build_catalog(report, review, previous_fiction=()):
     staff, offerings = [], []
     for row in team.values():
         source_name = row.get("name", row["entity"])
-        name = display(source_name)
-        if source_name.isupper() and folded(row["entity"]) == folded(source_name) and not row["entity"].isupper():
+        name = display(source_name, lowercase=True)
+        if (source_name.isupper() and folded(row["entity"]) == folded(source_name)
+                and not row["entity"].isupper() and not row["entity"].islower()):
             name = row["entity"]
         parts = name.split(maxsplit=1)
         shifts = staff_hours(name, row.get("working_hours", ""))

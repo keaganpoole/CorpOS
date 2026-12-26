@@ -8709,7 +8709,8 @@ async def twilio_escalation_dial(transfer_id: str, request: Request):
             raise HTTPException(403, "Transfer business unavailable")
         demo.require_generation(target_business, transfer)
         if target_business.get("is_demo"):
-            target_number = demo.destination("call")
+            target_number = demo.contact_destination(supabase_admin, target_business["id"],
+                                                     target_business["demo_generation"], "escalation")
     whisper_url = escalation_transfer_webhook_url(transfer_id, "staff-whisper")
     complete_url = escalation_transfer_webhook_url(transfer_id, "dial-complete")
     status_url = escalation_transfer_webhook_url(transfer_id, "dial-status")
@@ -10832,7 +10833,8 @@ async def legacy_server_tool(
         escalation_staff = get_escalation_staff_for_business(business.get("id") if business else None)
         target_number = normalize_phone_number((escalation_staff or {}).get("phone"))
         if demo.in_demo():
-            target_number = demo.destination("call")
+            target_number = demo.contact_destination(supabase_admin, business["id"],
+                                                     business["demo_generation"], "escalation")
         logging.info("main.escalation_transfer_staff_resolved.event_1")
         if not target_number:
             logging.warning("main.escalation_transfer_missing_target.event_1")
@@ -16792,7 +16794,7 @@ async def create_user(auth_data: AuthSignUpRequest, request: Request):
         # URL is configured, local development uses the Vite auth route.
         signup_redirect = f"{(frontend_base_url or 'http://localhost:5173').rstrip('/')}/auth"
         if auth_data.invitation_id:
-            invite_rows = supabase_admin.table('business_invitations').select('email,expires_at,accepted_at,revoked_at').eq('id',str(auth_data.invitation_id)).limit(1).execute().data or []
+            invite_rows = supabase_admin.table('business_invitations').select('email,role,expires_at,accepted_at,revoked_at').eq('id',str(auth_data.invitation_id)).limit(1).execute().data or []
             if not invite_rows:
                 raise HTTPException(400, 'Invitation is unavailable or expired')
             invite_row = invite_rows[0]
@@ -16801,7 +16803,9 @@ async def create_user(auth_data: AuthSignUpRequest, request: Request):
                     or invite_row.get('accepted_at') or invite_row.get('revoked_at')
                     or invite_expires <= datetime.now(timezone.utc)):
                 raise HTTPException(400, 'Invitation is unavailable or expired')
-        if auth_data.invitation_id:
+        if auth_data.invitation_id and invite_row.get('role') == 'OWNER':
+            signup_redirect = f"{(frontend_base_url or 'http://localhost:5173').rstrip('/')}/invite/{auth_data.invitation_id}"
+        if auth_data.invitation_id and invite_row.get('role') != 'OWNER':
             # The unpredictable, expiring invitation link was delivered to this
             # exact address. Confirm only this new invited account; ordinary
             # signup still requires Supabase's email-confirmation flow.

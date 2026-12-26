@@ -5,7 +5,8 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Response
-from pydantic import BaseModel, Field
+from postgrest.exceptions import APIError
+from pydantic import BaseModel, Field, EmailStr, ConfigDict
 
 from .authorization import current_tenant
 
@@ -18,10 +19,12 @@ class PreparationStopped(Exception):
     """The shared workspace is no longer reserved for this generation."""
 
 
-def claimed_demo(store, generation, *, fields="id,demo_generation,demo_state"):
-    """Read the server-designated workspace and reject stale or interrupted work."""
-    rows = (store.table("businesses").select(fields).eq("is_demo", True)
-            .limit(1).execute().data or [])
+def claimed_demo(store, generation, *, workspace=None, fields="id,demo_generation,demo_state"):
+    """Reject stale work and never select an arbitrary demo when there are several."""
+    query = store.table("businesses").select(fields).eq("is_demo", True)
+    if workspace is not None:
+        query = query.eq("id", workspace)
+    rows = query.limit(2).execute().data or []
     if (type(generation) is not int or generation <= 0 or len(rows) != 1
             or rows[0]["demo_generation"] != generation or rows[0]["demo_state"] != "preparing"):
         raise PreparationStopped("A successfully reset and claimed demo is required")
@@ -66,6 +69,8 @@ def contact_destination(store, business_id, generation, channel):
     from .envelope import Envelope, is_encrypted
     from .authorization import ScopedClient
 
+    if channel not in ("call", "email", "escalation"):
+        raise HTTPException(503, "Confirmed demo contact details are unavailable.")
     tenant = current_tenant.get()
     if tenant and (not tenant.is_demo or str(tenant.business_id) != str(business_id)
                    or tenant.demo_generation != generation):
@@ -80,7 +85,17 @@ def contact_destination(store, business_id, generation, channel):
             raise ValueError()
         details = Envelope(store.database).decode(result["contact_details"], business_id=business_id,
             resource="demo_preparations", record_id=result["id"], field="contact_details")
-        return details["phone" if channel == "call" else "email"]
+        # Older Locker demos used the dedicated demo line for escalations.
+        # Never substitute it for a prospect's missing or invalid destination.
+        if channel == "escalation" and "escalation_phone" not in details:
+            legacy = (store.table("businesses").select("id,prospect_demo").eq("id", business_id)
+                      .eq("is_demo", True).eq("demo_generation", generation).limit(1).execute().data)
+            if legacy and legacy[0].get("prospect_demo") is False:
+                return destination("call")
+        value = details[{"call": "phone", "email": "email", "escalation": "escalation_phone"}[channel]]
+        if channel == "escalation" and not re.fullmatch(r"\+1[0-9]{10}", str(value)):
+            raise ValueError()
+        return value
     except Exception:
         raise HTTPException(503, "Confirmed demo contact details are unavailable.") from None
 
@@ -128,6 +143,11 @@ def payment_permission(tenant, path, method):
     return None
 
 
+class DemoEmail(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: EmailStr
+
+
 class Command(BaseModel):
     action: Literal["request", "approve", "deny", "reset", "grant", "revoke"]
     generation: int = Field(ge=0)
@@ -159,16 +179,39 @@ def build_router(store):
             raise HTTPException(403, "Locker access required.")
         if not role:
             return {"role": None}
-        query = store.table("businesses").select("id,name,demo_generation,demo_state").eq("is_demo", True)
-        if role == "rep":
-            query = query.eq("id", tenant.business_id)
-        business = (query.limit(1).execute().data or [None])[0]
+        fields = "id,name,demo_generation,demo_state"
+        def lookup(prospects):
+            columns = fields + (",prospect_demo" if prospects else "")
+            query = store.table("businesses").select(columns).eq("is_demo", True)
+            if role == "rep":
+                query = query.eq("id", tenant.business_id)
+            elif prospects:
+                query = query.eq("prospect_demo", False)
+            rows = query.limit(2).execute().data or []
+            if len(rows) > 1:
+                raise HTTPException(409, "Locker workspace is ambiguous.")
+            return rows[0] if rows else None
+
+        prospects = True
+        try:
+            business = lookup(prospects)
+        except APIError as exc:
+            if exc.code != "42703" or "prospect_demo" not in str(exc.message):
+                raise
+            prospects = False
+            business = lookup(prospects)
+        result = {"role": role, "business": business, "prospects_enabled": prospects}
         if not business:
-            return {"role": role, "business": None}
+            return result
         fields = "id,outcome,requested_at,decided_at" + (",requested_by,decided_by,error_code" if locker else "")
         rows = (store.table("demo_resets").select(fields).eq("business_id", business["id"])
                 .order("requested_at", desc=True).limit(20 if locker else 1).execute().data or [])
-        result = {"role": role, "business": business, "history": rows}
+        result["history"] = rows
+        if business.get("prospect_demo") and role == "rep":
+            result["can_transfer"] = (tenant.role == "OWNER" and tenant.owner_id == tenant.actor_id
+                and store.rpc("nodemere_demo_transfer_available", {
+                    "actor": tenant.actor_id, "workspace": tenant.business_id
+                }).execute().data is True)
         if role == "owner" and tenant.is_demo:
             result["in_demo"] = True
         if business.get("demo_state") == "ready":
@@ -180,6 +223,40 @@ def build_router(store):
             result.update(viewers=config["viewers"], line_configured=configured("call"),
                           email_configured=configured("email"))
         return result
+
+    @router.post("/prospects")
+    def enroll(payload: DemoEmail):
+        tenant, role, _ = access()
+        if role != "owner":
+            raise HTTPException(403, "Locker owner access required.")
+        try:
+            business_id = store.rpc("nodemere_enroll_prospect", {
+                "actor": tenant.actor_id, "login_email": str(payload.email)
+            }).execute().data
+        except Exception:
+            raise HTTPException(409, "Use a new, confirmed demo login without an existing workspace.") from None
+        return {"business_id": business_id}
+
+    @router.post("/handoff")
+    def handoff(payload: DemoEmail):
+        from .config import frontend_base_url, resend_from_email, resend_api_key
+        from .email_delivery_service import send_secure_link_email, SystemResendConfiguration, EmailDeliveryError
+        tenant, role, _ = access()
+        if role != "rep" or tenant.role != "OWNER" or tenant.owner_id != tenant.actor_id:
+            raise HTTPException(403, "Only the demo owner can invite a customer.")
+        try:
+            invite = store.rpc("nodemere_invite_demo_owner", {
+                "actor": tenant.actor_id, "workspace": tenant.business_id, "recipient": str(payload.email)
+            }).execute().data
+        except Exception:
+            raise HTTPException(409, "Ownership transfer is unavailable for this workspace.") from None
+        try:
+            send_secure_link_email(kind="demo_handoff", recipient_email=str(payload.email),
+                business_name="Nodemere", secure_link=(frontend_base_url or "http://localhost:5173").rstrip("/") + "/invite/" + str(invite),
+                configuration=SystemResendConfiguration(sender_email=resend_from_email, api_key=resend_api_key))
+        except EmailDeliveryError:
+            raise HTTPException(503, "Email delivery failed. Send a new invitation to replace this one.") from None
+        return {"sent": True}
 
     @router.post("/control")
     def control(command: Command, tasks: BackgroundTasks):
@@ -195,6 +272,7 @@ def build_router(store):
             messages = {
                 "busy": "Finish active calls before resetting. Preparation stays blocked.",
                 "audition_busy": "Wait for the current Audition step to finish before resetting.",
+                "safety_copy_unrestorable": "Reset is blocked because this demo has a database safety copy that cannot yet be fully restored.",
                 "failed": "Cleanup failed. Changes were rolled back and preparation is blocked.",
                 "invalid": "Check the viewer’s account ID.",
                 "forbidden": "This action is restricted.",

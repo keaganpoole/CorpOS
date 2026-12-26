@@ -186,7 +186,7 @@ const AuthPage = () => {
                     certified_permitted_use: true,
                     ...(invitationId ? { invitation_id: invitationId } : {}),
                 });
-                if (isInvitation) {
+                if (isInvitation && invitation?.role !== 'OWNER') {
                     invitedAccountCreated = true;
                     await login(invitation.email, formData.password);
                     setFormData(prev => ({ ...prev, password: '', confirmPassword: '' }));

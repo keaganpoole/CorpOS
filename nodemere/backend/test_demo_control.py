@@ -15,8 +15,59 @@ from backend.scenario_engine import ScenarioActionExecutor
 
 REP = Tenant(OWNER, 1, OWNER, is_demo=True, demo_generation=7)
 ADMIN = Tenant(OTHER, 2, OTHER)
-BUSINESS = {"id": 1, "user_id": OWNER, "is_demo": True, "demo_generation": 7, "name": "Salon"}
+BUSINESS = {"id": 1, "user_id": OWNER, "is_demo": True, "prospect_demo": False, "demo_generation": 7, "name": "Salon"}
 VIEWER = "33333333-3333-4333-8333-333333333333"
+
+
+def test_preparation_rejects_ambiguous_demo_workspaces():
+    db = FakeDatabase()
+    db.rows['demo_resets'] = []
+    db.rows['businesses'] = [
+        {'id': 1, 'is_demo': True, 'demo_generation': 7, 'demo_state': 'preparing'},
+        {'id': 2, 'is_demo': True, 'demo_generation': 7, 'demo_state': 'preparing'},
+    ]
+    with pytest.raises(demo.PreparationStopped):
+        demo.claimed_demo(db, 7)
+    assert demo.claimed_demo(db, 7, workspace=2)['id'] == 2
+    with pytest.raises(demo.PreparationStopped):
+        demo.claimed_demo(db, 7, workspace=3)
+
+
+def test_handoff_uses_authenticated_workspace_and_sends_only_to_recipient():
+    db = FakeDatabase()
+    db.rows['demo_locker'] = [{'owner_id': OTHER}]
+    db.rpc = MagicMock()
+    db.rpc.return_value.execute.return_value.data = VIEWER
+    app = FastAPI()
+    app.include_router(demo.build_router(db))
+    client = TestClient(app)
+    payload = {'email': 'jack@example.org'}
+    with patch('backend.email_delivery_service.send_secure_link_email') as send:
+        with tenant_scope(Tenant(OWNER, 1, OWNER, role='MANAGER', is_demo=True)):
+            assert client.post('/api/demo/handoff', json=payload).status_code == 403
+        with tenant_scope(REP):
+            assert client.post('/api/demo/handoff', json={**payload, 'workspace': 2}).status_code == 422
+            assert client.post('/api/demo/handoff', json=payload).status_code == 200
+        db.rpc.assert_called_once_with('nodemere_invite_demo_owner', {
+            'actor': OWNER, 'workspace': 1, 'recipient': payload['email']
+        })
+        send.assert_called_once()
+        assert send.call_args.kwargs['secure_link'].endswith('/invite/' + VIEWER)
+        assert send.call_args.kwargs['recipient_email'] == payload['email']
+
+
+def test_reset_reports_unrestorable_safety_copy_without_starting_cleanup():
+    db = FakeDatabase()
+    db.rows['demo_locker'] = [{'owner_id': OTHER, 'viewers': []}]
+    db.rpc = MagicMock()
+    db.rpc.return_value.execute.return_value.data = 'safety_copy_unrestorable'
+    app = FastAPI()
+    app.include_router(demo.build_router(db))
+    with tenant_scope(ADMIN), patch('backend.demo_snapshot_cleanup.run_reset_cleanup') as cleanup:
+        response = TestClient(app).post('/api/demo/control', json={'action':'reset','generation':7})
+        assert response.status_code == 409
+        assert 'cannot yet be fully restored' in response.json()['detail']
+        cleanup.assert_not_called()
 
 
 def test_roles_and_both_inboxes():
@@ -200,10 +251,13 @@ def test_twilio_transfer_final_target(target):
         main, "get_escalation_transfer", return_value=state
     ), patch.object(main, "get_public_backend_base_url", return_value="https://example.test"), patch.object(
         main, "append_escalation_transfer_debug"
-    ), patch.object(main, "save_escalation_transfer"):
+    ), patch.object(main, "save_escalation_transfer"), patch.object(
+        main.demo, "contact_destination", side_effect=lambda *_: target if target == "+16125550144" else (_ for _ in ()).throw(HTTPException(503))
+    ) as confirmed:
         if target == "+16125550144":
             xml = asyncio.run(main.twilio_escalation_dial("transfer", MagicMock())).body.decode()
             assert ">+16125550144</Number>" in xml and "+16125550111" not in xml
+            assert confirmed.call_args.args[1:] == (1, 7, "escalation")
         else:
             with pytest.raises(HTTPException):
                 asyncio.run(main.twilio_escalation_dial("transfer", MagicMock()))
@@ -242,7 +296,7 @@ def test_account_rows_are_scoped_and_stamped():
         assert scoped.table("appointments").select("*").eq("id","example").execute().data[0]["notes"] == "test"
         scoped.table("call_logs").insert({"business_id": 1, "demo_generation": 0}).execute()
         assert db.rows["call_logs"][0]["demo_generation"] == 7
-        for key in ("is_demo", "demo_state", "demo_generation"):
+        for key in ("is_demo", "demo_state", "demo_generation", "prospect_demo"):
             with pytest.raises(HTTPException):
                 scoped.table("businesses").update({key: False})
         with pytest.raises(HTTPException):

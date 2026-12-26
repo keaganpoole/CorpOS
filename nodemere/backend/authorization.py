@@ -318,7 +318,7 @@ class ScopedTable:
                     require_record(self.db, self.tenant, self.name, row["id"])
             if self.name in BUSINESS_TABLES | OWNER_TABLES and "user_id" in row and str(row["user_id"]) != self.tenant.owner_id:
                 forbidden("Ownership is server-managed")
-            if self.name == "businesses" and {"is_demo", "demo_state", "demo_generation"}.intersection(row):
+            if self.name == "businesses" and {"is_demo", "demo_state", "demo_generation", "prospect_demo"}.intersection(row):
                 forbidden("Demo settings are server-managed")
             if self.name == "businesses" and "user_id" in row and str(row["user_id"]) != self.tenant.owner_id:
                 forbidden("Ownership is server-managed")

@@ -230,7 +230,7 @@ export function WorkforceGate({ children }) {
         {error && <p role="alert" className="mt-4 text-sm text-red-300">{error}</p>}
         {ordered.map(i => <div key={i.id} className="mt-5 border-t border-zinc-800 pt-5">
           {ordered.length > 1 && i.business_name && <p className="text-base font-semibold">{i.business_name}</p>}
-          <p className="text-sm capitalize text-zinc-400">{i.role.toLowerCase()}</p>
+          <p className="text-sm text-zinc-400">{i.role === 'OWNER' ? 'Accept ownership of this demo workspace and its existing records. The previous owner will lose access.' : i.role.toLowerCase()}</p>
           <button type="button" className="dashboard-gradient-button mt-5 w-full rounded-full py-3 text-sm font-semibold" onClick={async () => { try { const result = await workforceRequest(`/invitations/${i.id}/accept`,'POST',{}); setAcceptedInvitationId({ id: i.id, businessId: result.business_id }); setError(''); await confirmAcceptedInvitation(result.business_id); } catch (e) { setError(e.message); } }}>Accept invitation</button>
         </div>)}
       </section>

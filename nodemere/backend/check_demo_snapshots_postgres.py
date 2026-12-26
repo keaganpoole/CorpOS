@@ -28,7 +28,8 @@ from .protected_data import ProtectedClient
 
 def extend(cur):
     cur.execute("""
-      alter table staff add column email text,add column phone text,add column avatar text,add column escalations boolean;
+      alter table staff add column email text,add column phone text,add column avatar text,add column escalations boolean,add column acknowledgements jsonb;
+      alter table appointments add column custom_fields jsonb;
       alter table appointments_schema add column field_key text,add column label text,add column field_type text,
         add column position int,add column is_active boolean,add column config jsonb;
       alter table account_settings add column id uuid,add column user_id uuid,
@@ -44,6 +45,9 @@ def extend(cur):
     """)
     migration=Path(__file__).parents[1]/"sql/2026_12_23_demo_snapshots.sql"
     cur.execute(migration.read_text(encoding="utf8"))
+    root = Path(__file__).parents[1]/"sql"
+    cur.execute((root / "2026_12_25_demo_salon_escalations.sql").read_text(encoding="utf8"))
+    cur.execute((root / "2026_12_25_demo_salon_v3_loader.sql").read_text(encoding="utf8"))
 
 
 def exercise(cur,scalar,rejected,act,owner,rep,viewer,connect,report_check=None):
@@ -105,15 +109,19 @@ def exercise(cur,scalar,rejected,act,owner,rep,viewer,connect,report_check=None)
     def prepare(epoch,name):
         user=Tenant(rep,1,rep,is_demo=True,demo_generation=epoch)
         report=sample_report()
-        catalog=build_catalog(report,Review(**decision(report),answers=[dict(area="identity",field="name",value=name,confirmed=True)]))
+        catalog=build_catalog(report,Review(**decision(report),answers=[
+            dict(area="identity",field="name",value=name,confirmed=True),
+            dict(area="staff",field="escalation_hours",entity="Sam Hall",value="Mon 09:00-18:00")]))
         job={"id":str(uuid4()),"binding":scalar("select encryption_record_id from businesses where id=1")}
         assert scalar("select nodemere_claim_demo(%s)",(epoch,))
         job["contact_details"] = seal(Envelope(store.database),
-            {"phone": "+12075550123", "email": "rep@example.org"}, 1, job["id"],
+            {"phone": "+12075550123", "email": "rep@example.org", "escalation_phone": "+12075550199"}, 1, job["id"],
             "demo_preparations", field="contact_details")
-        plan=encode_plan(store,user,job,catalog)
+        overrides={"fields":[{"field_key":"custom_goal","label":"Guest goals"}],
+                   "notes":[{"ref":"client-1","notes":"Prefers a quiet visit."}]}
+        plan=encode_plan(store,user,job,catalog,overrides)
         cur.execute("select nodemere_private.load_salon(b,%s) from businesses b where id=1",(Json(plan),))
-        draft=dict(catalog=catalog,report=report,summary=dict(template=plan["template"],as_of=plan["as_of"],counts={}))
+        draft=dict(catalog=catalog,report=report,crm_overrides=overrides,summary=dict(template=plan["template"],as_of=plan["as_of"],counts={}))
         engine=Envelope(store.database)
         cur.execute("""insert into nodemere_private.demo_preparations(id,business_id,generation,actor,stage,payload)
                    values(%s,1,%s,%s,'prepared',%s)""",(job["id"],epoch,rep,Json(seal(engine,draft,1,job["id"],"demo_preparations"))))
@@ -187,6 +195,9 @@ def exercise(cur,scalar,rejected,act,owner,rep,viewer,connect,report_check=None)
         assert restored["restored"] and restored["receptionists"]["custom"]["created_id"]==aid
         assert scalar("select name from businesses where id=1")=="Salon A"
         assert scalar("select count(*) from people where business_id=1")==200
+        assert scalar("select label from people_schema where business_id=1 and field_key='custom_goal'")=="Guest goals"
+        cur.execute("select to_jsonb(p) from people p where business_id=1")
+        assert any(store.decode("people", row)["notes"] == "Prefers a quiet visit." for (row,) in cur.fetchall())
         assert scalar("select count(*) from appointments where business_id=1")>=1500
         assert scalar("select count(*) from call_logs where business_id=1 and demo_generation=6")>=300
         assert scalar("select count(*) from appointments where business_id=1 and date between current_date and current_date+30")>0

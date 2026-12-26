@@ -81,26 +81,26 @@ Deno.test('OAuth discovery and CORS preflight', async () => {
   check((await handle(new Request(url, { method: 'PUT' }))).status === 405)
 })
 
-Deno.test('only nine preparation tools, all advertise OAuth', async () => {
+Deno.test('only ten preparation tools, all advertise OAuth', async () => {
   const { result } = await rpc('tools/list', {}, rejectNetwork, false)
-  check(result.tools.length === 9)
+  check(result.tools.length === 10)
   for (const tool of result.tools) {
     check(
       tool.securitySchemes[0].type === 'oauth2' && tool._meta.securitySchemes[0].scopes[0] === 'email',
     )
     check(
-      /^demo_(readiness|contacts|research|inspect|preview|apply|receptionists_catalog|receptionists_status|receptionists_prepare)$/
+      /^demo_(readiness|contacts|research|inspect|mini_preview|preview|apply|receptionists_catalog|receptionists_status|receptionists_prepare)$/
         .test(tool.name),
     )
     check(tool.inputSchema.additionalProperties === false)
   }
 })
 
-Deno.test('all nine routes pass only the validated input and bearer to the fixed backend', async () => {
+Deno.test('all ten routes pass only the validated input and bearer to the fixed backend', async () => {
   for (
     const [name, args] of Object.entries({
       readiness: {},
-      contacts: { revision, phone: "(207) 555-0123", email: "rep@example.org" },
+      contacts: { revision, phone: "(207) 555-0123", email: "rep@example.org", escalation_phone: "2075550199" },
       research: {
         revision,
         target: {
@@ -109,7 +109,10 @@ Deno.test('all nine routes pass only the validated input and bearer to the fixed
         },
       },
       inspect: { revision, section: 'facts', offset: 12 },
-      preview: { revision, review: { choices: [{ fact: 1, option: 0 }], allow_fiction: true } },
+      mini_preview: { revision, review: { choices: [{ fact: 1, option: 0 }], allow_fiction: true },
+        crm_overrides: { fields: [{ field_key: 'custom_goal', label: 'Guest goals' }], notes: [{ ref: 'client-1', notes: 'Prefers a quiet visit.' }] } },
+      preview: { revision, review: { choices: [{ fact: 1, option: 0 }], allow_fiction: true },
+        crm_overrides: { notes: [{ ref: 'client-1', notes: 'Prefers a quiet visit.' }] } },
       apply: { revision, confirm: true },
       receptionists_catalog: { revision, offset: 25 },
       receptionists_status: { revision },
@@ -121,7 +124,7 @@ Deno.test('all nine routes pass only the validated input and bearer to the fixed
       'tools/call',
       { name: 'demo_' + name, arguments: args },
       (path, init) => {
-        check(path === 'https://nodemere-backend.onrender.com/api/demo/preparation/' + name)
+        check(path === 'https://nodemere-backend.onrender.com/api/demo/preparation/' + (name === 'mini_preview' ? 'mini-preview' : name))
         check(
           init?.redirect === 'error' && init.method === 'POST' &&
             new Headers(init.headers).get('Authorization') === 'Bearer synthetic',
@@ -157,6 +160,7 @@ Deno.test('reject injected ownership and unconfirmed writes before fetch', async
   for (
     const [name, args] of [
       ['demo_contacts', { revision, phone: '2075550123' }],
+      ['demo_contacts', { revision, phone: '2075550123', email: 'rep@example.org' }],
       ['demo_contacts', { revision, phone: '2075550123', email: 'bad' }],
       ['demo_contacts', { revision, phone: '123', email: 'rep@example.org' }],
       ['demo_apply', { revision, confirm: false }],

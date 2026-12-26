@@ -13,7 +13,7 @@ import pytest
 from backend.test_phase1_security import main, OWNER, OTHER
 from backend.test_drop_ins import Query
 from backend.demo import PreparationStopped
-from backend.demo_salon import Offering, salon_demo, link_history
+from backend.demo_salon import Offering, salon_demo, link_history, render_salon, NEW_VERSION, VERSION
 from backend.drop_in_templates import TEMPLATES, STATUS_STARTERS
 from backend.test_workspace import validate_custom_values
 
@@ -125,6 +125,29 @@ def test_read_only_deterministic_plan_and_intake():
             assert visits[-1]["date"] in person["custom_fields"]["custom_last_service"]
         else:
             assert "custom_last_service" not in person["custom_fields"]
+
+
+def test_polished_salon_reference_is_versioned_and_valid():
+    db = Store()
+    services = {row["id"]: row for row in db.data["services"]}
+    staff = {row["id"]: row for row in db.data["staff"]}
+    plan = render_salon(db.business, OFFERS, now=NOW, services=services, staff=staff,
+                        template=NEW_VERSION)
+    old = render_salon(db.business, OFFERS, now=NOW, services=services, staff=staff)
+    assert old["template"] == VERSION and plan["template"] == NEW_VERSION
+    assert [row["label"] for row in plan["people_schema"]] == [
+        "Preferred Stylist", "Allergies & Sensitivities", "Hair texture", "Hair Density",
+        "Last keratin treatment", "Hair Goals"]
+    assert plan["people_field_config"]["__zones"] == [{"id": "salon-hair-details", "color": "#d946ef",
+        "startColumnId": "custom_texture", "endColumnId": "custom_last_keratin_treatment"}]
+    assert plan["people_field_config"]["source"]["name"] == "Referral Source"
+    for person in plan["people"].values():
+        validate_custom_values(person, plan["people_schema"])
+        assert 20 <= len(person["notes"]) <= 240
+        assert "custom_last_service" not in person["custom_fields"]
+        assert "custom_products_last_visit" not in person["custom_fields"]
+    assert len({row["notes"] for row in plan["people"].values()}) == 200
+    assert {row["label"] for row in old["people_schema"]} != {row["label"] for row in plan["people_schema"]}
 
 
 def assert_graph(db, plan):

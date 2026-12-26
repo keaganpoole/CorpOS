@@ -15,10 +15,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from .authorization import Tenant, current_tenant
 from .audit import StampedQuery
 from .envelope import Envelope
-from .demo_salon import VERSION, Offering, render_salon
+from .demo_salon import VERSION, SUPPORTED_VERSIONS, Offering, render_salon
 from .demo_salon_rules import assign_escalations, display, display_role
 from .demo_receptionists import selection
-from .demo_preparation import encode_salon_rows, refresh_knowledge
+from .demo_preparation import apply_crm_overrides, encode_salon_rows, refresh_knowledge
 
 LOG = logging.getLogger(__name__)
 
@@ -113,14 +113,18 @@ def prepared_catalog(config, previous):
     return catalog
 
 
-def render_saved(catalog, config, bid, owner_id, epoch, now=None):
+def render_saved(catalog, config, bid, owner_id, epoch, now=None, template=VERSION, crm_overrides=None):
     business = dict(id=bid,user_id=owner_id,demo_generation=epoch,**catalog["profile"])
     services = {str(r["id"]): r for r in catalog["services"]}
     staff = {str(r["id"]): r for r in catalog["staff"] if r.get("staff_type") in ("team_member","both")}
-    # The saved salon-v2 renderer uses its own dated stories, preserving internal
-    # chronology and the appropriate weekday as the current presentation changes.
+    # Keep the saved template version when rebuilding dated stories. Older v2
+    # snapshots must never silently acquire the later v3 People defaults.
     plan = render_salon(business,[Offering(**o) for o in catalog["offerings"]],services=services,
-                        staff=staff,closed_dates=catalog["closed_dates"],now=now)
+                        staff=staff,closed_dates=catalog["closed_dates"],now=now,template=template)
+    # Preserve reviewed example notes. Saved CRM configuration remains
+    # authoritative for labels and descriptions that may have changed later.
+    if crm_overrides:
+        apply_crm_overrides(plan, {"notes": crm_overrides.get("notes", [])})
     plan.update(services=catalog["services"],staff=catalog["staff"],drop_ins=config["drop_ins"],
                 people_schema=config["people_schema"],appointments_schema=config["appointments_schema"],
                 people_field_config=config["profile"].get("people_field_config") or plan["people_field_config"],
@@ -133,7 +137,8 @@ def snapshot_data(store, context, engine):
     bid, draft, receivers = context["business_id"], context["draft"], context["receivers"]
     original = open_payload(engine,draft["payload"],bid,draft["id"],"demo_preparations")
     receptionist = open_payload(engine,receivers["payload"],bid,draft["id"],"demo_receptionists")
-    if original.get("summary",{}).get("template") != VERSION:
+    template = original.get("summary",{}).get("template")
+    if template not in SUPPORTED_VERSIONS:
         raise HTTPException(409, "The prepared industry's template version is unavailable.")
     if not context.get("assets",{}).get("custom_voice"):
         raise HTTPException(409, "Complete both receptionist hires before saving.")
@@ -141,11 +146,12 @@ def snapshot_data(store, context, engine):
     original.setdefault("research_catalog",deepcopy(original["catalog"]))
     catalog = prepared_catalog(config,original["catalog"])
     baseline = render_saved(catalog,config,bid,context["owner_id"],context["generation"],
-                            datetime.fromisoformat(original["summary"]["as_of"]))
+                            datetime.fromisoformat(original["summary"]["as_of"]), template=template,
+                            crm_overrides=original.get("crm_overrides"))
     # The frozen baseline is retained for provenance. Restore uses the matching
     # versioned generator and saved configuration to produce current dates.
     original["catalog"] = catalog
-    return dict(template=VERSION,draft=original,config=config,baseline=baseline,receptionist=receptionist,
+    return dict(template=template,draft=original,config=config,baseline=baseline,receptionist=receptionist,
                 receptionist_hires=receivers.get("result") or {},
                 assets=context["assets"],approval_state="draft")
 
@@ -179,7 +185,7 @@ def save(store, owner, command):
 
 
 def restore_plan(store, context, snapshot, engine):
-    if snapshot["template"] != VERSION:
+    if snapshot["template"] not in SUPPORTED_VERSIONS:
         raise HTTPException(409, "This saved template version is unavailable.")
     data = deepcopy(snapshot)
     config, original = data["config"], data["draft"]
@@ -219,7 +225,8 @@ def restore_plan(store, context, snapshot, engine):
     # calendar rather than preserving obsolete absolute years.
     offset = datetime.now(ZoneInfo(catalog["profile"]["business_timezone"])).date() - datetime.fromisoformat(snapshot["baseline"]["as_of"]).date()
     catalog["closed_dates"] = [(date.fromisoformat(d)+offset).isoformat() for d in catalog["closed_dates"]]
-    plan = render_saved(catalog,config,bid,context["owner_id"],epoch)
+    plan = render_saved(catalog,config,bid,context["owner_id"],epoch,template=snapshot["template"],
+                        crm_overrides=original.get("crm_overrides"))
     original["summary"].update(as_of=plan["as_of"], counts={k:len(plan[k]) for k in
         ("services","staff","people_schema","people","appointments","call_logs","drop_ins")},
         warning_count=len(plan["warnings"]),warnings=plan["warnings"][:15])
@@ -274,6 +281,8 @@ def build_router(store):
                 if result["outcome"]=="completed":
                     tasks.add_task(run_reset_cleanup,store,owner)
                 else:
+                    if result["outcome"]=="safety_copy_unrestorable":
+                        raise HTTPException(409,"Saved, but reset is blocked because the database safety copy cannot yet be fully restored.")
                     raise HTTPException(409,"Saved successfully. Reset did not complete. Check Locker.")
             return result
         if action=="restore":
@@ -306,6 +315,8 @@ def build_router(store):
                 result=call(store,owner,"active_delete_reset",**kwargs,input={
                     "action":"approve" if command.ticket else "reset","ticket":str(command.ticket) if command.ticket else None})
                 if result["outcome"]!="completed":
+                    if result["outcome"]=="safety_copy_unrestorable":
+                        raise HTTPException(409,"Reset is blocked because the database safety copy cannot yet be fully restored.")
                     raise HTTPException(409,"The active demo could not be reset. Check Locker and retry.")
                 tasks.add_task(run_delete_after_reset,store,owner,command.snapshot_id,command.version)
                 return {"accepted":True}

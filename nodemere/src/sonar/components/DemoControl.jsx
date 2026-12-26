@@ -114,6 +114,37 @@ export function DemoNotification() {
   );
 }
 
+function ProspectForm({ enroll = false }) {
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function submit(event) {
+    event.preventDefault();
+    const email = event.currentTarget.elements.email.value.trim();
+    setBusy(true);
+    setMessage('');
+    try {
+      const result = await (enroll ? api.enrollDemo(email) : api.inviteDemoOwner(email));
+      setMessage(enroll ? `Workspace ${result.business_id} created. Sign in as ${email} to prepare it.` :
+        `Invitation sent to ${email}. It expires in 24 hours.`);
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <form className={card} onSubmit={submit}>
+    <h2 className="text-sm font-semibold">{enroll ? 'New prospect demo' : 'Transfer ownership'}</h2>
+    <p className={muted}>{enroll ? 'Use a new login confirmed in Supabase.' :
+      'Acceptance gives the customer this workspace and ends your access. All records stay in demo mode.'}</p>
+    <div className="mt-3 flex flex-wrap items-center gap-2">
+      <input type="email" name="email" required aria-label={enroll ? 'Demo login email' : 'Customer email'}
+        placeholder={enroll ? 'Demo login email' : 'Customer email'} className="min-w-0 flex-1 rounded-xl border border-white/10 bg-black px-3 py-2 text-sm" />
+      <button className={primary} disabled={busy}>{enroll ? 'Create demo' : 'Send invitation'}</button>
+    </div>
+    {message && <p role="status" className={'mt-2 ' + muted}>{message}</p>}
+  </form>;
+}
+
 export function DemoLifecycle({ children }) {
   const state = useContext(DemoContext);
   if (!state) return children;
@@ -133,6 +164,8 @@ export function DemoLifecycle({ children }) {
     {!data.in_demo && children}
   </>;
   if (data.role !== 'rep') return children;
+  if (data.business?.prospect_demo) return data.can_transfer && data.business.demo_state === 'active'
+    ? <ProspectForm /> : <p className={muted}>{states[data.business.demo_state]}</p>;
   return (
     <section className={card}>
       <div className="settings-compact-header flex flex-wrap items-center justify-between gap-4">
@@ -341,6 +374,9 @@ export function Locker() {
         <button className={button} disabled={busy} onClick={refresh}>Refresh</button>
       </header>
       {error && <p role="alert" className="text-[13px] text-rose-300">{error}</p>}
+      {data?.role === 'owner' && (data.prospects_enabled
+        ? <ProspectForm enroll />
+        : <p className={muted}>New prospect demos require the workspace transfer update on this database.</p>)}
       {data ? <Workspace state={state} key={[data.business?.demo_generation, latest?.id, latest?.outcome].join('-')} /> :
         !error && <p className={muted}>Checking access…</p>}
     </div>

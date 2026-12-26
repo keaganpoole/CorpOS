@@ -74,6 +74,75 @@ CALL_NOTES = (
     "Call after noon on weekdays. Works nights.", "Will call in when the next shift list is posted.",
 )
 
+# Fictional, varied, concise notes inspired by the polished salon CRM. They are
+# independent of the business's real customers and avoid inventing its policies.
+POLISHED_NOTES = (
+    "Has difficulty hearing high-pitched voices. Speak clearly and face the client.",
+    "Interested in participating in a salon-sponsored community event.",
+    "Interested in a complete makeover but nervous about making permanent changes.",
+    "Owns a bridal boutique and often works weekends.",
+    "Has a sensitive neck and appreciates a little extra support at the sink.",
+    "Has recommended the salon to friends and local colleagues.",
+    "Owns a wedding planning business and sometimes asks about bridal appointments.",
+    "Asked whether the salon supports local school fundraisers.",
+    "Feels dizzy when reclining too far. Check the chair position first.",
+    "Previously had a cut elsewhere without confirming the length. Show the plan first.",
+    "Runs a local photography business and often books around events.",
+    "Prefers to know before anyone touches their hair.",
+    "Recently retired and has more flexibility during the week.",
+    "Asked about privacy for clients who wear head coverings.",
+    "Interested in a consultation about transitioning away from chemical treatments.",
+    "Offered to introduce the team to a local chamber of commerce contact.",
+    "Several family members also come to the salon.",
+    "Interested in learning more about caring for textured hair at home.",
+    "Previously asked whether there is a loyalty program.",
+    "Would like to recommend the salon to an employer's event team.",
+    "Nervous about losing length after an earlier haircut elsewhere.",
+    "Asked whether a larger bridal party could be accommodated.",
+    "Needs a little extra time to explain what they want.",
+    "Left detailed positive feedback about a previous visit.",
+    "Finds it difficult to sit for a long time without a short break.",
+    "Offered to introduce the salon to a local photographer.",
+    "Has a public social media following and occasionally shares local businesses.",
+    "A family member is also interested in booking a service.",
+    "Does not want photos published online. Ask before taking any pictures.",
+    "Usually checks the price before agreeing to add-ons.",
+    "Works nights and prefers calls after noon.",
+    "Planning a graduation and asked about a simple special-occasion style.",
+    "Uses a wheelchair; confirm the station has room before arrival.",
+    "Likes to read during the appointment after a quick consultation.",
+    "Has a long commute and appreciates a call if the team is running behind.",
+    "Brings reference photos but prefers a realistic discussion about upkeep.",
+    "Asked for a quieter spot away from the front window when available.",
+    "Likes to see the side and back with a hand mirror before leaving.",
+    "Has a tight schedule on school days and likes an estimate of finish time.",
+    "Interested in a lower-maintenance routine between visits.",
+    "Sensitive to strong fragrances; discuss product choices first.",
+    "Prefers a dry consultation before going to the sink.",
+    "Travels frequently and may call to move appointments around work.",
+    "Would like a heads-up before the dryer is turned on.",
+    "Asked about booking for a family member who is new to the area.",
+    "Appreciates being shown the product label for future reference.",
+    "Likes to bring a notebook for care instructions.",
+    "Usually takes the bus and needs to leave promptly after the visit.",
+    "Interested in seasonal changes but wants to keep home styling simple.",
+    "Would like the stylist to explain each step before trying something new.",
+)
+
+POLISHED_EXTRA = (
+    "Prefers a quick call when an opening becomes available.",
+    "Usually books around a changing work schedule.",
+    "Likes time to consider options before deciding.",
+    "May bring a photo to the next consultation.",
+)
+
+
+def polished_note(index):
+    """Give each fictional client a short, useful note with varied context."""
+    primary = POLISHED_NOTES[index % len(POLISHED_NOTES)]
+    cycle = index // len(POLISHED_NOTES)
+    return primary if cycle == 0 else primary + " " + POLISHED_EXTRA[(cycle - 1) % len(POLISHED_EXTRA)]
+
 
 def profiles(core):
     rng = Random("salon-v2:people")

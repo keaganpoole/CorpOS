@@ -20,6 +20,8 @@ def cleanup_call(store, owner, operation, *, target=None, epoch=None, worker=Non
             target=str(target) if target else None,epoch=epoch,worker=worker,problem=problem,expected_version=version))).execute().data
     except Exception:
         raise HTTPException(503,"Demo cleanup could not be verified.") from None
+    if isinstance(data,dict) and data.get('error')=='safety_copy_unrestorable':
+        raise HTTPException(409,"Deletion is blocked because a database safety copy may reference these assets.")
     if data is None and not allow_empty:
         raise HTTPException(409,"Complete the owner reset or wait for the current cleanup before retrying.")
     return data

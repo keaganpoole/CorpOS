@@ -55,9 +55,13 @@ def extend(cur):
 
 def exercise(cur, scalar, rejected, act, owner, rep, viewer, connect):
     extend(cur)
+    cur.execute("alter table staff add column phone text, add column escalations boolean, add column acknowledgements jsonb")
+    cur.execute("alter table appointments add column custom_fields jsonb")
     root = Path(__file__).parents[1] / "sql"
     for name in ("2026_12_24_demo_outbound_destination", "2026_12_25_demo_contact_details",
-                 "2026_12_25_demo_contact_argument", "2026_12_25_demo_preparation_contacts"):
+                 "2026_12_25_demo_contact_argument", "2026_12_25_demo_preparation_contacts",
+                 "2026_12_25_demo_salon_escalations", "2026_12_25_demo_salon_v3_loader",
+                 "2026_12_25_demo_escalation_contacts"):
         cur.execute((root / (name + ".sql")).read_text(encoding="utf8"))
     for role in ("anon", "authenticated"):
         rejected(role, f"select nodemere_prepare_demo('{rep}',1,2,'check')")
@@ -135,7 +139,7 @@ def exercise(cur, scalar, rejected, act, owner, rep, viewer, connect):
         return response.json()
 
     def confirm_contacts(job):
-        details = dict(phone="(207) 555-0123", email="rep@example.org")
+        details = dict(phone="(207) 555-0123", email="rep@example.org", escalation_phone="(207) 555-0199")
         confirmed = post("contacts", job, **details)
         assert confirmed["contact_details_ready"] and confirmed["revision"] == job["revision"]
         assert not any(value in str(confirmed) for value in details.values())
@@ -178,8 +182,15 @@ def exercise(cur, scalar, rejected, act, owner, rep, viewer, connect):
         questions = post("inspect", review)
         assert questions["items"][0]["options"] == ["$45+", "$58"]
         assert post("inspect", review, section="facts")["next_offset"] == 12
+        overrides = {"fields": [{"field_key": "custom_goal", "label": "Guest goals"}],
+                     "notes": [{"ref": "client-1", "notes": "Prefers a quiet visit."}]}
+        mini = post("mini-preview", review, review=decision(report), crm_overrides=overrides)
+        assert mini["template"] == "salon-v3" and len(mini["samples"]) == 2
+        assert all(row["notes"] for row in mini["samples"])
+        assert mini["samples"][0]["notes"] == "Prefers a quiet visit."
+        assert "rep@example.org" not in str(mini) and "2075550199" not in str(mini)
         post("preview", review, 422, review={"allow_fiction": True})
-        preview = post("preview", review, review={**decision(report), "answers": [
+        preview = post("preview", review, crm_overrides=overrides, review={**decision(report), "answers": [
             dict(area="staff", field="escalation_hours", entity="Sam Hall", value="Mon 09:00-18:00")
         ]})
         assert preview["totals"]["services"] == 3 and preview["totals"]["assignments"] == 3
@@ -219,10 +230,16 @@ def exercise(cur, scalar, rejected, act, owner, rep, viewer, connect):
         person = scalar("select to_jsonb(p) from people p where business_id=1 limit 1")
         assert person["first_name"].startswith("ndmenc:")
         assert scalar("select count(*) from people where business_id=1 and left(phone,10)='ndmenc:v1:' and left(email,10)='ndmenc:v1:'") == 200
+        assert scalar("select label from people_schema where business_id=1 and field_key='custom_goal'") == "Guest goals"
+        cur.execute("select to_jsonb(s) from staff s where business_id=1")
+        assert all(store.decode("staff", row)["phone"] == "+12075550199" for (row,) in cur.fetchall())
         cur.execute("select to_jsonb(p) from people p where business_id=1")
+        decoded_notes = []
         for (row,) in cur.fetchall():
             decoded = store.decode("people", row)
             assert (decoded["phone"], decoded["email"]) == ("+12075550123", "rep@example.org")
+            decoded_notes.append(decoded["notes"])
+        assert "Prefers a quiet visit." in decoded_notes
         assert not any("rep@example.org" in str(call) or "2075550123" in str(call) for call in lookup.call_args_list)
         assert scalar("select contact_details is not null from nodemere_private.demo_preparations where business_id=1")
         call = scalar("select to_jsonb(c) from call_logs c where business_id=1 limit 1")

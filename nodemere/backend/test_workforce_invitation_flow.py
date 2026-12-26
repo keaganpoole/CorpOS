@@ -145,6 +145,20 @@ class InvitationFlowTests(unittest.TestCase):
         self.assertEqual(create_calls[0]['email'], self.invitation['email'])
         self.assertTrue(create_calls[0]['email_confirm'])
 
+    def test_owner_invitation_requires_verified_signup_and_returns_to_invitation(self):
+        self.invitation['role'] = 'OWNER'
+        profile = SimpleNamespace(upsert=lambda *a, **kw: Query([]))
+        admin = SimpleNamespace(table=lambda name: Query([self.invitation]) if name == 'business_invitations' else profile)
+        payload = AuthSignUpRequest(email=self.invitation['email'], password='example-password', terms_accepted=True,
+                                    legal_version=main.NODEMERE_LEGAL_ACCEPTANCE_VERSION,
+                                    certified_permitted_use=True, invitation_id=self.invitation_id)
+        with patch.object(main, 'supabase_admin', admin), patch.object(main, 'new_auth_client') as auth, \
+                patch.object(main, 'get_client_ip', return_value='127.0.0.1'):
+            signup = auth.return_value.auth.sign_up
+            signup.return_value = SimpleNamespace(user=SimpleNamespace(id=uuid4(), user_metadata={}))
+            asyncio.run(main.create_user(payload, SimpleNamespace()))
+            assert signup.call_args.args[0]['options']['email_redirect_to'].endswith(f'/invite/{self.invitation_id}')
+
     def test_revoked_invitation_cannot_create_confirmed_account(self):
         self.invitation['revoked_at'] = datetime.now(timezone.utc).isoformat()
         create_calls = []
