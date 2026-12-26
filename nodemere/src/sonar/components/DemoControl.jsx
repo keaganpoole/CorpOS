@@ -138,8 +138,9 @@ function ProspectForm({ enroll = false }) {
       'Acceptance gives the customer this workspace and ends your access. All records stay in demo mode.'}</p>
     <div className="mt-3 flex flex-wrap items-center gap-2">
       <input type="email" name="email" required aria-label={enroll ? 'Demo login email' : 'Customer email'}
-        placeholder={enroll ? 'Demo login email' : 'Customer email'} className="min-w-0 flex-1 rounded-xl border border-white/10 bg-black px-3 py-2 text-sm" />
-      <button className={primary} disabled={busy}>{enroll ? 'Create demo' : 'Send invitation'}</button>
+        placeholder={enroll ? 'Demo login email' : 'Customer email'}
+        className={'min-w-0 flex-1 rounded-xl border border-white/10 bg-black px-3 py-2 text-sm' + (enroll ? '' : ' placeholder:text-zinc-700')} />
+      <button className={enroll ? primary : 'settings-neutral-button inline-flex shrink-0 items-center rounded-xl px-4 py-2 text-[10px] font-black uppercase tracking-widest transition-all active:scale-95 disabled:cursor-wait disabled:opacity-50'} disabled={busy}>{enroll ? 'Create demo' : 'Send invitation'}</button>
     </div>
     {message && <p role="status" className={'mt-2 ' + muted}>{message}</p>}
   </form>;
