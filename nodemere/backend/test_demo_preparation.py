@@ -225,6 +225,22 @@ def test_separate_hours_and_preserve_mixed_fiction_on_revision():
     assert deposit["origins"] == ["fictional"]
 
 
+def test_service_variant_repeating_its_name_is_shown_once():
+    report = sample_report()
+    review = Review(**decision(report), allow_fiction=True, answers=[
+        dict(area="services", entity="Gua Sha (eye area)", variant="Gua Sha (eye area)",
+             field="name", value="Gua Sha (eye area)"),
+        dict(area="services", entity="Gua Sha (eye area)", variant="Gua Sha (eye area)",
+             field="price", value="$40"),
+        dict(area="services", entity="Gua Sha (eye area)", variant="Gua Sha (eye area)",
+             field="duration", value="15 min"),
+    ])
+    catalog = build_catalog(report, review)
+    names = [s["name"] for s in catalog["services"]]
+    assert names.count("Gua Sha (eye area)") == 1
+    assert len(names) == 4
+
+
 def test_phase_two_site_and_booking_menu_to_salon():
     from .test_demo_research import fixture, Maps, Extractor, ResearchEngine, ResearchCache, TARGET as target
     _, _, site = fixture()

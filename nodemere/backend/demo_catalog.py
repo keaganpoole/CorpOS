@@ -221,7 +221,10 @@ def build_catalog(report, review, previous_fiction=()):
             continue
         row = {**catalog.get((key, ""), {}), **item}
         name = display(row.get("name", row["entity"]), lowercase=True)
-        label = f'{name} ({display(row["variant"], lowercase=True)})' if variant else name
+        # Some menus repeat the item name in the variant column. Keep the
+        # original evidence key for review, but show the label only once.
+        suffix = display(row["variant"], lowercase=True) if variant else ""
+        label = f"{name} ({suffix})" if suffix and folded(suffix) != folded(name) else name
         price = price_value(row.get("price") or fallback(label + " price", "$55", "services", "price", row["entity"]))
         kind = price["kind"]
         if kind == "unavailable":
