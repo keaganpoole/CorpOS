@@ -4,6 +4,7 @@ These local snapshots preserve the editable page and its styles. The working pag
 
 | Design | Description |
 | --- | --- |
+| [Market E · 25% initial / 5% renewals](versions/commission-25-5/) | Separate editable Market E variation. Initial subscription commission is 25%; eligible first-year renewals are 5%; all payout examples recalculate from these rates. |
 | [Dark](versions/dark/) | Original editable design with dark panels and pink and purple accents. |
 | [Blue and white](versions/blue-and-white/) | First white panels and blue icons with the original dark header. Reconstructed and checked against the original build. |
 | [Document grid](versions/document-grid/) | Continuous navy background, centered header, boxed monthly and annual tables, and a scrolling layout. |
