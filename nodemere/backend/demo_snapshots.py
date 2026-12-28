@@ -192,7 +192,7 @@ def restore_plan(store, context, snapshot, engine):
     catalog = original["catalog"]
     owner = assign_escalations(config["staff"])
     if not owner:
-        raise HTTPException(409, "Select an available salon escalation contact before restoring this demo.")
+        raise HTTPException(409, "Select an available escalation contact before restoring this demo.")
     for row in config["staff"]:
         for field in ("full_name", "first_name", "last_name"):
             if field in row:

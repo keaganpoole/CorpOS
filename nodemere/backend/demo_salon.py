@@ -12,11 +12,12 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .demo import PreparationStopped, claimed_demo
 from .demo_salon_rules import display
 from . import demo_salon_history as history
+from . import demo_exterior
 from .drop_in_templates import STATUS_STARTERS, for_industry, starter_id_for
 
 VERSION = "salon-v2"
 NEW_VERSION = "salon-v3"
-SUPPORTED_VERSIONS = frozenset((VERSION, NEW_VERSION))
+SUPPORTED_VERSIONS = frozenset((VERSION, NEW_VERSION, demo_exterior.VERSION))
 DAY = timedelta(days=1)
 UTC = timezone.utc
 
@@ -461,19 +462,19 @@ def render_salon(business, offerings, *, closed_dates=(), now=None, store=None,
                  services=None, staff=None, template=VERSION):
     """Render against a claimed catalog or a staged catalog for an atomic empty-workspace load."""
     if template not in SUPPORTED_VERSIONS:
-        raise ValueError("The requested salon template version is unavailable")
+        raise ValueError("The requested demo template version is unavailable")
     generation = business["demo_generation"]
     try:
         zone = ZoneInfo(business["business_timezone"])
     except (KeyError, TypeError, ZoneInfoNotFoundError, ValueError):
-        raise ValueError("Resolve the salon's business timezone first") from None
+        raise ValueError("Resolve the business timezone first") from None
     now = now or datetime.now(UTC)
     if now.utcoffset() is None:
         raise ValueError("Use a timezone-aware presentation time")
     now = now.astimezone(zone)
     offerings = list(dict.fromkeys(offerings))
     if not offerings:
-        raise ValueError("Provide at least one resolved salon service and stylist")
+        raise ValueError("Provide at least one resolved service and team member")
     if store is not None:
         services = _catalog(store, business, "services", "name", {o.service_id for o in offerings})
         staff = _catalog(store, business, "staff", "full_name,working_hours,staff_type",
@@ -482,8 +483,12 @@ def render_salon(business, offerings, *, closed_dates=(), now=None, store=None,
         raise ValueError("Every service needs a name")
     if any(not str(r.get("full_name") or "").strip() or r.get("staff_type") not in ("team_member", "both")
            for r in staff.values()):
-        raise ValueError("Every stylist must be a named, bookable team member")
-    schema, config, people = (_polished_people(business) if template == NEW_VERSION else _people(business))
+        raise ValueError("Every provider must be a named, bookable team member")
+    exterior = template == demo_exterior.VERSION
+    if exterior:
+        schema, config, people = demo_exterior.people_data(business, offerings, services)
+    else:
+        schema, config, people = (_polished_people(business) if template == NEW_VERSION else _people(business))
     if template == NEW_VERSION:
         # Appointment and call narratives must use the same reference notes
         # that will be shown in the People table.
@@ -492,8 +497,13 @@ def render_salon(business, offerings, *, closed_dates=(), now=None, store=None,
     calendar = _Calendar(business, now, services, staff, offerings,
                          _busy(store, business["id"], now.date()) if store is not None else {},
                          {date.fromisoformat(d).isoformat() for d in closed_dates})
-    visits = calendar.populate(people)
-    calls = _calls(calendar, people, *visits)
+    if exterior:
+        calendar.prefix = f"nodemere:{template}:{business['id']}:{generation}"
+        bookings = demo_exterior.schedule(calendar, people)
+        calls = demo_exterior.call_history(calendar, people, bookings)
+    else:
+        visits = calendar.populate(people)
+        calls = _calls(calendar, people, *visits)
     if template == NEW_VERSION:
         for index, person in enumerate(people.values()):
             person["notes"] = history.polished_note(index)

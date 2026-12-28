@@ -240,6 +240,20 @@ def test_focused_research_only_expands_deferred_pages_when_gaps_remain(monkeypat
                for row in result["coverage"]["attempts"])
 
 
+def test_photo_coverage_requires_an_unambiguous_match_for_each_staff_member():
+    engine = ResearchEngine(maps=Maps(), extractor=Extractor(), cache=ResearchCache())
+    engine.facts = Evidence()
+    for name in ("Jane Doe", "Sam Hall"):
+        engine.facts.add(observed_fact("staff", name, "name", name, name),
+                         dict(origin="website", url=SITE, quote=name))
+    engine.staff_photos = [dict(name="Jane Doe", image_url=SITE + "/jane.jpg")]
+    assert "staff.photos" in engine._targeted_gaps()
+    engine.staff_photos.append(dict(name="Sam Hall", image_url=SITE + "/sam.jpg"))
+    assert "staff.photos" not in engine._targeted_gaps()
+    engine.staff_photos.append(dict(name="Sam Hall", image_url=SITE + "/other.jpg"))
+    assert "staff.photos" in engine._targeted_gaps()
+
+
 def test_bei_capelli_fixture_research_covers_exact_menu_and_policy_sources():
     from backend.demo_research_facts import ResearchTarget
 

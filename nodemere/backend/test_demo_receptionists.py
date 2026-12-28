@@ -159,6 +159,21 @@ def test_api_prepared_only_and_revision_only_resume():
         assert TestClient(app).post(BASE+"receptionists_prepare",json={"revision":DRAFT["revision"],"confirm":True,"business_id":2}).status_code==422
 
 
+def test_presentation_ready_requires_both_hires_and_correct_default():
+    db = FakeDatabase()
+    job = {"stage": "done", "result": {"catalog": {"id": 1}, "custom": {"id": 2}, "default_id": 2}}
+    db.rows["hired_receptionists"] = [
+        dict(id=i, business_id=1, user_id=OWNER, is_active=True, direction=direction,
+             avatar="portrait.png", elevenlabs_voice_id=f"voice-{i}")
+        for i, direction in ((1, "none"), (2, "all"))
+    ]
+    assert phase.verified_status(db, REP, job)["presentation_ready"]
+    db.rows["hired_receptionists"][1]["direction"] = "none"
+    assert not phase.verified_status(db, REP, job)["presentation_ready"]
+    db.rows["hired_receptionists"].pop()
+    assert not phase.verified_status(db, REP, job)["presentation_ready"]
+
+
 def test_actual_voice_selection_and_intercom_eligibility():
     db=FakeDatabase()
     custom=dict(id=2,full_name="Maya",first_name="Maya",business_id=1,user_id=OWNER,

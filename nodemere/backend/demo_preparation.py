@@ -454,7 +454,8 @@ def encode_plan(store, user, job, catalog, crm_overrides=None):
     services, staff = ({row["id"]: dict(row, business_id=user.business_id) for row in catalog[key]}
                        for key in ("services", "staff"))
     plan = render_salon(business, [Offering(**row) for row in catalog["offerings"]],
-                        services=services, staff=staff, closed_dates=catalog["closed_dates"], template=NEW_VERSION)
+                        services=services, staff=staff, closed_dates=catalog["closed_dates"],
+                        template=catalog.get("template", NEW_VERSION))
     apply_crm_overrides(plan, crm_overrides)
     engine = Envelope(store.database)
     binding = dict(id=user.business_id, encryption_record_id=job["binding"])
@@ -485,7 +486,7 @@ def refresh_knowledge(store, user):
         rows = (store.table("businesses").select("*").eq("id", user.business_id).eq("is_demo", True)
                 .eq("demo_generation", user.demo_generation).eq("demo_state", "active").limit(1).execute().data)
         if rows:
-            queue_business_knowledge_refresh(rows[0], reason="salon demo prepared")
+            queue_business_knowledge_refresh(rows[0], reason="demo prepared")
             return "refresh requested"
     except Exception:
         logging.warning("demo.knowledge.refresh_unconfirmed")
@@ -585,7 +586,8 @@ def build_router(store):
         if job["stage"] in ("researching", "failed"):
             if not job["retryable"] or target != previous["target"]:
                 raise HTTPException(409, "Check readiness. Only the interrupted research can be retried.")
-        if job["stage"] == "identity" and target["name"] != previous["target"]["name"]:
+        if job["stage"] == "identity" and (target["name"] != previous["target"]["name"]
+                or target["demo_industry"] != previous["target"].get("demo_industry", "salon")):
             raise HTTPException(409, "Changing prospect requires an owner reset.")
         data = {"target": target, "clarifications": previous.get("clarifications", [])}
         if job["stage"] == "identity":
@@ -602,7 +604,7 @@ def build_router(store):
 
     @router.post("/mini-preview")
     def mini_preview(command: MiniPreview):
-        """Render the same salon preset for early review without saving a preview."""
+        """Render the selected industry for early review without saving a preview."""
         user = session()
         job, data = read(store, user, command, "review", "preview")
         read_contacts(store, user, job, require_escalation=True)
@@ -614,7 +616,7 @@ def build_router(store):
                                for key in ("services", "staff"))
             plan = render_salon(business, [Offering(**row) for row in catalog["offerings"]],
                                 services=services, staff=staff, closed_dates=catalog["closed_dates"],
-                                template=NEW_VERSION)
+                                template=catalog["template"])
             apply_crm_overrides(plan, command.crm_overrides)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
@@ -640,7 +642,7 @@ def build_router(store):
                                for key in ("services", "staff"))
             validation_plan = render_salon(business, [Offering(**row) for row in catalog["offerings"]],
                                 services=services, staff=staff, closed_dates=catalog["closed_dates"],
-                                template=NEW_VERSION)
+                                template=catalog["template"])
             apply_crm_overrides(validation_plan, command.crm_overrides)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
@@ -649,6 +651,11 @@ def build_router(store):
                 previous.append(row)
         from .demo_staff_photos import review_photos
         catalog["staff_photos"] = review_photos(data["report"], catalog)
+        photos = catalog["staff_photos"]
+        if photos["missing"] or photos["ambiguous"]:
+            catalog["warnings"].append(
+                f"Staff photos: {photos['matched']} matched, {photos['missing']} missing, "
+                f"{photos['ambiguous']} ambiguous. Verify the official roster and team pages before loading.")
         data.update(review=command.review.model_dump(), catalog=catalog, fictional_answers=previous,
                     crm_overrides=command.crm_overrides.model_dump())
         job = advance(store, user, job, "preview", data)
@@ -672,6 +679,7 @@ def build_router(store):
         job = advance(store, user, job, "apply", {**data, "summary": summary}, plan)
         from .demo_staff_photos import apply_photos
         summary["staff_photos"] = apply_photos(store, user, data["catalog"])
-        return {**state(job), "summary": summary, "knowledge": refresh_knowledge(store, user)}
+        return {**state(job), "summary": summary, "knowledge": refresh_knowledge(store, user),
+                "presentation_ready": False, "next_step": "demo_receptionists_status"}
 
     return router

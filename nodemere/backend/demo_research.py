@@ -14,14 +14,15 @@ from urllib.parse import urljoin, urlsplit
 from .demo import PreparationStopped as ResearchStopped, claimed_demo
 from .demo_research_facts import (Evidence, Fact, ResearchTarget, SuppliedFact, FIELDS,
                                   folded, match_listing, phone_key, street_key)
-from .demo_staff_photos import candidates as staff_candidates, MAX_CANDIDATES
+from .demo_staff_photos import candidates as staff_candidates, match as match_photos, MAX_CANDIDATES
 from .demo_research_providers import MapsProvider, OpenRouterExtractor, ProviderFailure, SOURCE_CACHE, cache_key
 from .demo_research_web import (Page, PublicWeb, SourceError, booking_platform, canonical,
                                domain, observed_now, sitemap_links)
 
 RELEVANT = re.compile(r"servic|pric|menu|treat|team|staff|stylist|artist|provider|about|contact|location|hours|"
                       r"polic|faq|book|appoint|salon|specialt|hair|color|colour|nail|spa|facial|lash|brow|"
-                      r"massage|cut|wax|consult|extension|bridal|our.story|meet|portfolio|barber", re.I)
+                      r"massage|cut|wax|consult|extension|bridal|our.story|meet|portfolio|barber|"
+                      r"roof|siding|windows?|gutters?|exterior|remodel|inspection|estimate|warrant|crew|leadership", re.I)
 BOOKING_LABEL = re.compile(r"\b(book(?:ing)?|schedule|appointments?)\b", re.I)
 EXCLUDED = re.compile(r"(?:^|[/_.-])(?:cart|checkout|login|logout|sign[-_]?in|register|account|payment|"
                       r"subscribe|unsubscribe|reserve|confirm|cancel|reschedule|careers?|jobs?|reviews?|"
@@ -448,7 +449,8 @@ class ResearchEngine:
         if len(pages) <= 48:
             selected_pages = pages
         else:
-            mandatory = re.compile(r"service|hair|menu|price|policy|hour|staff|team|stylist|about|contact|location", re.I)
+            mandatory = re.compile(r"service|hair|menu|price|policy|hour|staff|team|stylist|about|contact|location|"
+                                   r"roof|siding|windows?|gutters?|exterior|inspection|estimate|warrant|crew", re.I)
             inventory = [{k: page[k] for k in ("url", "title", "excerpt")} for page in pages[:100]]
             must_keep = [page for page in pages if mandatory.search(page["url"] + " " + page["title"])]
             ranked_urls = []
@@ -482,16 +484,21 @@ class ResearchEngine:
         gaps = self._targeted_gaps()
         if gaps:
             keyword_sets = {
-                "services.price": re.compile(r"service|price|menu|\$|keratin|haircut|blowout|color|highlight", re.I),
+                "services.name": re.compile(r"service|roof|siding|window|gutter|inspection|estimate|remodel", re.I),
+                "services.price": re.compile(r"service|price|menu|\$|keratin|haircut|blowout|color|highlight|"
+                                             r"roof|siding|window|estimate|quote", re.I),
                 "policies.cancellation": re.compile(r"cancel|deposit|no.?show|late|emergency|rebook|refund|appointment", re.I),
                 "policies.booking_terms": re.compile(r"deposit|no.?show|late|emergency|rebook|refund|payment|consult|appointment|cancel", re.I),
                 "policies.emergency": re.compile(r"emergenc|unforeseen|accommodat", re.I),
                 "policies.repeat_cancellation": re.compile(r"repeat cancellations?|frequent(?:ly)? cancels?|repeated cancellations?", re.I),
                 "operations.weekly_hours": re.compile(r"hour|open|closed|monday|tuesday|wednesday|thursday|friday|saturday|sunday", re.I),
-                "staff.name": re.compile(r"team|staff|stylist|owner|about|our people", re.I),
+                "staff.name": re.compile(r"team|staff|stylist|owner|about|our people|crew|leadership", re.I),
             }
             targeted_urls = set()
             for gap in gaps:
+                if gap == "staff.photos":
+                    # Images are matched from HTML, not paid text extraction.
+                    continue
                 pattern = (keyword_sets.get(gap) or keyword_sets["policies.booking_terms"] if gap.startswith("policies:")
                            else keyword_sets.get(gap))
                 promising = sorted(selected_pages, key=lambda page: (
@@ -720,6 +727,8 @@ class ResearchEngine:
                          if row["area"] == "services" and row["field"] == "name" and row["status"] != "conflict"}
         priced_services = {folded(row["entity"]) for row in facts
                            if row["area"] == "services" and row["field"] == "price" and row["status"] != "conflict"}
+        if not service_names:
+            missing.append("services.name")
         if not found("services", "price") or (service_names and not service_names.issubset(priced_services)):
             missing.append("services.price")
         missing_policies = [field for field in ("cancellation", "deposit", "no_show", "lateness",
@@ -729,8 +738,12 @@ class ResearchEngine:
             missing.append("policies:" + ",".join(missing_policies))
         if not found("operations", "weekly_hours"):
             missing.append("operations.weekly_hours")
-        if not found("staff", "name"):
+        roster = [dict(id=i, full_name=row["selected"]) for i, row in enumerate(facts)
+                  if row["area"] == "staff" and row["field"] == "name" and row["selected"]]
+        if not roster:
             missing.append("staff.name")
+        elif len(match_photos(roster, self.staff_photos)[0]) < len(roster):
+            missing.append("staff.photos")
         return missing
 
     def finish(self, target, candidates, status):

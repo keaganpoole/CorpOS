@@ -190,13 +190,16 @@ def http_workflow(cur, scalar, rep, connect):
         with tenant_scope(tenant):
             response=client.post(BASE+"receptionists_prepare",json={"revision":revision,"confirm":True,"design":DESIGN})
             assert response.status_code==200,response.text[:300]
+            cur.execute("select row_to_json(h) from hired_receptionists h where business_id=1")
+            raw.rows["hired_receptionists"] = [row[0] for row in cur.fetchall()]
             status=client.post(BASE+"receptionists_status",json={"revision":revision})
             assert status.status_code==200,status.text[:300]
             result=status.json()
             assert result["stage"]=="done",result
+            assert result["presentation_ready"],result
             assert result["receptionists"]["custom"]["voice_id"]=="voice-api"
             response=client.post(BASE+"receptionists_prepare",json={"revision":revision,"confirm":True})
-            assert response.json()["stage"]=="done"
+            assert response.json()["presentation_ready"]
         assert design.call_count==portraits.call_count==saved.call_count==refresh.call_count==1
         assert not scalar("select payload::text like %s from nodemere_private.demo_receptionists",("%Maya Reed%",))
         assert scalar("select count(*) from hired_receptionists where business_id=1 and is_active")==2

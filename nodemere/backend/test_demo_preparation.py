@@ -234,6 +234,7 @@ def test_service_variant_repeating_its_name_is_shown_once():
              field="price", value="$40"),
         dict(area="services", entity="Gua Sha (eye area)", variant="Gua Sha (eye area)",
              field="duration", value="15 min"),
+        dict(area="staff", entity="Sam Hall", field="services", value="Haircut, Gua Sha (eye area)", confirmed=True),
     ])
     catalog = build_catalog(report, review)
     names = [s["name"] for s in catalog["services"]]

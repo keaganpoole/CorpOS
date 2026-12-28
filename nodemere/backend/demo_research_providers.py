@@ -160,12 +160,15 @@ policies, are target-scoped unless the quote or page gives evidence they apply t
 other locations or a different branch. This does not establish single-location status.
 Generic pages without an exact branch anchor remain uncertain unless the target is
 confirmed single-location. Never infer a regular staff shift from an appointment slot.
-Keep every distinct service, category, option, price tier, duration and public staff
+Keep every distinct bookable service, option, price tier, duration and public staff
 name. Preserve exact wording of fixed, starting, range, free, quote and unavailable
 pricing. If there are stylist tiers, use matching explicit variant labels.
 Distinguish services actually offered for booking from incidental mentions, included
 steps, amenities and offers described in historical news. Do not turn navigation
-categories into priced services. Do not treat old announcements as current policies.
+categories into priced services. A category is an attribute of an actual service.
+Never create a variant that repeats its service name. For exterior contractors,
+separate actual project types from products, materials and gallery descriptions.
+Do not treat old announcements as current policies.
 Use the weekday as entity for weekly hours. Use the published question as entity
 for FAQ answers. Extract explicit facts instead of inventing answers. For operations
 separate business, staff, inbound, outbound and escalation schedules. For policies

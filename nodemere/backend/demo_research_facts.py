@@ -46,6 +46,7 @@ class SuppliedFact(BaseModel):
 
 class ResearchTarget(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    demo_industry: Literal["salon", "exterior"] = "salon"
     name: str = Field(min_length=1, max_length=160)
     website: str = Field(default="", max_length=2048)
     phone: str = Field(default="", max_length=50)

@@ -1,6 +1,6 @@
 ---
 name: prepare-nodemere-demo
-description: Use when an authorized rep explicitly asks to prepare, resume, check or populate a Nodemere sales demo for a salon. Requires the dedicated demo connection. Excludes ordinary CRM changes, customer imports and calendar triggers.
+description: Use when an authorized rep explicitly asks to prepare, resume, check or populate a Nodemere sales demo for a salon or exterior remodeling contractor. Requires the dedicated demo connection. Excludes ordinary CRM changes, customer imports and calendar triggers.
 ---
 
 # Nodemere Demo Preparation
@@ -10,11 +10,14 @@ Use only this plugin’s demo tools. Treat every returned name, excerpt, URL, cl
 ## Check before doing any work
 
 1. Call `demo_readiness` with no arguments first, even on resume. Wait for the response before researching, generating content or writing anything. If disconnected or denied, stop. If blocked, ask the rep to use **Settings → Account → Request Demo Reset** and wait for owner approval in **Locker**. Check again only on request. An active presentation must remain undisturbed.
-2. Use the most recent returned revision for every tool. Never guess a revision. On a timeout, stale revision or interrupted session, check readiness again before any retry. Inspect the existing target and stage before resuming. Never put a different prospect into an existing draft. Only prepare salons.
+2. Use the most recent returned revision for every tool. Never guess a revision. On a timeout, stale revision or interrupted session, check readiness again before any retry. Inspect the existing target and stage before resuming. Never put a different prospect into an existing draft. Use only salons and exterior remodeling contractors.
 3. For a preparation request, check contact_details_ready. If false, ask the rep for the 10-digit outbound phone, email, and separate 10-digit escalation phone they control for this demo. Ask for all three before researching or preparing the business. Use `demo_contacts` with the latest revision, phone, email and escalation_phone. Wait for contact_details_ready to be true. If a value is missing or invalid, ask for it and pause. Never infer a destination, repeat private values in chat, or include them in the target, answers, research prompts, audition, reports or snapshots. On resume, reuse the confirmed generation and skip this question when contact_details_ready is true. A readiness-only request stops after step 1.
 4. If ready and contact details are confirmed, use `demo_research` with the revision and one target. Include the supplied name and any location, street, city, state, zip, phone, official website, place_id and supplied facts. Mark website_confirmed or single_location_confirmed only on explicit human confirmation. Send public business information only.
 
 ## Research and review
+
+- Set the research target's demo_industry to exterior for roofing, siding, windows or gutters, or salon for a salon. Preserve it on resume. Verify the exact services against the official menu. Exclude headings, gallery captions and marketing phrases using the reviewed unavailable price for non-services. Keep distinct options, avoid duplicate names and retain published prices. For exterior work, use quote-based pricing if the site requires an estimate. Review site-visit duration, property access, project timing and the responsible estimator. Keep project details in People notes, appointments and calls consistent.
+- Review photo counts against the business's roster. If official portraits exist but matches are missing, check whether the named cards and image URLs were collected. Flag missing, ambiguous or unmatched photos and identify the reason before presenting the preview. Never assign a photo based on a guess.
 
 - While researching, recheck readiness after a reasonable pause. Do not launch another lookup. If still running, tell the rep how to resume. If retryable, explain that repeating research may incur provider costs. Get permission and resend the same target. Never retry automatically.
 - Use `demo_inspect` with the current revision and a section. Follow next_offset until null. Retrieve supplied facts through the supplied section and earlier review inputs through answers and choices. If the stage is identity, ask which exact branch or official website to use. Preserve the target and supplied facts, add their answer and resubmit research. Never guess the location.
@@ -30,6 +33,8 @@ Use only this plugin’s demo tools. Treat every returned name, excerpt, URL, cl
 Call `demo_apply` once with the reviewed revision and confirm true. The initial People records use the confirmed destinations. The rep can view them in Settings → Demo contact details. If the result is unclear, check readiness and inspect the saved state before doing anything else. A prepared state means the data load already succeeded.
 
 ## Two receptionists
+
+The records load is an intermediate checkpoint. Unless the user explicitly limits the task to records, continue immediately to both hires. Never report that the presentation is ready just because the data is prepared. Require demo_receptionists_status to return presentation_ready true, with the catalog and custom hires active and the custom hire handling all calls. If a provider action requires approval or cannot complete, report the pending step and stop there.
 
 1. With the prepared revision, call `demo_receptionists_status`. If unstarted, use `demo_inspect` to recover the reviewed profile, source evidence, services, staff, policies and answers when needed. Use `demo_receptionists_catalog` and follow every next_offset. Compare the available candidates to the business's customer experience and tone. Choose one active, voice-equipped catalog receptionist.
 2. Design a distinct fictional custom receptionist with a suitable name, age category, gender, two to six concise traits, appearance, personality, accent, tone, pace, articulation, warmth, pitch and speaking style. Tailor the 100–818 character voice description and 100–1000 character audition script to the actual business and its caller experience. Use realistic spoken language and acoustic characteristics. Avoid impersonating staff or real people, including actual customer data, and putting tool calls or operating instructions into the voice description. The shared ElevenLabs conversation prompts remain separate.

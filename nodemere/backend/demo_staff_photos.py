@@ -12,7 +12,7 @@ from .upload_validation import normalize_avatar
 
 MAX_CANDIDATES = 120
 HEADINGS = "h1,h2,h3,h4,h5,h6"
-TEAM = re.compile(r"team|staff|stylist|artist|our people|meet our", re.I)
+TEAM = re.compile(r"team|staff|stylist|artist|our people|meet our|crew|leadership|employees", re.I)
 
 
 def key(name):
@@ -39,12 +39,19 @@ def candidates(page):
             continue
         profile = heading.name == "h1" and single_heading
         for card in heading.parents:
-            if card.name in ("html", "body", "main") or len(card.select(HEADINGS)) != 1:
+            if card.name in ("html", "body", "main"):
                 break
             images = card.select("img")
             if not images:
                 continue
             label = " ".join(card.get("class", []))
+            # A profile may include a job-title heading, decorative icons or
+            # multiple image sizes. An exact alt match is stronger than layout.
+            exact = [img for img in images if key(img.get("alt", "")) == key(name)]
+            if exact:
+                images = exact
+            elif len(card.select(HEADINGS)) != 1:
+                break
             if not team_page and not TEAM.search(label) and not (profile and len(images) == 1
                     and key(images[0].get("alt", "")) == key(name)):
                 break
@@ -55,7 +62,10 @@ def candidates(page):
             urls = set()
             for image in images:
                 src = next((image.get(attr) for attr in ("data-src", "data-lazy-src", "data-original", "src")
-                            if image.get(attr)), "")
+                            if image.get(attr) and not image[attr].startswith("data:")), "")
+                if not src:
+                    srcset = image.get("data-srcset") or image.get("srcset") or ""
+                    src = srcset.split(",")[0].strip().split(" ")[0]
                 if not src or src.startswith("data:"):
                     continue
                 try:
@@ -65,7 +75,7 @@ def candidates(page):
                 except SourceError:
                     continue
             yield dict(name=name, source_page=page.url, observed_at=page.observed_at,
-                       image_url=next(iter(urls)) if len(urls) == 1 and len(images) == 1 else None)
+                       image_url=next(iter(urls)) if len(urls) == 1 and (exact or len(images) == 1) else None)
             break
 
 
@@ -136,7 +146,10 @@ def review_photos(report, catalog=None):
     except SourceError:
         evidence = []
     selected, counts = match(catalog["staff"], evidence)
-    return {**counts, "matches": selected}
+    staff_names = {key(row["full_name"]) for row in catalog["staff"]}
+    return {**counts, "matches": selected, "candidates": len(evidence),
+            "usable_urls": sum(bool(item.get("image_url")) for item in evidence),
+            "roster_name_matches": len(staff_names & {key(item["name"]) for item in evidence})}
 
 
 def apply_photos(db, tenant, catalog):

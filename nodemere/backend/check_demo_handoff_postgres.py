@@ -5,6 +5,108 @@ from .check_demo_postgres import run
 from .check_preparation_postgres import extend
 
 
+def prepare_exterior(root, cur, scalar, connect, first, workspace):
+    """Use the API, encryption and actual loader, with synthetic public-source results."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    import json
+    import os
+    import secrets
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from psycopg2.extras import Json
+    from .authorization import Tenant, tenant_scope
+    from .demo_preparation import build_router
+    from .demo_research_facts import Evidence, SuppliedFact
+    from .envelope import b64
+    from .protected_data import ProtectedClient
+    from .test_phase1_security import FakeDatabase
+
+    cur.execute("alter table staff add column phone text,add column escalations boolean,add column acknowledgements jsonb")
+    cur.execute("alter table appointments add column custom_fields jsonb")
+    cur.execute("alter table businesses alter column industry type jsonb using to_jsonb(industry)")
+    for name in ('2026_12_24_demo_outbound_destination','2026_12_25_demo_contact_details',
+                 '2026_12_25_demo_contact_argument','2026_12_25_demo_preparation_contacts'):
+        cur.execute((root/'sql'/(name+'.sql')).read_text())
+    cur.execute((root/'supabase/migrations/20261226183411_exterior_demo_template.sql').read_text())
+    target = dict(name="North Ridge Exteriors", website="https://contractor.example", demo_industry="exterior")
+    evidence = Evidence()
+    def fact(area, field, value, entity=""):
+        evidence.add(SuppliedFact(area=area, field=field, value=value, entity=entity),
+                     dict(origin="researched", url=target["website"], quote=value))
+    fact("identity","name",target["name"])
+    fact("identity","website",target["website"])
+    fact("identity","timezone","America/New_York")
+    fact("operations","weekly_hours","09:00-17:00","Mon-Sat")
+    fact("operations","weekly_hours","Closed","Sunday")
+    for service in ("Roof inspection","Siding estimate","Window replacement consultation"):
+        fact("services","name",service,service)
+        fact("services","duration","60 minutes",service)
+        fact("services","price","Quote on request",service)
+    fact("staff","name","Alex Reed","Alex Reed")
+    fact("staff","role","Project Manager","Alex Reed")
+    fact("staff","working_hours","Mon-Sat 09:00-17:00","Alex Reed")
+    report = dict(target=target, facts=evidence.result(), status="partial", questions=[],
+                  coverage={"limitations":[]}, provider_usage={})
+
+    class Database(FakeDatabase):
+        def rpc(self, name, args):
+            if name == "nodemere_provision_data_key":
+                key = dict(args["candidate"], active=True)
+                self.rows["business_data_keys"].append(key)
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data=key))
+            fields = ("actor_id","workspace","epoch","op","token","sealed","plan") if name == "nodemere_prepare_demo" else (
+                "actor_id","workspace","epoch","token","sealed")
+            assert name in ("nodemere_prepare_demo","nodemere_set_demo_contacts")
+            def execute():
+                values = [Json(args[k]) if k in ("sealed","plan") and args.get(k) else args.get(k) for k in fields]
+                with connect() as db, db.cursor() as cursor:
+                    cursor.execute("set role service_role")
+                    cursor.execute("select "+name+"("+",".join(["%s"]*len(fields))+")", values)
+                    return SimpleNamespace(data=cursor.fetchone()[0])
+            return SimpleNamespace(execute=execute)
+    raw = Database()
+    raw.rows.update(business_data_keys=[],demo_resets=[],businesses=[
+        dict(id=workspace,user_id=first,is_demo=True,demo_generation=1,demo_state="preparing")])
+    store = ProtectedClient(raw)
+    app = FastAPI()
+    app.include_router(build_router(store))
+    client = TestClient(app)
+    def post(op, previous=None, **body):
+        if previous:
+            body["revision"] = previous["revision"]
+        response = client.post("/api/demo/preparation/"+op, json=body)
+        assert response.status_code == 200, response.text[:300]
+        return response.json()
+
+    with patch.dict(os.environ, NODEMERE_KEK_RING=json.dumps({"test":b64(secrets.token_bytes(32))}),
+                    NODEMERE_ACTIVE_KEK="test"), patch("backend.demo_preparation.ResearchEngine") as engine, \
+         patch("backend.demo_preparation.refresh_knowledge",return_value="stub"), \
+         tenant_scope(Tenant(first,workspace,first,is_demo=True,demo_generation=1)):
+        engine.return_value.research.return_value = report
+        ready = post("readiness")
+        post("contacts",ready,phone="2075550123",email="rep@example.org",escalation_phone="2075550199")
+        post("research",ready,target=target)
+        review = post("readiness")
+        assert review["stage"] == "review"
+        mini = post("mini-preview",review,review={"allow_fiction":True})
+        assert mini["template"] == "exterior-v1" and len(mini["samples"]) == 2
+        assert "custom_site" in mini["samples"][0]["custom_fields"]
+        assert "rep@example.org" not in str(mini)
+        preview = post("preview",review,review={"allow_fiction":True})
+        assert preview["totals"]["services"] == 3 and preview["escalation_contact"] == "Alex Reed"
+        applied = post("apply",preview,confirm=True)
+        assert applied["stage"] == "prepared" and not applied["presentation_ready"]
+        assert applied["summary"]["counts"]["people"] == 200
+        assert applied["summary"]["counts"]["call_logs"] == 400
+        assert scalar("select count(*) from people where business_id=%s and notes like 'ndmenc:v1:%%'",(workspace,)) == 200
+        assert scalar("select count(*) from appointments where business_id=%s",(workspace,)) == 200
+        assert scalar("select count(*) from call_logs where business_id=%s and appointment_id is not null",(workspace,)) == 200
+        assert scalar("select count(*) from staff where business_id=%s and escalations",(workspace,)) == 1
+        assert scalar("select industry->>'industry' from businesses where id=%s",(workspace,)) == "Construction & Remodeling"
+        print("PASS: exterior readiness, review, mini preview, encrypted application and linked records")
+
+
 def exercise(cur, scalar, rejected, act, owner, rep, viewer, connect):
     root = Path(__file__).parents[1]
     extend(cur)
@@ -63,21 +165,10 @@ def exercise(cur, scalar, rejected, act, owner, rep, viewer, connect):
     assert not scalar("select nodemere_claim_demo(1)")
     assert scalar('select nodemere_prepare_demo(%s,%s,1,\'check\')', (first,a))['stage'] == 'ready'
     assert scalar('select nodemere_prepare_demo(%s,%s,1,\'check\')', (second,b))['stage'] == 'ready'
-    revision = scalar("select revision from nodemere_private.demo_preparations where business_id=%s", (a,))
-    assert scalar("select nodemere_prepare_demo(%s,%s,1,'start',%s,'{\"_nodemere_envelope\":{}}')",
-                  (first,a,revision))['stage'] == 'researching'
+    prepare_exterior(root, cur, scalar, connect, first, a)
     assert scalar("select demo_state from businesses where id=%s", (b,)) == 'ready'
-    cur.execute("update businesses set demo_state='active' where id=%s", (a,))
-    cur.execute("update nodemere_private.demo_preparations set stage='prepared' where business_id=%s", (a,))
-    cur.execute("insert into people(business_id,user_id,encryption_record_id,notes) values(%s,%s,gen_random_uuid(),'ndmenc:v1:sample') returning id", (a,first))
-    person = cur.fetchone()[0]
-    appointment = str(uuid4())
-    cur.execute("insert into appointments(id,business_id,user_id,person_id) values(%s,%s,%s,%s)", (appointment,a,first,person))
-    cur.execute("insert into call_logs(business_id,user_id,demo_generation,appointment_id,person_id,status) values(%s,%s,1,%s,%s,'completed')", (a,first,appointment,person))
-    cur.execute("insert into staff(business_id,full_name) values(%s,'ndmenc:v1:sample')", (a,))
-    cur.execute("insert into services(business_id,user_id,name) values(%s,%s,'Repair')", (a,first))
+    person = scalar("select min(id) from people where business_id=%s", (a,))
     cur.execute("insert into hired_receptionists(id,business_id,user_id) values(99,%s,%s)", (a,first))
-    cur.execute("insert into people_schema(business_id,field_key) values(%s,'vehicle')", (a,))
     def snapshot():
         return [scalar(f"select jsonb_agg(to_jsonb(t)-'user_id' order by to_jsonb(t)) from {table} t where business_id=%s", (a,))
                 for table in ('people','appointments','call_logs','staff','services','hired_receptionists','people_schema')]
@@ -115,7 +206,8 @@ def exercise(cur, scalar, rejected, act, owner, rep, viewer, connect):
     assert scalar("select active_membership_count from nodemere_workforce_session(%s)",(first,)) == 0
     assert scalar("select account_status='closed' and closed_at is not null from users where id=%s",(first,))
     for table in ('people','appointments','call_logs','services','hired_receptionists'):
-        assert scalar(f"select user_id from {table} where business_id=%s",(a,)) == customer
+        assert scalar(f"select bool_and(user_id is not distinct from %s::uuid) from {table} where business_id=%s",
+                      (customer,a)), table
     print('PASS: two prospect demos, legacy isolation, verified ownership, rollback, replay and record preservation')
 
 

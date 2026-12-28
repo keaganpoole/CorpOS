@@ -1,4 +1,4 @@
-"""Translate Phase 2 evidence into a reviewable salon catalog. No database access."""
+"""Translate reviewed evidence into a business catalog without database access."""
 from collections import defaultdict
 from datetime import date
 import re
@@ -121,6 +121,7 @@ def selected_facts(facts, review):
 
 
 def build_catalog(report, review, previous_fiction=()):
+    exterior = report.get("target", {}).get("demo_industry") == "exterior"
     evidence = selected_facts(report["facts"], review)
     fictional, issues, warnings, defaults = [], [], [], []
     # A subsequent preview can repeat an answer. Retain its original fictional
@@ -152,14 +153,16 @@ def build_catalog(report, review, previous_fiction=()):
 
     identity = {r["field"]: r["value"] for r in area("identity")}
     if not identity.get("name"):
-        raise ValueError("Confirm the salon name.")
+        raise ValueError("Confirm the business name.")
     profile = {k: identity[k] for k in ("name", "phone", "email", "city", "state", "zip", "website") if k in identity}
     profile["name"] = display(profile["name"], lowercase=True)
     for field in ("city", "state"):
         if field in profile:
             profile[field] = display(profile[field], state=field == "state", lowercase=True)
     profile.update(address=display(identity.get("street"), lowercase=True),
-                   industry=dict(industry="Beauty & Wellness", sub_industry=identity.get("subindustry") or identity.get("industry") or "Salon",
+                   industry=dict(industry="Construction & Remodeling" if exterior else "Beauty & Wellness",
+                                 sub_industry=("Exterior Remodeling" if exterior else
+                                               identity.get("subindustry") or identity.get("industry") or "Salon"),
                                  appointment_settings={}),
                    business_timezone=identity.get("timezone") or fallback("timezone", "America/New_York", "identity", "timezone"),
                    about_us=text("about"), policies=text("policies"), faq=text("faqs"))
@@ -195,7 +198,7 @@ def build_catalog(report, review, previous_fiction=()):
             hours[day] = window(fallback(f"{day} hours", "Closed" if day == "Sunday" else "09:00-18:00",
                                          "operations", "weekly_hours", day))
     if not any(h["enabled"] for h in hours.values()):
-        raise ValueError("The salon needs at least one open day.")
+        raise ValueError("The business needs at least one open day.")
     profile["business_hours"] = business_hours(hours, channels)
 
     def grouped(key):
@@ -208,6 +211,8 @@ def build_catalog(report, review, previous_fiction=()):
         return groups
 
     catalog = grouped("services")
+    if exterior and not catalog:
+        raise ValueError("Confirm at least one exterior service the business offers.")
     if not catalog:
         for name, price, minutes in (("Haircut", "$55", 45), ("Blowout", "$40", 30), ("Highlights", "$135+", 90)):
             catalog[folded(name), ""] = dict(entity=name, variant="",
@@ -215,6 +220,7 @@ def build_catalog(report, review, previous_fiction=()):
                 price=fallback(name + " price", price, "services", "price", name),
                 duration=fallback(name + " duration", f"{minutes} min", "services", "duration", name))
     services, durations = [], {}
+    labels = set()
     variants = {key for key, v in catalog if v}
     for (key, variant), item in catalog.items():
         if not variant and key in variants and not item.get("price"):
@@ -225,15 +231,19 @@ def build_catalog(report, review, previous_fiction=()):
         # original evidence key for review, but show the label only once.
         suffix = display(row["variant"], lowercase=True) if variant else ""
         label = f"{name} ({suffix})" if suffix and folded(suffix) != folded(name) else name
-        price = price_value(row.get("price") or fallback(label + " price", "$55", "services", "price", row["entity"]))
+        price = price_value(row.get("price") or fallback(label + " price", "quote" if exterior else "$55",
+                                                         "services", "price", row["entity"]))
         kind = price["kind"]
         if kind == "unavailable":
             warnings.append(f"Excluded unavailable service: {label}")
             continue
+        if folded(label) in labels:
+            raise ValueError(f"Resolve the repeated service name: {label}.")
+        labels.add(folded(label))
         if kind == "unspecified" or price["currency"] not in (None, "USD", "$"):
             raise ValueError(f"Resolve the USD price for {label} or specify quote.")
         minutes = duration_value(row.get("duration", ""))["minutes"] or fallback(
-            label + " duration", 45, "services", "duration", row["entity"])
+            label + " duration", 60 if exterior else 45, "services", "duration", row["entity"])
         if not 1 <= minutes <= 1440:
             raise ValueError(f"Check the duration for {label}.")
         service_id = str(uuid4())
@@ -247,7 +257,7 @@ def build_catalog(report, review, previous_fiction=()):
 
     team = grouped("staff")
     if not team:
-        for name in ("June Reed", "Emery Lane", "Ari Watts"):
+        for name in (("June Reed",) if exterior else ("June Reed", "Emery Lane", "Ari Watts")):
             team[folded(name), ""] = dict(entity=name, name=fallback("staff " + name, name, "staff", "name", name))
     staff, offerings = [], []
     for row in team.values():
@@ -258,7 +268,8 @@ def build_catalog(report, review, previous_fiction=()):
             name = row["entity"]
         parts = name.split(maxsplit=1)
         shifts = staff_hours(name, row.get("working_hours", ""))
-        role = display_role(row.get("role")) or fallback(name + " role", "Stylist", "staff", "role", name)
+        role = display_role(row.get("role")) or fallback(
+            name + " role", "Project Manager" if exterior else "Stylist", "staff", "role", name)
         member = dict(id=str(uuid4()), full_name=name, first_name=parts[0], last_name=parts[1] if len(parts) > 1 else "",
                       role=role, staff_type="team_member", is_active=True, working_hours=shifts,
                       escalation_hours=staff_hours(name, row.get("escalation_hours", "")),
@@ -281,7 +292,11 @@ def build_catalog(report, review, previous_fiction=()):
         if offered - matched:
             raise ValueError(f"Match {name}'s service assignments to exact menu names.")
     if not offerings:
-        raise ValueError("Provide at least one bookable stylist and service.")
+        raise ValueError("Provide at least one bookable team member and service.")
+    assigned = {item["service_id"] for item in offerings}
+    unassigned = [s["name"] for s in services if s["id"] not in assigned]
+    if unassigned:
+        raise ValueError("Assign a provider for: " + ", ".join(unassigned[:10]))
     if issues:
         raise ValueError("Ask about missing details, then authorize fictional gaps only if unknown: " + ", ".join(issues[:12]))
     owner = assign_escalations(staff)
@@ -289,7 +304,8 @@ def build_catalog(report, review, previous_fiction=()):
         warnings.append("Choose one available escalation contact by supplying their staff escalation hours.")
     fictional.extend(f'{r["area"]} {r["entity"]} {r["field"]}' for r in evidence if "fictional" in r["origins"])
     preset_fields = ["industry", *(k + "_hours" for k, v in channels.items() if not v)]
-    return dict(profile=profile, staff=staff, services=services, offerings=offerings, closed_dates=closed,
+    return dict(template="exterior-v1" if exterior else "salon-v3",
+                profile=profile, staff=staff, services=services, offerings=offerings, closed_dates=closed,
                 escalation_contact=owner["full_name"] if owner else None,
                 preset_fields=preset_fields, defaults=defaults,
                 evidence=evidence, fictional_fields=fictional, warnings=warnings)

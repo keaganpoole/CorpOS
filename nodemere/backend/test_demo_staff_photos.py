@@ -36,6 +36,21 @@ def test_cards_lazy_profile_and_shared_photos():
     assert not photos.review_photos(report, catalog)["matches"]
 
 
+def test_team_card_with_separate_job_heading_and_lazy_portrait():
+    evidence = list(photos.candidates(page("""
+        <article class="crew-card">
+          <h2>River Jones</h2><h3>Project Manager</h3>
+          <img alt="River Jones" src="data:image/gif;base64,AA" data-srcset="/river.jpg 1x, /river-2x.jpg 2x">
+          <img alt="Company logo" src="/logo.png">
+        </article>
+    """, "crew")))
+    assert len(evidence) == 1 and evidence[0]["image_url"] == "https://salon.example/river.jpg"
+    report = {"coverage": {"staff_photos": evidence}}
+    catalog = {"profile": {"website": "https://salon.example"}, "staff": [dict(id="1", full_name="River Jones")]}
+    result = photos.review_photos(report, catalog)
+    assert result["usable_urls"] == result["roster_name_matches"] == result["matched"] == 1
+
+
 def test_download_redirect_and_invalid_raster():
     evidence = dict(source_page="https://salon.example/team", image_url="https://salon.example/ana.png")
     web = PublicWeb(lambda url: (302, {"location": "https://other.example/a.png"}, ""))

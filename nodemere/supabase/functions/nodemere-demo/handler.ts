@@ -21,6 +21,7 @@ const fact = z.strictObject({
   confirmed: z.boolean().optional(),
 })
 const target = z.strictObject({
+  demo_industry: z.enum(['salon', 'exterior']).optional(),
   name: value.max(160),
   website: z.string().max(2048).optional(),
   phone: z.string().max(50).optional(),
@@ -70,7 +71,7 @@ const tools = [
   ],
   [
     'research',
-    'Research one salon after readiness and private contact confirmation. Starts paid public-source research. Never retry or change a location silently.',
+    'Research one salon or exterior contractor. Set demo_industry to exterior for roofing, siding or windows. Starts paid research. Never retry or change a location silently.',
     z.strictObject({ revision, target, listing_only: z.boolean().optional() }),
   ],
   [
@@ -100,12 +101,12 @@ const tools = [
   ],
   [
     'apply',
-    'Load the reviewed salon and linked fictional history into the reset demo only. Requires explicit human confirmation of this preview.',
+    'Load the approved preview and linked history once. This is only the records step. Continue with demo_receptionists_status and both hires before reporting presentation readiness.',
     z.strictObject({ revision, confirm: z.literal(true) }),
   ],
   [
     'receptionists_catalog',
-    'Read active catalog receptionists after the salon is populated. Page through all results before choosing.',
+    'Read active catalog receptionists after the demo is populated. Page through all results before choosing.',
     z.strictObject({ revision, offset: z.int().nonnegative().optional() }),
   ],
   [
@@ -115,7 +116,7 @@ const tools = [
   ],
   [
     'receptionists_prepare',
-    'Design and hire the reviewed salon’s two receptionists. Resume with only revision and confirm after a failure.',
+    'Design and hire the reviewed business’s two receptionists. Verify presentation_ready via demo_receptionists_status. Resume with only revision and confirm after a failure.',
     z.strictObject({
       revision,
       confirm: z.literal(true),
@@ -164,7 +165,7 @@ export async function handle(request: Request, send: typeof fetch = fetch) {
   }
   if (!['POST', 'GET'].includes(request.method)) return new Response(null, { status: 405 })
   const handler = createMcpHandler(() => {
-    const server = new McpServer({ name: 'nodemere-demo', version: '0.2.3' })
+    const server = new McpServer({ name: 'nodemere-demo', version: '0.3.0' })
     for (const [op, description, inputSchema] of tools) {
       server.registerTool('demo_' + op, {
         description,

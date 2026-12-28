@@ -71,6 +71,29 @@ def public_status(job):
             "failure": job.get("failure"), "receptionists": job.get("result")}
 
 
+def verified_status(store, user, job):
+    """A provider checkpoint alone cannot establish current presentation readiness."""
+    result = public_status(job)
+    result["presentation_ready"] = False
+    if job["stage"] != "done":
+        return result
+    hires = job.get("result") or {}
+    catalog = (hires.get("catalog") or {}).get("id")
+    custom = (hires.get("custom") or {}).get("id")
+    if not catalog or not custom or catalog == custom or hires.get("default_id") != custom:
+        return result
+    rows = (store.table("hired_receptionists").select("id,direction,elevenlabs_voice_id,avatar")
+            .eq("business_id", user.business_id).eq("user_id", user.owner_id)
+            .eq("is_active", True).limit(3).execute().data or [])
+    active = {str(row["id"]): row for row in rows}
+    result["presentation_ready"] = (len(rows) == 2 and set(active) == {str(catalog), str(custom)}
+        and all(row.get("elevenlabs_voice_id") and row.get("avatar") for row in rows)
+        and active[str(custom)].get("direction") == "all" and active[str(catalog)].get("direction") == "none")
+    if not result["presentation_ready"]:
+        result["failure"] = "Check both hires and the custom receptionist's call assignment."
+    return result
+
+
 def expired_restart(store, user, draft, job):
     """A paid new audition is allowed only when the old ticket is unusable and no voice was saved."""
     from .main import elevenlabs_api_key
@@ -247,7 +270,7 @@ def build_router(store):
     def status(command: Cursor):
         user, draft = access(command)
         try:
-            return public_status(rpc(store, user, draft, "read"))
+            return verified_status(store, user, rpc(store, user, draft, "read"))
         except PreparationStopped:
             raise HTTPException(409, "Receptionist preparation is unavailable.") from None
 
@@ -266,7 +289,7 @@ def build_router(store):
             if command.restart_expired:
                 job = expired_restart(store, user, draft, job)
             if job["stage"] == "done" or job["busy"]:
-                return public_status(job)
+                return verified_status(store, user, job)
             claimed = rpc(store, user, draft, "claim")
             tasks.add_task(work, store, user, draft, claimed)
             return public_status(claimed)
