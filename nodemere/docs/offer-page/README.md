@@ -20,6 +20,28 @@ These local snapshots preserve the editable page and its styles. The working pag
 | [Devin C · Layered portrait 1.0.12](screenshots/1.0.12.png) | Panorama preview only, 904 × 518. A tilted, white-framed portrait overlaps the note. |
 | [Devin portrait 1.0.13](screenshots/1.0.13.png) | Panorama preview only, 904 × 518. First alternate portrait in the 88 px circle. |
 | [Devin portrait 1.0.14](screenshots/1.0.14.png) | Panorama preview only, 904 × 518. Revised portrait with the arms moved inward, cropped at 1.43× with a 60% 12% transform origin. |
+| [Playbook screenshot 1.0.15](screenshots/1.0.15.png) | Superseded Playbook concept. 1920 x 1080. |
+| [Dialogue screenshot 1.0.16](screenshots/1.0.16.png) | Superseded Dialogue concept. 1920 x 1080. |
+| [Toolkit screenshot 1.0.17](screenshots/1.0.17.png) | Superseded Toolkit concept. 1920 x 1080. |
+| [Duet A screenshot 1.0.18](screenshots/1.0.18.png) | Superseded Duet A copy experiment. 1920 x 1080. |
+| [Duet B screenshot 1.0.19](screenshots/1.0.19.png) | Superseded Duet B copy experiment. 1920 x 1080. |
+| [Duet C screenshot 1.0.20](screenshots/1.0.20.png) | Superseded Duet C copy experiment. 1920 x 1080. |
+| [Duet A screenshot 1.0.21](screenshots/1.0.21.png) | Original Duet copy and lead example, with approved personalized presentation copy in a fourth feature. 1920 x 1080. |
+| [Duet B screenshot 1.0.22](screenshots/1.0.22.png) | Original Duet copy and lead example, with approved personalized presentation copy in Devin's existing feature. 1920 x 1080. |
+| [Duet C screenshot 1.0.23](screenshots/1.0.23.png) | Original Duet copy and lead example, with approved personalized presentation copy in a separate callout. 1920 x 1080. |
+| [Duet A screenshot 1.0.24](screenshots/1.0.24.png) | Hyper-Personalized Product Demos as a standalone fourth feature with approved revised wording. |
+| [Duet B screenshot 1.0.25](screenshots/1.0.25.png) | Same standalone feature separated by a subtle divider. |
+| [Duet C screenshot 1.0.26](screenshots/1.0.26.png) | Same standalone feature within a subtle callout. |
+
+| [Market A screenshot 1.0.27](screenshots/1.0.27.png) | Market Opportunity cards above Commission Breakdown; right-hand Duet A lead intelligence preserved. 1920 x 1080. |
+| [Market B screenshot 1.0.28](screenshots/1.0.28.png) | Market Opportunity cards below the compensation conditions. 1920 x 1080. |
+| [Market C screenshot 1.0.29](screenshots/1.0.29.png) | Full-width market strip above both Duet columns; compact spacing to fit. 1920 x 1080. |
+
+| [Market A screenshot 1.0.30](screenshots/1.0.30.png) | Approved opportunity introduction and earnings illustration above the market layout. 1920 x 1080. |
+| [Market B screenshot 1.0.31](screenshots/1.0.31.png) | Approved opportunity introduction and earnings illustration above the market layout. 1920 x 1080. |
+| [Market C screenshot 1.0.32](screenshots/1.0.32.png) | Approved opportunity introduction and earnings illustration above the market layout. 1920 x 1080. |
+
+| [Market E screenshot 1.0.33](screenshots/1.0.33.png) | Approved graphite recruitment offer, refined Ultra and Pro labels, final earnings copy and illustrative 4.1 Google rating. |
 
 ## Saving and restoring
 

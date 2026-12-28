@@ -23,7 +23,7 @@ const dollarsAndCents = new Intl.NumberFormat('en-US', {
 const money = (value) => (Number.isInteger(value) ? dollars : dollarsAndCents).format(value);
 
 const rates = [
-  { label: 'Initial prepaid subscription', value: `${initialRate}%` },
+  { label: 'Initial subscription', value: `${initialRate}%` },
   { label: 'First-year renewals', value: `${renewalRate}%` },
 ];
 
@@ -40,7 +40,7 @@ const terms = [
 const discountLabel = ({ discount }) => discount ? `${discount}% off` : 'Full price';
 const renewalLabel = ({ renewals }) => renewals.length === 0 ? 'No first-year renewal'
   : `Renews in month${renewals.length > 1 ? 's' : ''} ${renewals.join(', ')}`;
-const assumption = 'Assumes every renewal is collected at the same price and term.';
+const assumption = 'First-year earnings assume every renewal is collected at the same price and term.';
 const eligibility = 'Only renewals collected before the first anniversary of the customer’s first paid subscription qualify. Renewing never extends that period.';
 const exclusions = 'Setup fees and overages earn no commission. Upgrades, added seats and new products follow separate expansion rules.';
 
@@ -63,14 +63,13 @@ function payoutFor(monthly, { months, discount, renewals }) {
 }
 
 function CommissionExample({ monthly, term }) {
-  const { prepaid, total, formula } = payoutFor(monthly, term);
+  const { total, formula } = payoutFor(monthly, term);
   return (
     <td>
       <div className="offer-mobile-term" aria-hidden="true"><TermLabel term={term} /></div>
       <div className="offer-payout">
         <strong>{money(total)}</strong>
         <span>{formula}</span>
-        <small>{money(prepaid)} prepaid per term</small>
       </div>
     </td>
   );
@@ -78,7 +77,7 @@ function CommissionExample({ monthly, term }) {
 
 function PlanTable() {
   return (
-    <table className="offer-table" aria-label="Maximum first-year commission by product and contract term">
+    <table className="offer-table" aria-label="Commission Breakdown by product and contract term">
       <thead>
         <tr>
           <th scope="col">Plan<small>List price</small></th>
@@ -106,7 +105,7 @@ function PlanConditions() {
     <footer className="offer-conditions">
       <section>
         <h3>Commission-only role</h3>
-        <p>Follow up on company leads, close prepaid contracts for 3, 6 or 12 months, and support customer success.</p>
+        <p>Follow up on company leads, close contracts for 3, 6 or 12 months, and support customer success.</p>
       </section>
       <section>
         <h3>Earnings and payroll</h3>
@@ -124,12 +123,12 @@ function PlanConditions() {
   );
 }
 
-function ComparisonHeading({ children }) {
+function ComparisonHeading({ children, showAssumption = true }) {
   return (
     <div className="offer-comparison-heading">
       <div>
-        <h2>Maximum first-year commission</h2>
-        <p>{assumption}</p>
+        <h2>Commission Breakdown</h2>
+        {showAssumption && <p>{assumption}</p>}
       </div>
       {children}
     </div>
@@ -153,13 +152,12 @@ function ContractComparison() {
               <p>{renewalLabel(term)}</p>
             </header>
             {products.map(({ name, monthly }) => {
-              const { prepaid, formula, total } = payoutFor(monthly, term);
+              const { formula, total } = payoutFor(monthly, term);
               return (
                 <section key={name} className="offer-contract-quote">
                   <h4>{name} <small>{money(monthly)}/mo</small></h4>
                   <strong>{money(total)}</strong>
                   <span>{formula}</span>
-                  <small>{money(prepaid)} prepaid per term</small>
                 </section>
               );
             })}
@@ -174,10 +172,9 @@ function ContractComparison() {
 const paymentMonths = [...new Set([1, ...terms.flatMap((term) => term.renewals)])].sort((a, b) => a - b);
 
 function PaymentCells({ monthly, term }) {
-  const { prepaid, initial, renewal, total } = payoutFor(monthly, term);
+  const { initial, renewal, total } = payoutFor(monthly, term);
   return (
     <>
-      <td><span>Prepaid per term</span>{money(prepaid)}</td>
       {paymentMonths.map((month) => (
         <td key={month}>
           <span>Month {month}</span>
@@ -197,7 +194,7 @@ function ScheduleMatrix() {
         <tr>
           <th rowSpan={2} scope="col">Contract</th>
           {plans.map(({ name, monthly }) => (
-            <th key={name} colSpan={paymentMonths.length + 2} scope="colgroup">
+            <th key={name} colSpan={paymentMonths.length + 1} scope="colgroup">
               {name} <span>{money(monthly)}/month</span>
             </th>
           ))}
@@ -205,7 +202,6 @@ function ScheduleMatrix() {
         <tr>
           {plans.map(({ name }) => (
             <React.Fragment key={name}>
-              <th scope="col">Prepaid per term</th>
               {paymentMonths.map(month => <th key={month} scope="col">Month {month}</th>)}
               <th scope="col">Year 1 max</th>
             </React.Fragment>
@@ -224,12 +220,12 @@ function ScheduleMatrix() {
   );
 }
 
-function ProductSchedule({ matrix = false }) {
+function ProductSchedule({ matrix = false, compactTerms = false, waveHeaders = false }) {
   return (
     <section className="offer-schedule">
-      <ComparisonHeading>
+      <ComparisonHeading showAssumption={false}>
         <div className="offer-month-key">
-          <span>{initialRate}% on purchase</span>
+          <span>{initialRate}% on initial sales</span>
           <span>{renewalRate}% on eligible renewals</span>
         </div>
       </ComparisonHeading>
@@ -237,14 +233,19 @@ function ProductSchedule({ matrix = false }) {
       {[...products].reverse().map(({ name, monthly }) => (
         <article key={name}>
           <header>
-            <h3>{name}</h3>
+            <h3>{waveHeaders ? <><span className="offer-plan-family-brand">Nodemere</span>{" "}<span className="offer-plan-family-tier">{name}</span></> : name}</h3>
             <p>{money(monthly)}/month</p>
+            {waveHeaders && <svg className="offer-plan-header-waves" viewBox="0 0 525 525" preserveAspectRatio="none" aria-hidden="true">
+              {Array.from({ length: 16 }, (_, i) => {
+                const y = i * 5.4;
+                return <path key={i} d={'M -10 ' + (480 + y) + ' C 80 ' + (438 + y) + ' 146 ' + (445 + y) + ' 221 ' + (480 + y) + ' C 314 ' + (529 + y) + ' 381 ' + (530 + y) + ' 535 ' + (409 + y)} />;
+              })}
+            </svg>}
           </header>
           <table aria-label={`${name} commission by collection month`}>
             <thead>
               <tr>
                 <th scope="col">Contract</th>
-                <th scope="col">Prepaid per term</th>
                 {paymentMonths.map((month) => <th key={month} scope="col">Month {month}</th>)}
                 <th scope="col">Year 1 max</th>
               </tr>
@@ -260,7 +261,9 @@ function ProductSchedule({ matrix = false }) {
           </table>
         </article>
       ))}
-      <p className="offer-schedule-note">Month 1 is the first paid subscription. A dash means no commission is due that month.</p>
+      {compactTerms ? (
+        <p className="offer-schedule-note offer-market-a-terms">Uncapped, commission-only earnings are paid through standard payroll on subscription payments collected after discounts. First-year totals assume renewals at the same price and term, collected before the first anniversary of the customer's first paid subscription. Setup fees and overages earn no commission; expansion rules apply to upgrades, added seats and new products. Reps follow up on company leads, close contracts and support customer success.</p>
+      ) : <p className="offer-schedule-note">{assumption} A dash means no commission is due that month.</p>}
     </section>
   );
 }
@@ -283,11 +286,10 @@ function CommissionJourney() {
           <h3><TermLabel term={term} /></h3>
           <ul>
             {products.map(({ name, monthly }) => {
-              const { prepaid, formula, initial, total } = payoutFor(monthly, term);
+              const { formula, initial, total } = payoutFor(monthly, term);
               return (
                 <li key={name}>
                   <h4>{name} <small>{money(monthly)}/mo</small></h4>
-                  <small>{money(prepaid)} prepaid</small>
                   <div className="offer-bar" aria-hidden="true">
                     <i style={{ width: `${100 * initial / maxPayout}%` }} />
                     <i style={{ width: `${100 * (total - initial) / maxPayout}%` }} />
@@ -305,8 +307,78 @@ function CommissionJourney() {
 }
 
 const compactLayouts = ['Duet', 'Panorama', 'Briefing'];
-const layouts = ['Stacked', 'Products', ...compactLayouts];
+const devinLayouts = ['Duet A', 'Duet B', 'Duet C'];
+const marketLayouts = ['Market A', 'Market B', 'Market C'];
+const offerFinishes = { 'Market E': 'graphite', 'Market F': 'satin', 'Market G': 'mineral', 'Market H': 'midnight' };
+const layouts = ['Stacked', 'Products', ...compactLayouts, ...devinLayouts, ...marketLayouts, 'Market D', ...Object.keys(offerFinishes)];
 const comparisons = { Stacked: ProductSchedule, Contracts: ContractComparison, Products: ProductSchedule, Journey: CommissionJourney };
+
+
+const marketMetrics = [
+  {
+    label: 'Nodemere Pro', value: '$42K', tag: 'Wages ↑22% since 2020',
+    detail: 'Estimated annual savings over full-time receptionist compensation',
+    source: 'BLS wages & benefits (2025–26); estimated annual costs $7,200 vs. $49,200.',
+    url: 'https://www.bls.gov/news.release/ocwage.t01.htm',
+  },
+  {
+    label: 'AI receptionists', value: '28%', tag: '$31B market by 2035 (forecast)',
+    detail: 'Forecast annual growth in the AI receptionist market',
+    source: 'Market.us, AI receptionist market (27.8%, to 2035); Grand View Research software/services (2027–35). Forecasts.',
+    url: 'https://market.us/report/ai-receptionist-market/',
+  },
+  {
+    label: 'Voice AI market', value: '39%', tag: '2026 funding ↑67% vs. 2025',
+    detail: 'Forecast annual growth in the AI voice agent market',
+    source: 'Grand View Research voice agents (2026–33) and software/services (2027–35). Forecasts.',
+    url: 'https://www.grandviewresearch.com/industry-analysis/ai-voice-agents-market-report',
+  },
+];
+
+function MarketAHorizontalCallouts() {
+  return (
+    <section className="offer-market offer-market-horizontal" aria-label="Market opportunity">
+      <h2>Market Opportunity</h2>
+      <div className="offer-market-horizontal-grid">
+        {marketMetrics.map(({ label, value, detail }) => (
+          <article className="offer-market-horizontal-card" key={label}>
+            <div className="offer-market-horizontal-stat">
+              <h3>{label}</h3>
+              <strong>{value}</strong>
+            </div>
+            <p>{detail}</p>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function MarketCallouts() {
+  return (
+    <section className="offer-market" aria-label="Market opportunity">
+      <h2>Market Opportunity</h2>
+      <div className="offer-market-grid">
+        {marketMetrics.map(({ label, value, tag, detail, source, url }) => (
+          <article className="offer-market-card" key={label}>
+            <div className="offer-market-artwork">
+              <header className="offer-market-top"><h3>{label}</h3><span>{tag}</span></header>
+              <strong className="offer-market-value">{value}</strong>
+              <p>{detail}</p>
+              <small><a href={url} target="_blank" rel="noreferrer">{source}</a></small>
+              <svg className="offer-market-wave" viewBox="0 0 525 525" aria-hidden="true">
+                {Array.from({ length: 22 }, (_, i) => {
+                  const y = i * 2.35;
+                  return <path key={i} d={`M -15 ${484 + y} C 80 ${447 + y} 133 ${441 + y} 218 ${481 + y} C 324 ${537 + y} 359 ${500 + y} 537 ${429 + y}`} />;
+                })}
+              </svg>
+            </div>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
 
 function LayoutPicker({ index, onStep }) {
   React.useEffect(() => {
@@ -336,32 +408,45 @@ function LayoutPicker({ index, onStep }) {
 }
 
 export default function OfferPage() {
-  const [index, setIndex] = React.useState(0);
+  const [index, setIndex] = React.useState(() => layouts.indexOf('Duet'));
   const layout = layouts[index];
-  const compact = compactLayouts.includes(layout);
+  const offerFinish = offerFinishes[layout];
+  const singleColumn = layout === 'Market D' || !!offerFinish;
+  const marketVariant = singleColumn ? 'Market A' : marketLayouts.includes(layout) ? layout : null;
+  const devinVariant = devinLayouts.includes(layout) ? layout : marketVariant ? 'Duet A' : null;
+  const compact = compactLayouts.includes(layout) || !!devinVariant;
   const Comparison = compact ? ProductSchedule : comparisons[layout];
   const step = React.useCallback((delta) => {
     setIndex((current) => (current + delta + layouts.length) % layouts.length);
   }, []);
 
   return (
-    <main className="offer-page" data-layout={layout} data-compact={compact || undefined}>
+    <main className="offer-page" data-layout={devinVariant ? "Duet" : layout} data-devin-variant={devinVariant || undefined} data-market-variant={marketVariant || undefined} data-single-column={singleColumn || undefined} data-offer-finish={offerFinish || undefined} data-compact={compact || undefined}>
       <div className="offer-plan">
         <header className="offer-header">
           <div className="offer-title">
             <span>Nodemere</span>
-            <h1>Sales Compensation Plan</h1>
+            <h1>Sales Compensation &amp; Benefits</h1>
           </div>
           <LayoutPicker index={index} onStep={step} />
         </header>
 
+        {marketVariant && (
+          <section className="offer-market-intro" aria-labelledby="offer-overview-heading">
+            <h2 id="offer-overview-heading">{singleColumn ? "Sell the future with us." : "Overview"}</h2>
+            {singleColumn ? (<p>The AI receptionist market is still in its early stages, and the opportunity ahead is enormous. Nodemere is at the forefront of this emerging industry, giving sales professionals the opportunity to capitalize on its growth{offerFinish === 'graphite' ? ' with potential earnings of ' : ' and earn '}<strong>over $120,000 annually</strong>. You're not just selling software; you're introducing businesses to what could become one of the most transformative cost-saving innovations in modern business. <strong>This is the future of the front desk.</strong></p>) : (<p>The race for the AI receptionist market is on. Nodemere has built the most advanced platform on the market to capitalize on this extraordinary growth, with <strong>$120K+ in annual earning potential</strong> for sales reps. You're selling a breakthrough with the potential to become one of the greatest cost-saving innovations in business history. <strong>This is the future of the front desk.</strong></p>)}
+          </section>
+        )}
+        {marketVariant === 'Market C' && <MarketCallouts />}
         {Comparison ? (
           <div className="offer-comparison">
-            <Comparison matrix={layout === 'Briefing'} />
-            <PlanConditions />
+            {marketVariant === 'Market A' && <MarketAHorizontalCallouts />}
+            <Comparison matrix={layout === 'Briefing'} compactTerms={marketVariant === 'Market A'} waveHeaders={singleColumn} />
+            {marketVariant !== 'Market A' && <PlanConditions />}
+            {marketVariant === 'Market B' && <MarketCallouts />}
           </div>
         ) : <OriginalPlan />}
-        {(layout === 'Stacked' || compact) && <LeadIntelligence />}
+        {(layout === 'Stacked' || compact) && <LeadIntelligence variant={devinVariant} rating={offerFinish === "graphite" ? 4.1 : 4.6} />}
       </div>
     </main>
   );
@@ -372,10 +457,10 @@ function PlanIntro() {
     <>
       <section className="offer-panel offer-purpose">
         <h2><span>01</span>How the plan works</h2>
-        <p>This role is commission-only. You earn on new prepaid subscriptions and eligible renewals in year one.</p>
+        <p>This role is commission-only. You earn on new subscriptions and eligible renewals in year one.</p>
         <div className="offer-note">
           <Flag aria-hidden="true" fill="currentColor" />
-          <p>Follow up on company leads, close prepaid contracts for 3, 6 or 12 months, and support customer success.</p>
+          <p>Follow up on company leads, close contracts for 3, 6 or 12 months, and support customer success.</p>
         </div>
       </section>
 
@@ -396,8 +481,7 @@ function PlanIntro() {
   );
 }
 
-function LeadIndicators() {
-  const rating = 4.6;
+function LeadIndicators({ rating = 4.6 }) {
   const frontDeskRating = 3.2;
   const pulse = 'M1 20H20Q24 20 28 17T36 20H46L51 24 57 5 63 31 69 17 74 20H86Q91 20 96 15T109 20H124';
   return (
@@ -426,7 +510,7 @@ function LeadIndicators() {
           </svg>
           <strong>{Math.round(frontDeskRating * 20)}<small>/100</small></strong>
         </dd>
-        <dd>Reviews and hiring</dd>
+        <dd>Needs attention</dd>
       </div>
       <div>
         <dt>Temperature</dt>
@@ -434,13 +518,13 @@ function LeadIndicators() {
           <span aria-hidden="true"><i /></span>
           <strong>Hot</strong>
         </dd>
-        <dd>Set by the sales rep</dd>
+        <dd>High priority</dd>
       </div>
     </dl>
   );
 }
 
-function LeadPreview() {
+function LeadPreview({ rating = 4.6 }) {
   return (
     <article className="offer-lead-preview" aria-labelledby="offer-lead-name offer-lead-example">
       <div className="offer-lead-record">
@@ -452,7 +536,7 @@ function LeadPreview() {
           </div>
           <span id="offer-lead-example">Fictional example</span>
         </div>
-        <LeadIndicators />
+        <LeadIndicators rating={rating} />
         <div className="offer-lead-signals">
           <div>
             <h4><MessageSquareText aria-hidden="true" />Front desk reviews</h4>
@@ -486,13 +570,19 @@ function LeadPreview() {
   );
 }
 
-function LeadIntelligence() {
+const presentationCopy = "Take your presentations to another level with a demo prepared around the prospect’s actual business, even featuring a receptionist whose voice and personality are tailored specifically to their brand. Decision-makers can experience Nodemere in a setting they already understand. A presentation of this caliber could take days or even weeks to prepare. Nodemere does it in under an hour.";
+
+function LeadIntelligence({ variant = null, rating = 4.6 }) {
   return (
-    <section className="offer-research" aria-labelledby="offer-research-title">
+    <section className={variant ? "offer-research devin-duet" : "offer-research"} aria-labelledby="offer-research-title">
       <div className="offer-research-copy">
         <h2 id="offer-research-title">Lead Intelligence</h2>
         <p className="offer-research-headline">No prospecting.<br /><em>No going in blind.</em></p>
-        <p>With <strong>X Lead</strong>, our AI-powered sales intelligence platform, you’ll spend your time speaking with businesses that have a genuine reason to hear from you. Selling is more rewarding when the person on the other end appreciates why you’re calling.</p>
+        {variant ? (
+          <p><strong>X Lead</strong> is our AI-powered sales intelligence platform. Selling is more rewarding when the person on the other end appreciates why you’re calling.</p>
+        ) : (
+          <p>With <strong>X Lead</strong>, our AI-powered sales intelligence platform, you’ll spend your time speaking with businesses that have a genuine reason to hear from you. Selling is more rewarding when the person on the other end appreciates why you’re calling.</p>
+        )}
         <dl>
           <div>
             <dt><Headset aria-hidden="true" />Front desk analysis</dt>
@@ -506,9 +596,15 @@ function LeadIntelligence() {
             <dt><Lightbulb aria-hidden="true" />Meet Devin, your AI wingman.</dt>
             <dd>If there’s a weakness behind the front desk, Devin is already looking into it. From neglected customers to overwhelmed receptionists, he uncovers what conventional prospecting never could. Before you dial, he’ll make sure you’re exceptionally well-informed. Perhaps even unfairly so.</dd>
           </div>
+          {variant && (
+            <div className="devin-presentation-feature">
+              <dt><Layers aria-hidden="true" />Hyper-Personalized Product Demos</dt>
+              <dd>{presentationCopy}</dd>
+            </div>
+          )}
         </dl>
       </div>
-      <LeadPreview />
+      <LeadPreview rating={rating} />
     </section>
   );
 }
@@ -519,7 +615,7 @@ function OriginalPlan() {
       <PlanIntro />
       <section className="offer-panel offer-examples">
         <div className="offer-heading">
-          <h2><span>03</span>Maximum first-year commission</h2>
+          <h2><span>03</span>Commission Breakdown</h2>
           <p>{assumption}</p>
         </div>
         <PlanTable />
