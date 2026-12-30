@@ -3762,6 +3762,15 @@ const DemoContactSettings = ({ generation }) => {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const [randomFields, setRandomFields] = useState([]);
+  const [rerandomizeFields, setRerandomizeFields] = useState([]);
+  const toggleRandom = (field) => {
+    const turningOn = !randomFields.includes(field);
+    setRandomFields((previous) => turningOn ? [...previous, field] : previous.filter((item) => item !== field));
+    setRerandomizeFields((previous) => turningOn ? [...new Set([...previous, field])] : previous.filter((item) => item !== field));
+    setError('');
+    setFeedback('');
+  };
 
   const load = useCallback(async () => {
     setError('');
@@ -3773,6 +3782,8 @@ const DemoContactSettings = ({ generation }) => {
         return;
       }
       setDetails(result);
+      setRandomFields(result.random_fields || []);
+      setRerandomizeFields([]);
       return result;
     } catch {
       setDetails(null);
@@ -3786,23 +3797,32 @@ const DemoContactSettings = ({ generation }) => {
     event.preventDefault();
     if (saving) return;
     const fields = new FormData(event.currentTarget);
-    const number = fields.get('phone').trim();
-    const email = fields.get('email').trim();
-    const escalationPhone = fields.get('escalation_phone').trim();
+    const number = String(fields.get('phone') || '').trim();
+    const email = String(fields.get('email') || '').trim();
+    const escalationPhone = String(fields.get('escalation_phone') || '').trim();
+    const randomized = (field) => randomFields.includes(field);
     const normalize = (value) => value.replace(/[\s().-]/g, '').replace(/^\+1(?=\d{10}$)/, '');
     setError('');
     setFeedback('');
-    const escalationChanged = normalize(escalationPhone) !== normalize(details.escalation_phone || '');
-    const matches = (saved) => saved?.complete && normalize(saved.phone) === normalize(number)
-      && saved.email === email && normalize(saved.escalation_phone || '') === normalize(escalationPhone);
-    if (matches(details)) {
+    const escalationChanged = !randomized('escalation_phone') && (details.random_fields?.includes('escalation_phone')
+      || normalize(escalationPhone) !== normalize(details.escalation_phone || ''));
+    const matches = (saved) => saved?.complete
+      && (!rerandomizeFields.length || saved.contact_version !== details.contact_version)
+      && [...(saved.random_fields || [])].sort().join(',') === [...randomFields].sort().join(',')
+      && (randomized('phone') || normalize(saved.phone) === normalize(number))
+      && (randomized('email') || saved.email === email)
+      && (randomized('escalation_phone') || normalize(saved.escalation_phone || '') === normalize(escalationPhone));
+    if (matches(details) && !rerandomizeFields.length) {
       setFeedback('Contact details are already up to date.');
       return;
     }
     setSaving(true);
     try {
       await api.saveDemoOutboundDestination({
-        phone: number, email, generation, contact_version: details.contact_version ?? null,
+        generation, contact_version: details.contact_version ?? null,
+        random_fields: randomFields, rerandomize_fields: rerandomizeFields,
+        ...(!randomized('phone') ? { phone: number } : {}),
+        ...(!randomized('email') ? { email } : {}),
         ...(escalationChanged ? { escalation_phone: escalationPhone } : {}),
       });
       const saved = await load();
@@ -3839,21 +3859,33 @@ const DemoContactSettings = ({ generation }) => {
         <span>Inbound calls</span>
         <input readOnly value={details.inbound_phone || 'No assigned number'} className={fieldClass} />
       </label>
-      <label className="block space-y-2 text-sm text-zinc-400">
-        <span>Outbound calls</span>
-        <input type="tel" name="phone" disabled={saving} required placeholder="(207) 555-0123"
-          defaultValue={phone || ''} className={fieldClass} />
-      </label>
-      <label className="block space-y-2 text-sm text-zinc-400">
-        <span>Email</span>
-        <input type="email" name="email" disabled={saving} required placeholder="you@example.com"
-          defaultValue={details.email || ''} className={fieldClass} />
-      </label>
-      <label className="block space-y-2 text-sm text-zinc-400">
-        <span>Escalation manager phone number</span>
-        <input type="tel" name="escalation_phone" disabled={saving} placeholder="(207) 555-0123"
-          defaultValue={displayPhone(details.escalation_phone) || ''} className={fieldClass} />
-      </label>
+      {[
+        { key: 'phone', label: 'Outbound calls', type: 'tel', placeholder: '(207) 555-0123',
+          value: phone, randomLabel: 'Unique fictional phone number per person', required: true },
+        { key: 'email', label: 'Email', type: 'email', placeholder: 'you@example.com',
+          value: details.email, randomLabel: 'Unique fictional email per person', required: true },
+        { key: 'escalation_phone', label: 'Escalation manager phone number', type: 'tel', placeholder: '(207) 555-0123',
+          value: displayPhone(details.escalation_phone), randomLabel: 'Unique fictional phone number per staff member', required: false },
+      ].map((field) => {
+        const randomized = randomFields.includes(field.key);
+        return (
+          <div key={field.key} className="space-y-2 text-sm text-zinc-400">
+            <div className="flex items-center justify-between gap-3">
+              <label htmlFor={`demo-contact-${field.key}`}>{field.label}</label>
+              <button type="button" disabled={saving} aria-pressed={randomized}
+                aria-label={`Randomize ${field.label}`} onClick={() => toggleRandom(field.key)}
+                className={`rounded-lg border px-3 py-1 text-xs transition-colors disabled:opacity-50 ${randomized ? 'border-white/25 bg-white/15 text-white' : 'border-white/[0.08] bg-white/[0.035] text-zinc-400 hover:text-white'}`}>
+                Random
+              </button>
+            </div>
+            {randomized ? <input id={`demo-contact-${field.key}`} readOnly value={field.randomLabel} className={fieldClass} />
+              : <input id={`demo-contact-${field.key}`} type={field.type} name={field.key} disabled={saving}
+                required={field.required || (details.random_fields || []).includes(field.key)} placeholder={field.placeholder}
+                defaultValue={(details.random_fields || []).includes(field.key) ? '' : field.value || ''} className={fieldClass} />}
+          </div>
+        );
+      })}
+      {randomFields.length > 0 && <p className="text-xs text-zinc-500">Random uses unique fictional contact details. Real delivery is blocked for randomized channels.</p>}
       {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
       {feedback && <p role="status" className="text-sm text-emerald-300">{feedback}</p>}
       <button type="submit" disabled={saving} className="rounded-xl bg-white px-4 py-2 text-sm text-black disabled:opacity-50">

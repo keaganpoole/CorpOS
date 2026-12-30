@@ -92,7 +92,11 @@ def contact_destination(store, business_id, generation, channel):
                       .eq("is_demo", True).eq("demo_generation", generation).limit(1).execute().data)
             if legacy and legacy[0].get("prospect_demo") is False:
                 return destination("call")
-        value = details[{"call": "phone", "email": "email", "escalation": "escalation_phone"}[channel]]
+        field = {"call": "phone", "email": "email", "escalation": "escalation_phone"}[channel]
+        # Random roster values are display/test data only, never destinations.
+        if field in details.get("random_fields", []):
+            raise ValueError("Randomized demo contact channel cannot deliver.")
+        value = details[field]
         if channel == "escalation" and not re.fullmatch(r"\+1[0-9]{10}", str(value)):
             raise ValueError()
         return value

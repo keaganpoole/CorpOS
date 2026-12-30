@@ -202,3 +202,95 @@ def test_second_save_uses_encrypted_version_and_rejects_stale_edits(prepared):
     assert client.post(PATH, json=replacement).json()["updated"] == 0
     assert client.post(PATH, json=dict(DETAILS, contact_version=version)).status_code == 409
     assert store.calls == 3
+
+
+
+def test_random_outbound_200_unique_and_independent_from_email(prepared):
+    client, store, job, people = prepared
+    assert client.post(PATH, json=DETAILS).status_code == 200
+    version = client.get(PATH).json()["contact_version"]
+    response = client.post(PATH, json={"generation": 3, "email": DETAILS["email"],
+                                      "random_fields":["phone"], "rerandomize_fields":["phone"],
+                                      "contact_version":version})
+    assert response.status_code == 200
+    import re
+    phones = [row["phone"].split(":",3)[-1] for row in people]
+    assert len(set(phones)) == 200
+    assert all(re.fullmatch(r"\+1[2-9][0-9]{2}55501[0-9]{2}", phone) for phone in phones)
+    assert all(row["email"].endswith(":rep@example.org") and row["notes"] == "preserve" for row in people)
+    saved = client.get(PATH).json()
+    assert saved["random_fields"] == ["phone"] and saved["inbound_phone"] == "+12075550123"
+    assert "random_seeds" not in saved
+    response = client.post(PATH, json={"generation":3,"random_fields":["phone","email"],
+                          "rerandomize_fields":["email"],"contact_version":saved["contact_version"]})
+    assert response.status_code == 200
+    assert phones == [row["phone"].split(":",3)[-1] for row in people]
+    emails = [row["email"].split(":",3)[-1] for row in people]
+    assert len(set(emails)) == 200 and all(e.endswith("@example.com") for e in emails)
+    saved = client.get(PATH).json()
+    assert client.post(PATH,json={"generation":3,"random_fields":["phone","email"],
+          "rerandomize_fields":["phone"],"contact_version":version}).status_code == 409
+    response = client.post(PATH,json={"generation":3,"phone":"2075550199","random_fields":["email"],
+                          "contact_version":saved["contact_version"]})
+    assert response.status_code == 200
+    assert all(row["phone"].endswith(":+12075550199") for row in people)
+    assert emails == [row["email"].split(":",3)[-1] for row in people]
+
+
+def test_random_staff_are_unique_and_disjoint_from_people():
+    from backend.demo_preparation import random_contact_values
+    people = [{"id":i} for i in range(200)]
+    staff = [{"id":str(uuid4())} for _ in range(12)]
+    phones = random_contact_values("phone",people,"seed-a")
+    escalations = random_contact_values("escalation_phone",staff,"seed-b")
+    assert len(set(phones.values())) == 200
+    assert len(set(escalations.values())) == 12
+    assert not set(phones.values()) & set(escalations.values())
+    assert phones == random_contact_values("phone",people,"seed-a")
+
+
+def test_randomized_channels_do_not_deliver(monkeypatch):
+    from backend import envelope
+    store = MagicMock()
+    store.rpc.return_value.execute.return_value.data = {"id":"job","contact_details":{"_nodemere_envelope":{}}}
+    details = {**DETAILS, "escalation_phone":"+12075550199",
+               "random_fields":["phone","email","escalation_phone"]}
+    monkeypatch.setattr(envelope.Envelope,"decode",lambda *args,**kwargs: details)
+    with tenant_scope(Tenant("rep",22,"owner",is_demo=True,demo_generation=3)):
+        for channel in ("call","email","escalation"):
+            with pytest.raises(Exception) as denied:
+                demo.contact_destination(store,22,3,channel)
+            assert denied.value.status_code == 503
+        details["random_fields"] = ["phone"]
+        assert demo.contact_destination(store,22,3,"email") == DETAILS["email"]
+
+
+
+def test_random_escalation_saved_to_each_staff_record(prepared, monkeypatch):
+    client, store, job, people = prepared
+    staff = [{"id":str(uuid4()),"business_id":22,"security_revision":3,"phone":"previous"} for _ in range(14)]
+    monkeypatch.setattr(demo_preparation, "raw_demo_staff", lambda *_: staff)
+    monkeypatch.setattr(demo_preparation, "demo_staff_phones", lambda *_: staff)
+    original_rpc = store.rpc
+
+    def rpc(name, args):
+        result = original_rpc(name, args)
+        def execute():
+            for row, change in zip(staff, args["staff_contacts"] or []):
+                assert row["id"] == change["id"]
+                if change["needs_update"]:
+                    row["phone"] = change["phone"]
+            return result.execute()
+        return SimpleNamespace(execute=execute)
+    # Avoid writing to any actual staff data; this is the same atomic fixture.
+    monkeypatch.setattr(store, "rpc", rpc)
+    assert client.post(PATH, json=DETAILS).status_code == 200
+    saved = client.get(PATH).json()
+    response = client.post(PATH, json={"generation":3, "random_fields":["escalation_phone"],
+         "rerandomize_fields":["escalation_phone"],"phone":DETAILS["phone"],"email":DETAILS["email"],
+         "contact_version":saved["contact_version"]})
+    assert response.status_code == 200
+    assert client.get(PATH).json()["random_fields"] == ["escalation_phone"]
+    values = [row["phone"].split(":",3)[-1] for row in staff]
+    assert len(set(values)) == len(staff)
+    assert all(row["phone"].endswith(":+12075550199") for row in people)

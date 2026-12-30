@@ -3,6 +3,8 @@ import logging
 from hashlib import sha256
 import json
 import re
+import random
+from secrets import token_hex
 from typing import Literal
 from uuid import UUID
 
@@ -19,7 +21,7 @@ from .demo_salon import NEW_VERSION, Offering, render_salon
 from .envelope import Envelope, is_encrypted
 from .permissions import require_permission
 
-BLOCKED = "Preparation unavailable. Check readiness. For an occupied demo use Settings → Account → Request Demo Reset, then wait for the owner in Locker."
+BLOCKED = "Preparation unavailable. Check readiness. For an occupied demo use Settings â†’ Account â†’ Request Demo Reset, then wait for the owner in Locker."
 PAGE = 12
 
 
@@ -72,13 +74,49 @@ class MiniPreview(Cursor):
     crm_overrides: CRMOverrides = Field(default_factory=CRMOverrides)
 
 
+CONTACT_FIELDS = {"phone", "email", "escalation_phone"}
+# NANP 555-0100 through 555-0199 are reserved fictional US numbers.
+# Separate area-code pools keep staff and People numbers disjoint.
+PEOPLE_AREAS = (201, 203, 205, 206, 207, 208, 209, 210, 212, 213, 214, 215, 216, 217, 218, 219,
+                224, 225, 228, 229, 231, 234, 239, 240, 248, 251, 252, 253, 254, 256, 260, 262,
+                267, 269, 270, 272, 276, 281, 301, 302, 303, 304, 305, 307, 308, 309, 310,
+                312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 323, 325, 330, 331, 334,
+                336, 337, 339, 346, 347, 352, 360, 361, 385, 386, 401, 402, 404, 405, 406,
+                407, 408, 409, 410, 412, 413, 414, 415, 417, 419, 423, 425, 430, 432, 434,
+                435, 440, 443, 469, 470, 475, 478, 479, 480, 484, 501, 502, 503, 504, 505)
+STAFF_AREAS = (508, 509, 510, 512)
+RANDOM_PLACEHOLDERS = {"phone": "+12025550100", "email": "random-demo@example.com",
+                       "escalation_phone": "+12025550101"}
+
+
 class DemoContactDetails(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    phone: str = Field(min_length=8, max_length=32)
-    email: EmailStr
+    phone: str | None = Field(default=None, min_length=8, max_length=32)
+    email: EmailStr | None = None
     generation: int = Field(gt=0)
     contact_version: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     escalation_phone: str | None = Field(default=None, min_length=8, max_length=32)
+    random_fields: list[Literal["phone", "email", "escalation_phone"]] | None = Field(default=None, max_length=3)
+    rerandomize_fields: list[Literal["phone", "email", "escalation_phone"]] = Field(default_factory=list, max_length=3)
+
+
+def random_contact_values(field, rows, seed):
+    """Deterministic per saved generation, unique and non-routable."""
+    ids = sorted((str(row["id"]) for row in rows))
+    if len(set(ids)) != len(ids):
+        raise HTTPException(409, "Demo contact records must be unique.")
+    rng = random.Random(seed)
+    if field == "email":
+        # A seeded sample without replacement; example.com is reserved.
+        values = [f"demo-{seed}-{value:08x}@example.com"
+                  for value in rng.sample(range(2**32), len(ids))]
+    else:
+        areas = PEOPLE_AREAS if field == "phone" else STAFF_AREAS
+        pool = [f"+1{area}555{suffix:04d}" for area in areas for suffix in range(100, 200)]
+        if len(ids) > len(pool):
+            raise HTTPException(409, "There are too many records for unique fictional phone numbers.")
+        values = rng.sample(pool, len(ids))
+    return dict(zip(ids, values))
 
 
 class PreparationContacts(Cursor):
@@ -240,25 +278,33 @@ def save_demo_contacts(store, user, job, people, details, version, staff=None):
     current = read_contacts(store, user, job, engine) if job.get("contact_details") else {}
     if current != details and version != contact_version(job):
         raise HTTPException(409, "Demo contact details changed. Refresh Settings before saving again.")
+    random_seeds = details.get("random_seeds") or {}
+    random_phone = random_contact_values("phone", people, random_seeds["phone"]) if "phone" in random_seeds else {}
+    random_email = random_contact_values("email", people, random_seeds["email"]) if "email" in random_seeds else {}
     changes = []
     for row in people:
         if row["business_id"] != user.business_id or not row.get("encryption_record_id"):
             raise HTTPException(409, "The prepared demo People list changed.")
         existing = store.decode("people", row, engine=engine)
-        needs_update = any(existing.get(k) != details[k] for k in ("phone", "email"))
-        encoded = (store.encode("people", {k: details[k] for k in ("phone", "email")}, existing=row, engine=engine)
+        target = {"phone": random_phone.get(str(row["id"]), details["phone"]),
+                  "email": random_email.get(str(row["id"]), details["email"])}
+        needs_update = any(existing.get(k) != target[k] for k in ("phone", "email"))
+        encoded = (store.encode("people", target, existing=row, engine=engine)
                    if needs_update else {k: row.get(k) for k in ("phone", "email")})
         changes.append(dict(id=row["id"], binding=row["encryption_record_id"],
                             revision=row["security_revision"], needs_update=needs_update, **encoded))
     staff_changes = None
     if staff is not None:
         staff_changes = []
+        random_staff = (random_contact_values("escalation_phone", staff, random_seeds["escalation_phone"])
+                        if "escalation_phone" in random_seeds else {})
         for row in staff:
             if row["business_id"] != user.business_id or not row.get("id"):
                 raise HTTPException(409, "The demo staff list changed.")
             existing = store.decode("staff", row, engine=engine)
-            needs_update = existing.get("phone") != details["escalation_phone"]
-            encoded = (store.encode("staff", {"phone": details["escalation_phone"]}, existing=row, engine=engine)
+            target_phone = random_staff.get(str(row["id"]), details["escalation_phone"])
+            needs_update = existing.get("phone") != target_phone
+            encoded = (store.encode("staff", {"phone": target_phone}, existing=row, engine=engine)
                        if needs_update else {"phone": row.get("phone")})
             staff_changes.append(dict(id=row["id"], revision=row["security_revision"], needs_update=needs_update, **encoded))
     args = dict(actor_id=user.actor_id, workspace=user.business_id, epoch=user.demo_generation,
@@ -530,10 +576,12 @@ def build_router(store):
         result = {"enabled": True, "complete": complete, "generation": user.demo_generation,
                   "inbound_phone": assigned_demo_line(store, user)}
         if complete:
-            result.update(read_contacts(store, user, job), contact_version=contact_version(job))
+            saved = read_contacts(store, user, job)
+            result.update({k: v for k, v in saved.items() if k != "random_seeds"}, contact_version=contact_version(job))
         staff = demo_staff_phones(store, user)
         confirmed = result.get("escalation_phone")
-        if not (confirmed and staff and all(row.get("phone") == confirmed for row in staff)):
+        if "escalation_phone" not in result.get("random_fields", []) and not (
+                confirmed and staff and all(row.get("phone") == confirmed for row in staff)):
             result.pop("escalation_phone", None)
         return result
 
@@ -544,20 +592,35 @@ def build_router(store):
         command = contact_input(DemoContactDetails, body)
         if command.generation != user.demo_generation:
             raise HTTPException(409, "This demo session has changed. Refresh before saving.")
-        details = {"phone": normalize_demo_phone(command.phone), "email": str(command.email)}
-        escalation_phone = None
-        if command.escalation_phone is not None:
-            escalation_phone = normalize_demo_phone(command.escalation_phone)
-            if not re.fullmatch(r"\+1[0-9]{10}", escalation_phone):
-                raise HTTPException(422, "Enter a 10-digit escalation manager phone number.")
         job, people = prepared_demo_people(store, user)
         if not job:
             raise HTTPException(409, "The prepared demo stage is unavailable. Check readiness before continuing.")
         current = read_contacts(store, user, job) if job.get("contact_details") else {}
-        if escalation_phone:
-            details["escalation_phone"] = escalation_phone
-        elif current.get("escalation_phone"):
-            details["escalation_phone"] = current["escalation_phone"]
+        selected = set(current.get("random_fields", [])) if command.random_fields is None else set(command.random_fields)
+        regenerate = set(command.rerandomize_fields)
+        if not regenerate <= selected:
+            raise HTTPException(422, "Select Random before regenerating a contact field.")
+        previous_seeds = current.get("random_seeds") or {}
+        seeds = {field: (token_hex(12) if field in regenerate or field not in previous_seeds
+                         else previous_seeds[field]) for field in sorted(selected)}
+        details = {}
+        for field in ("phone", "email", "escalation_phone"):
+            if field in selected:
+                details[field] = RANDOM_PLACEHOLDERS[field]
+                continue
+            value = getattr(command, field)
+            if field == "escalation_phone" and value is None and field not in current.get("random_fields", []):
+                if current.get(field):
+                    details[field] = current[field]
+                continue
+            if not value:
+                raise HTTPException(422, "Enter valid manual demo contact details or select Random.")
+            details[field] = str(value) if field == "email" else normalize_demo_phone(value)
+            if field == "escalation_phone" and not re.fullmatch(r"\+1[0-9]{10}", details[field]):
+                raise HTTPException(422, "Enter a 10-digit escalation manager phone number.")
+        if selected:
+            details["random_fields"] = sorted(selected)
+            details["random_seeds"] = seeds
         if current != details and command.contact_version != contact_version(job):
             raise HTTPException(409, "Demo contact details changed. Refresh Settings before saving again.")
         staff = raw_demo_staff(store, user) if details.get("escalation_phone") else None
