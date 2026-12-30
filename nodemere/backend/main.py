@@ -8701,7 +8701,10 @@ async def twilio_inbound_webhook(request: Request):
     }
     register_payload["conversation_initiation_client_data"]["dynamic_variables"]["person_id"] = ""
     register_payload["conversation_initiation_client_data"]["dynamic_variables"]["customer_name"] = ""
-    register_payload["conversation_initiation_client_data"]["dynamic_variables"]["secret__nodemere_context"] = issue_internal_context(internal_tool_secret, business)
+    register_payload["conversation_initiation_client_data"]["dynamic_variables"]["secret__nodemere_context"] = issue_internal_context(
+        internal_tool_secret, business,
+        claims=inbound_payment_claims(from_number, first_present(payload, "CallSid")) if not activation_test_call else None,
+    )
     mark("dynamic_variables_finalized")
     if receptionist and receptionist.get("elevenlabs_voice_id"):
         register_payload["conversation_initiation_client_data"].setdefault("conversation_config_override", {})
@@ -9071,7 +9074,11 @@ async def route_call_compat(request: Request, _internal: None = Depends(require_
     add_people_intake_dynamic_variables(dynamic_variables, business)
     add_escalation_dynamic_variables(dynamic_variables, business)
     if business:
-        dynamic_variables["secret__nodemere_context"] = issue_internal_context(internal_tool_secret, business)
+        from . import main as payment_backend
+        dynamic_variables["secret__nodemere_context"] = issue_internal_context(
+            internal_tool_secret, business,
+            claims=compatible_inbound_claims(payment_backend, payload, call_payload, business, activation_test_call),
+        )
     matched_person = lookup_person_record(
         phone_number=call_payload.get("from_number"),
         business_id=str(business.get("id")) if business and business.get("id") is not None else None,
@@ -9388,6 +9395,8 @@ def record_intercom_write_action(request: Request, tool_name: str, result: dict)
 
 
 from .outbound_payments import PaymentLookup, PaymentSend, handle_payment, outbound_payment_claims
+from .inbound_payments import (InboundPaymentLink, NEUTRAL, compatible_inbound_claims,
+                               handle_inbound_payment, inbound_payment_claims)
 
 
 def outbound_customer_payment(request, payload):
@@ -9414,6 +9423,17 @@ def outbound_get_payments(request: Request, payload: PaymentLookup):
 @app.post("/api/tools/send-payment-link", dependencies=[Depends(require_internal_tool_authorization)])
 def outbound_send_payment_link(request: Request, payload: PaymentSend):
     return outbound_customer_payment(request, payload)
+
+
+@app.post("/api/tools/inbound-send-payment-link", dependencies=[Depends(require_internal_tool_authorization)])
+def inbound_send_payment_link(request: Request, payload: InboundPaymentLink):
+    from . import main as payment_backend
+    try:
+        return handle_inbound_payment(payment_backend, request.state.internal_claims or {}, payload)
+    except Exception:
+        # Do not expose identity, billing state, recipient or provider secrets.
+        logging.warning("Inbound payment-link request could not be fulfilled")
+        return NEUTRAL.copy()
 
 
 class OutboundPaymentTestRequest(BaseModel):
