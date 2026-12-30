@@ -20,7 +20,7 @@ insert into users(id,onboarded) values('${user}',true);
 insert into auth.users values('${user}','buyer@example.test',now());
 insert into businesses(id,user_id,is_demo) values(1,'${user}',false);
 insert into plans values('pro','{"included_call_minutes":9999,"overage_enabled":true,"overage_price_per_minute_cents":90,"overage_cap_cents":20000}');`);
-for(const file of ['20261230023734_xlead_sales_bridge.sql','20261230023740_nodemere_prepaid_usage.sql','20261230043358_nodemere_prepaid_accepted_policy.sql'])
+for(const file of ['20261230023734_xlead_sales_bridge.sql','20261230023740_nodemere_prepaid_usage.sql','20261230043358_nodemere_prepaid_accepted_policy.sql','20261230051158_nodemere_prepaid_waiver.sql'])
  await db.exec(await readFile(new URL('../supabase/migrations/'+file,import.meta.url),'utf8'));
 const call=async(fn,action,data)=>(await db.query('select public.'+fn+'($1,$2::jsonb) v',[action,JSON.stringify(data)])).rows[0].v;
 const bridge=(a,d)=>call('nodemere_xlead_proposal_action',a,d);
@@ -47,5 +47,73 @@ assert.equal((await ledger('activate',renewal)).managed,true);
 assert.equal((await ledger('snapshot',{user_id:user,business_id:1,at:'2028-06-01T00:00:00Z'})).included_seconds,60000);
 const grants=(await db.query("select has_function_privilege('anon','public.nodemere_prepaid_usage_action(text,jsonb)','EXECUTE') anon,has_function_privilege('authenticated','public.nodemere_prepaid_usage_action(text,jsonb)','EXECUTE') auth,has_function_privilege('service_role','public.nodemere_prepaid_usage_action(text,jsonb)','EXECUTE') svc")).rows[0];
 assert.deepEqual(grants,{anon:false,auth:false,svc:true});
+// Use actual service RPC under role and ensure ordinary roles cannot waive.
+await db.exec("set role anon");
+await assert.rejects(()=>ledger('waive',{outbox_id:1,evidence:{}}));
+await db.exec("reset role; set role authenticated");
+await assert.rejects(()=>ledger('waive',{outbox_id:1,evidence:{}}));
+await db.exec("reset role; set role service_role");
+const at='2028-03-01T00:00:00Z';
+await ledger('record',{user_id:user,business_id:1,call_id:'overage1',started_at:'2028-02-01T00:00:00Z',duration_seconds:60061});
+await ledger('close',{user_id:user,at});
+const one=(await ledger('pending',{})).items[0];
+assert.equal(one.amount_cents,60);
+const evidence={principal:'fixture-principal',worker_quiesced:true,method:'support_no_invoice',customer_id:'cus_fixture',operator:'operator',reason:'Stripe confirmed absent and waived',support_case:'case_123456'};
+await assert.rejects(()=>ledger('waive',{outbox_id:one.id,evidence}));
+await ledger('claim',{outbox_id:one.id});
+await assert.rejects(()=>ledger('waive',{outbox_id:one.id,evidence:{...evidence,support_case:'bad'}}));
+assert.equal((await ledger('snapshot',{user_id:user,business_id:1,at})).billing_blocked,true);
+const waived=await ledger('waive',{outbox_id:one.id,evidence});
+assert.equal(waived.state,'waived'); assert.deepEqual(waived.waiver_audit.evidence,evidence);
+assert.equal((await ledger('waive',{outbox_id:one.id,evidence})).state,'waived');
+await assert.rejects(()=>ledger('waive',{outbox_id:one.id,evidence:{...evidence,reason:'changed'}}));
+assert.equal((await ledger('snapshot',{user_id:user,business_id:1,at})).billing_blocked,false);
+await assert.rejects(()=>ledger('claim',{outbox_id:one.id}));
+await ledger('record',{user_id:user,business_id:1,call_id:'overage2',started_at:'2028-03-01T00:00:00Z',duration_seconds:60061});
+await ledger('close',{user_id:user,at:'2028-04-01T00:00:00Z'});
+const two=(await ledger('pending',{})).items[0];
+assert.equal(two.amount_cents,60); await ledger('claim',{outbox_id:two.id});
+await ledger('resolve',{outbox_id:two.id,state:'paid',provider_id:'in_second'});
+await assert.rejects(()=>ledger('waive',{outbox_id:two.id,evidence}));
+// Third closed cycle: 30c is forgiven, another late 30c remains forgiven,
+ // and only a new, independently billable 60c increment can be collected.
+await ledger('record',{user_id:user,business_id:1,call_id:'subminimum',started_at:'2028-04-01T00:00:00Z',duration_seconds:60001});
+await ledger('close',{user_id:user,at:'2028-05-01T00:00:00Z'});
+assert.equal((await ledger('pending',{})).items.length,0);
+assert.equal((await ledger('snapshot',{user_id:user,business_id:1,at:'2028-05-01T00:00:00Z'})).billing_blocked,false);
+await ledger('record',{user_id:user,business_id:1,call_id:'subminimum',started_at:'2028-04-01T00:00:00Z',duration_seconds:60061});
+await ledger('close',{user_id:user,at:'2028-05-01T00:00:00Z'});
+assert.equal((await ledger('pending',{})).items.length,0);
+await ledger('record',{user_id:user,business_id:1,call_id:'subminimum',started_at:'2028-04-01T00:00:00Z',duration_seconds:60181});
+await ledger('close',{user_id:user,at:'2028-05-01T00:00:00Z'});
+const three=(await ledger('pending',{})).items[0];
+assert.equal(three.amount_cents,60);assert.equal(three.target_cents,120);
+await ledger('claim',{outbox_id:three.id});await ledger('resolve',{outbox_id:three.id,state:'paid',provider_id:'in_third'});
+await ledger('close',{user_id:user,at:'2028-05-01T00:00:00Z'});
+assert.equal((await ledger('pending',{})).items.length,0);
+const late=await ledger('resolve',{outbox_id:one.id,state:'paid',provider_id:'in_late'});
+assert.equal(late.state,'waiver_conflict'); assert.deepEqual(late.waiver_audit.evidence,evidence);
+assert.equal((await ledger('resolve',{outbox_id:one.id,state:'paid',provider_id:'in_late'})).state,'waiver_conflict');
+assert.equal((await ledger('snapshot',{user_id:user,business_id:1,at:'2028-04-01T00:00:00Z'})).billing_blocked,true);
+await db.exec("reset role");
+const forgiven=(await db.query("select amount_cents,state,provider_id,waiver_audit from nodemere_prepaid_overages where cycle_number=2 order by id")).rows;
+assert.deepEqual(forgiven.map(x=>[x.amount_cents,x.state]),[[30,'waived'],[30,'waived'],[60,'paid']]);
+assert.equal(forgiven[0].provider_id,null);assert.equal(forgiven[0].waiver_audit.evidence.method,'stripe_usd_minimum');
+assert.equal(forgiven[1].waiver_audit.evidence.method,'stripe_usd_minimum');
+// Legacy unclaimed 30c is waived in pending() before any provider access;
+ // legacy UNKNOWN 30c is not silently forgiven.
+await db.exec("insert into nodemere_prepaid_overages(subscription_id,cycle_number,amount_cents,target_cents,state) values('sub_fixture',3,30,30,'pending'),('sub_fixture',4,30,30,'unknown')");
+await db.exec("set role service_role");
+const old=(await ledger('pending',{})).items;
+assert.equal(old.length,1);assert.equal(old[0].cycle_number,4);assert.equal(old[0].state,'unknown');
+const credited={method:'credited_subminimum',customer_id:'cus_fixture',operator:'operator',principal:'fixture-principal',worker_quiesced:true,reason:'Verified balance reversal',invoice_id:'in_small',original_balance_transaction:'cbtxn_original',reversal_balance_transaction:'cbtxn_reversal'};
+await assert.rejects(()=>ledger('waive',{outbox_id:old[0].id,evidence:{...credited,reversal_balance_transaction:'cbtxn_original'}}));
+assert.equal((await ledger('waive',{outbox_id:old[0].id,evidence:credited})).state,'waived');
+assert.equal((await ledger('waive',{outbox_id:old[0].id,evidence:credited})).state,'waived');
+
+await db.exec("reset role");
+const legacy=(await db.query("select state,waiver_audit from nodemere_prepaid_overages where cycle_number=3")).rows[0];
+assert.equal(legacy.state,'waived');assert.equal(legacy.waiver_audit.evidence.minimum_cents,50);
+console.log('Service-only waiver, immutable audit, future billing, late paid conflict, subminimum forgiveness and replay passed');
 console.log('Accepted policy immutable across changed plans, bad consent/binding rejected, renewal uses original monthly allowance, service-only ACL passed');
 } finally {await db.close()}

@@ -94,15 +94,20 @@ def test_wrong_provider_price_blocks_all_mutation():
     with pytest.raises(HTTPException): bridge.checkout(token,USER)
     assert not stripe.calls
 
-def test_release_disabled_until_prepaid_entitlements_supported(monkeypatch):
+@pytest.mark.parametrize('disabled',[
+    None,'NODEMERE_XLEAD_CHECKOUT_ENABLED','NODEMERE_XLEAD_LEASES_ENABLED',
+    'NODEMERE_XLEAD_ENTITLEMENTS_VERIFIED','NODEMERE_PREPAID_LEDGER_ENABLED',
+    'NODEMERE_PREPAID_OVERAGE_TERMS_VERIFIED','simulated_mode'])
+def test_staging_proof_does_not_enable_live_release(monkeypatch,disabled):
     assert MONTHLY_PREPAID_ALLOWANCES_SUPPORTED is True
-    assert PREPAID_PROVIDER_STAGING_VERIFIED is False
-    for name in ('NODEMERE_XLEAD_CHECKOUT_ENABLED','NODEMERE_XLEAD_LEASES_ENABLED','NODEMERE_XLEAD_ENTITLEMENTS_VERIFIED','NODEMERE_PREPAID_LEDGER_ENABLED','NODEMERE_PREPAID_OVERAGE_TERMS_VERIFIED'): monkeypatch.setenv(name,'1')
+    assert PREPAID_PROVIDER_STAGING_VERIFIED is True
+    for name in ('NODEMERE_XLEAD_CHECKOUT_ENABLED','NODEMERE_XLEAD_LEASES_ENABLED','NODEMERE_XLEAD_ENTITLEMENTS_VERIFIED','NODEMERE_PREPAID_LEDGER_ENABLED','NODEMERE_PREPAID_OVERAGE_TERMS_VERIFIED'):
+        monkeypatch.setenv(name,'0' if disabled is None or name==disabled else '1')
     monkeypatch.setenv('XLEAD_NODEMERE_CHECKOUT_KEY',KEY)
     monkeypatch.setenv('XLEAD_PROPOSAL_RETURN_ORIGIN',ORIGIN)
-    app=FastAPI(); app.include_router(build_router(None,None,lambda:None,lambda:None,'sk_live_fixture',lambda:False))
+    app=FastAPI(); app.include_router(build_router(None,None,lambda:None,lambda:None,'sk_live_fixture',lambda:disabled=='simulated_mode'))
     r=TestClient(app).post('/api/xlead/proposals/bridge',json={},headers={'Authorization':'Bearer '+KEY})
-    assert r.status_code==503
+    assert r.status_code==503 and r.json()['detail']=='Proposal billing is not enabled.'
 
 @pytest.mark.parametrize('months',[3,6,12])
 @pytest.mark.parametrize('initial',[True,False])
@@ -202,3 +207,71 @@ def test_legacy_order_form_cannot_prepare_or_reopen_checkout():
     # Legacy sandbox payment evidence is explicitly read-only, not consent.
     assert frozen_quote(legacy,require_order_form=False)==legacy
     with pytest.raises(HTTPException): frozen_quote({**q,'order_form_version':'old'})
+
+@pytest.mark.parametrize('mode',['void','support'])
+def test_operator_waiver_is_verified_read_only(mode):
+    from backend.xlead_sales_bridge import PrepaidOverageProvider,overage_metadata
+    item=dict(id=1,state='unknown',subscription_id='sub_test',user_id=USER,business_id=3,cycle_start='2027-01-01T00:00:00+00:00',cycle_end='2027-02-01T00:00:00+00:00',amount_cents=90)
+    invoice=dict(id='in_overage',livemode=True,billing_reason='manual',customer='cus_test',metadata=overage_metadata(item),currency='usd',total=90,subtotal=90,starting_balance=0,status='void',paid=False,amount_paid=0,charge=None,payment_intent=None,lines={'has_more':False,'data':[dict(amount=90,currency='usd',metadata=overage_metadata(item))]})
+    calls=[]
+    ledger=NS(overage=lambda i:item,waive=lambda i,e:(calls.append((i,e)) or {'state':'waived'}))
+    stripe=NS(Invoice=NS(list=lambda **kw:{'data':[invoice] if mode=='void' else [],'has_more':False},retrieve=lambda i,**kw:invoice))
+    p=PrepaidOverageProvider(None,stripe,'sk_live_fixture',ledger);p.binding=lambda i:('cus_test',None)
+    kwargs=dict(invoice_id='in_overage') if mode=='void' else dict(support_case='case_123456')
+    assert p.waive_unknown(1,principal='fixture-principal',worker_quiesced=True,operator='operator',reason='Confirmed no charge, forgive',**kwargs)['state']=='waived'
+    assert len(calls)==1 and calls[0][1]['method']==('void_invoice' if mode=='void' else 'support_no_invoice')
+    with pytest.raises(HTTPException): p.waive_unknown(1,principal='fixture-principal',worker_quiesced=True,operator='',reason='x',**kwargs)
+    with pytest.raises(HTTPException): p.waive_unknown(1,principal='fixture-principal',worker_quiesced=True,operator='op',reason='x')
+    if mode=='void':
+        for key,value in [('customer','cus_other'),('status','paid'),('charge','ch_bad'),('payment_intent','pi_bad'),('amount_paid',90)]:
+            old=invoice[key];invoice[key]=value
+            with pytest.raises(HTTPException): p.waive_unknown(1,principal='fixture-principal',worker_quiesced=True,operator='op',reason='x',**kwargs)
+            invoice[key]=old
+    else:
+        stripe.Invoice.list=lambda **kw:{'data':[invoice],'has_more':False}
+        with pytest.raises(HTTPException): p.waive_unknown(1,principal='fixture-principal',worker_quiesced=True,operator='op',reason='x',**kwargs)
+    assert len(calls)==1
+
+def test_operator_waiver_late_paid_is_reported_not_silently_consumed():
+    from backend.xlead_sales_bridge import PrepaidOverageProvider
+    ledger=NS(resolve=lambda *a:{'state':'waiver_conflict'})
+    stripe=NS(Invoice=NS(retrieve=lambda *a,**kw:{'id':'in_late','status':'paid'}))
+    p=PrepaidOverageProvider(None,stripe,'sk_live_fixture',ledger);p.binding=lambda i:('cus_test',None)
+    p.verify=lambda item,invoice,customer,paid:invoice
+    with pytest.raises(HTTPException,match='operator reconciliation required'):
+        p.reconcile({'id':1,'state':'waived'},'in_late')
+
+
+@pytest.mark.parametrize('amount',[0,30,49,True,None])
+def test_subminimum_overage_never_claims_or_contacts_stripe(amount):
+    from backend.xlead_sales_bridge import PrepaidOverageProvider
+    # No ledger or provider is installed: a call to either would fail.
+    p=PrepaidOverageProvider(None,None,'sk_live_fixture',None)
+    with pytest.raises(HTTPException,match='Subminimum USD overage'):
+        p.submit({'id':1,'state':'pending','amount_cents':amount})
+
+
+def test_credited_subminimum_requires_exact_verified_balance_reversal():
+    from backend.xlead_sales_bridge import PrepaidOverageProvider,overage_metadata
+    item=dict(id=3,state='unknown',subscription_id='sub_test',user_id=USER,business_id=3,cycle_start='2027-01-01T00:00:00+00:00',cycle_end='2027-02-01T00:00:00+00:00',amount_cents=30)
+    invoice=dict(id='in_small',livemode=True,billing_reason='manual',customer='cus_test',metadata=overage_metadata(item),currency='usd',total=30,subtotal=30,starting_balance=0,ending_balance=30,status='paid',paid=True,amount_paid=0,amount_due=0,charge=None,payment_intent=None,lines={'has_more':False,'data':[dict(amount=30,currency='usd',metadata=overage_metadata(item))]})
+    orig=dict(id='cbtxn_orig',customer='cus_test',livemode=True,currency='usd',type='invoice_too_small',invoice='in_small',amount=30,ending_balance=30,created=100)
+    rev=dict(id='cbtxn_rev',customer='cus_test',livemode=True,currency='usd',type='adjustment',amount=-30,ending_balance=0,created=101,metadata=dict(original_balance_transaction='cbtxn_orig',original_invoice='in_small',outbox_id='3'))
+    customer=dict(id='cus_test',livemode=True,balance=0)
+    entries=[]
+    ledger=NS(overage=lambda i:item,waive=lambda i,e:(entries.append(e) or {'state':'waived','waiver_audit':{'evidence':e}}))
+    stripe=NS(Invoice=NS(list=lambda **kw:{'data':[invoice],'has_more':False},retrieve=lambda i,**kw:invoice),
+              Customer=NS(retrieve=lambda *a,**kw:customer,retrieve_balance_transaction=lambda c,i,**kw:{'cbtxn_orig':orig,'cbtxn_rev':rev}[i]))
+    p=PrepaidOverageProvider(None,stripe,'sk_live_fixture',ledger);p.binding=lambda i:('cus_test',None)
+    kwargs=dict(operator='op',reason='Forgiven',principal='fixture-principal',worker_quiesced=True,invoice_id='in_small',original_balance_transaction='cbtxn_orig',reversal_balance_transaction='cbtxn_rev')
+    assert p.reconcile(item,'in_small') is False
+    result=p.waive_unknown(3,**kwargs)
+    assert result['state']=='waived' and entries[0]['method']=='credited_subminimum'
+    assert p.reconcile({**item,**result},'in_small') is True
+    for obj,key,bad in [(invoice,'payment_intent','pi_bad'),(invoice,'charge','ch_bad'),(invoice,'amount_paid',30),
+        (orig,'invoice','in_other'),(orig,'type','adjustment'),(rev,'amount',-29),(rev,'created',99),
+        (rev,'metadata',{'outbox_id':'4'}),(rev,'customer','cus_other'),(customer,'balance',1)]:
+        old=obj[key];obj[key]=bad
+        with pytest.raises(HTTPException): p.waive_unknown(3,**kwargs)
+        obj[key]=old
+    assert len(entries)==1

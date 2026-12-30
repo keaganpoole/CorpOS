@@ -40,6 +40,9 @@ class Ledger:
     def resolve(self, outbox_id, state, provider_id=None):
         return self._call("resolve", outbox_id=outbox_id, state=state, provider_id=provider_id)
 
+    def waive(self, outbox_id, evidence):
+        return self._call("waive", outbox_id=outbox_id, evidence=evidence)
+
     def recognize(self, subscription_id):
         return self._call("recognize", subscription_id=subscription_id)
 

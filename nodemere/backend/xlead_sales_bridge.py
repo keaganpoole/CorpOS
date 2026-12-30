@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import time
@@ -22,10 +23,14 @@ OVERAGE_PLANS = {'Essentials': (200, 2500), 'Pro': (1000, 10000), 'Ultra': (2500
 ORIGIN = 'https://nodemere.ai'
 META = {'xlead_attempt_id','xlead_proposal_id','xlead_lead_id','xlead_seller_id'}
 # A separate monthly ledger and provider-independent closure replaces the old
-# Stripe-renewal counter for prepaid sales. Actual provider staging and the
-# customer agreement for off-session monthly collection remain launch gates.
+# Stripe-renewal counter for prepaid sales. Staging verification 2026-12-30:
+# actual sandbox account-first Checkout, authenticated isolated Supabase,
+# signed event dispatch with test-only mode guard, initial/renewal/cancel,
+# monthly reset, subminimum balance reversal/waiver and captured $100 capped
+# standalone invoice with replay protection. This is not live activation;
+# every independent deployment/terms/collection flag remains required.
 MONTHLY_PREPAID_ALLOWANCES_SUPPORTED = True
-PREPAID_PROVIDER_STAGING_VERIFIED = False
+PREPAID_PROVIDER_STAGING_VERIFIED = True
 STRIPE_EVIDENCE_VERSION = '2024-06-20'
 
 
@@ -159,12 +164,104 @@ class PrepaidOverageProvider:
             if result.get('has_more'): return False
             invoices=[v for v in result.get('data',[]) if (v.get('metadata') or {}).get('nodemere_prepaid_overage_id')==str(item['id'])]
         if len(invoices)!=1 or invoices[0].get('status')!='paid': return False
-        invoice=self.verify(item,invoices[0],customer,paid=True)
-        self.ledger.resolve(item['id'],'paid',invoice['id'])
+        invoice=invoices[0]
+        if type(invoice.get('amount_paid')) is int and invoice['amount_paid']==0:
+            # Stripe may mark subminimum balance-only invoices paid despite no
+            # captured funds. Only acknowledge the already verified/audited
+            # reversal of that exact invoice, never credit it as a payment.
+            evidence=(item.get('waiver_audit') or {}).get('evidence') or {}
+            if (item.get('state')=='waived' and evidence.get('method')=='credited_subminimum'
+                and evidence.get('invoice_id')==invoice.get('id') and invoice.get('paid') is True
+                and invoice.get('amount_due')==0 and 'charge' in invoice and invoice['charge'] is None
+                and 'payment_intent' in invoice and invoice['payment_intent'] is None):
+                self.verify(item,invoice,customer)
+                return True
+            return False
+        invoice=self.verify(item,invoice,customer,paid=True)
+        result=self.ledger.resolve(item['id'],'paid',invoice['id'])
+        if isinstance(result,dict) and result.get('state')=='waiver_conflict':
+            logging.error('Prepaid overage waiver conflict: outbox %s requires operator review',item['id'])
+            fail(409,'A waived overage was later paid; operator reconciliation required.')
         return True
+
+    def waive_unknown(self, outbox_id, *, operator, reason, principal, worker_quiesced, invoice_id=None, support_case=None, original_balance_transaction=None, reversal_balance_transaction=None):
+        # Explicit trusted service invocation only. No Stripe mutations, no
+        # automatic reissue, and no assertion of payment on a waived amount.
+        if worker_quiesced is not True or not isinstance(principal,str) or not principal.strip() or len(principal)>160:
+            fail(422,'Verified operator principal and quiesced worker attestation required.')
+        if type(outbox_id) is not int or outbox_id < 1 or not isinstance(operator,str) or not operator.strip() or len(operator)>120 or not isinstance(reason,str) or not reason.strip() or len(reason)>500:
+            fail(422,'An authorized operator and waiver reason are required.')
+        if (invoice_id is None)==(support_case is None):
+            fail(422,'Supply either a void invoice or authoritative Stripe support case.')
+        if invoice_id is not None and (not isinstance(invoice_id,str) or not re.fullmatch(r'in_[A-Za-z0-9_]+',invoice_id)):
+            fail(422,'Invalid invoice reference.')
+        if support_case is not None and (not isinstance(support_case,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._/-]{5,119}',support_case)):
+            fail(422,'Invalid authoritative Stripe support case.')
+        credited=(original_balance_transaction is not None or reversal_balance_transaction is not None)
+        if credited and (invoice_id is None or support_case is not None or not all(isinstance(v,str) and re.fullmatch(r'cbtxn_[A-Za-z0-9_]+',v) for v in (original_balance_transaction,reversal_balance_transaction)) or original_balance_transaction==reversal_balance_transaction):
+            fail(422,'Both exact credited-balance transaction IDs are required.')
+        item=self.ledger.overage(outbox_id)
+        if item.get('state') not in {'unknown','waived'}: fail(409,'Only an unknown overage can be waived.')
+        customer,_=self.binding(item)
+        # Walk every page, not a potentially stale search index. Unknown
+        # absence alone is not proof: operator attests a Stripe support case.
+        matched=[]; cursor=None; seen=set()
+        while True:
+            result=self.stripe.Invoice.list(customer=customer,limit=100,**({'starting_after':cursor} if cursor else {}),**self.opts)
+            rows=result.get('data')
+            if not isinstance(rows,list) or type(result.get('has_more')) is not bool: fail(409,'Invoice evidence incomplete.')
+            for row in rows:
+                rid=row.get('id')
+                if not isinstance(rid,str) or rid in seen or row.get('customer')!=customer or row.get('livemode') is not True:
+                    fail(409,'Invoice listing is inconsistent.')
+                seen.add(rid)
+                if (row.get('metadata') or {}).get('nodemere_prepaid_overage_id')==str(outbox_id): matched.append(rid)
+            if result['has_more'] is False: break
+            if not rows: fail(409,'Invoice evidence incomplete.')
+            cursor=rows[-1]['id']
+        evidence={'method':'support_no_invoice' if support_case else 'credited_subminimum' if credited else 'void_invoice','customer_id':customer,
+                  'operator':operator.strip(),'reason':reason.strip(),'principal':principal.strip(),'worker_quiesced':True}
+        if support_case:
+            if matched: fail(409,'A matching invoice exists; reconcile with Stripe before waiver.')
+            evidence['support_case']=support_case
+        else:
+            if matched!=[invoice_id]: fail(409,'Unique matching invoice required.')
+            invoice=self.verify(item,self.stripe.Invoice.retrieve(invoice_id,**self.opts),customer)
+            if (invoice.get('id')!=invoice_id or type(invoice.get('amount_paid')) is not int or invoice.get('amount_paid')!=0
+                or 'payment_intent' not in invoice or invoice['payment_intent'] is not None
+                or 'charge' not in invoice or invoice['charge'] is not None):
+                fail(409,'Invoice does not establish an unpaid state.')
+            if credited:
+                amount=item['amount_cents']
+                if (type(amount) is not int or not 0<amount<50 or invoice.get('status')!='paid' or invoice.get('paid') is not True
+                    or invoice.get('amount_due')!=0 or invoice.get('ending_balance')!=amount):
+                    fail(409,'Invoice is not a subminimum balance-only obligation.')
+                original=self.stripe.Customer.retrieve_balance_transaction(customer,original_balance_transaction,**self.opts)
+                reversal=self.stripe.Customer.retrieve_balance_transaction(customer,reversal_balance_transaction,**self.opts)
+                account=self.stripe.Customer.retrieve(customer,**self.opts)
+                meta=reversal.get('metadata') or {}
+                if (original.get('id')!=original_balance_transaction or original.get('customer')!=customer
+                    or original.get('livemode') is not True or original.get('currency')!='usd'
+                    or original.get('type')!='invoice_too_small' or original.get('invoice')!=invoice_id
+                    or original.get('amount')!=amount or original.get('ending_balance')!=amount
+                    or reversal.get('id')!=reversal_balance_transaction or reversal.get('customer')!=customer
+                    or reversal.get('livemode') is not True or reversal.get('currency')!='usd'
+                    or reversal.get('type')!='adjustment' or reversal.get('amount')!=-amount or reversal.get('ending_balance')!=0
+                    or type(original.get('created')) is not int or type(reversal.get('created')) is not int or reversal['created']<original['created']
+                    or meta.get('original_balance_transaction')!=original_balance_transaction or meta.get('original_invoice')!=invoice_id
+                    or meta.get('outbox_id')!=str(outbox_id) or account.get('id')!=customer or account.get('livemode') is not True
+                    or account.get('balance')!=0):
+                    fail(409,'Exact customer balance reversal not verified.')
+                evidence.update(original_balance_transaction=original_balance_transaction,reversal_balance_transaction=reversal_balance_transaction)
+            elif invoice.get('status')!='void' or invoice.get('paid') is not False:
+                fail(409,'Invoice does not establish a terminal unpaid state.')
+            evidence['invoice_id']=invoice_id
+        return self.ledger.waive(outbox_id,evidence)
 
     def submit(self,item):
         if item.get('state')!='pending': fail(409,'Overage must be pending before a new claim.')
+        if type(item.get('amount_cents')) is not int or item['amount_cents']<50:
+            fail(409,'Subminimum USD overage must be waived before provider claim.')
         # A verified claim is consumed even when a downstream operation fails.
         # Never automatically retry a create/pay after an unknown result.
         claimed=self.ledger.claim(item['id'])
