@@ -3851,6 +3851,34 @@ const DemoContactSettings = ({ generation }) => {
   if (!details) return <p role="status" className="text-sm text-zinc-400">{error || 'Checking demo contact details…'}</p>;
   const displayPhone = (value) => value?.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, '($1) $2-$3');
   const phone = displayPhone(details.phone);
+  const maskDemoPhone = (event) => {
+    const input = event.currentTarget;
+    const raw = input.value;
+    const digits = raw.replace(/\D/g, '');
+    const international = raw.trimStart().startsWith('+') && !digits.startsWith('1');
+    // Preserve explicitly entered international numbers on the outbound field.
+    if (international && input.name === 'phone') {
+      input.value = '+' + digits.slice(0, 15);
+      return;
+    }
+    const hasCountryCode = (raw.trimStart().startsWith('+1') || (digits.length === 11 && digits.startsWith('1')));
+    const normalized = hasCountryCode ? digits.slice(1) : digits;
+    const formatted = maskStaffPhone(normalized);
+    if (formatted === raw) return;
+    const wasAtEnd = input.selectionStart == null || input.selectionStart === raw.length;
+    const digitsBeforeCaret = raw.slice(0, input.selectionStart ?? raw.length).replace(/\D/g, '').length;
+    input.value = formatted;
+    if (!wasAtEnd) {
+      const target = Math.max(0, digitsBeforeCaret - (hasCountryCode ? 1 : 0));
+      let count = 0;
+      let caret = 0;
+      while (caret < formatted.length && count < target) {
+        if (/\d/.test(formatted[caret])) count += 1;
+        caret += 1;
+      }
+      input.setSelectionRange(caret, caret);
+    }
+  };
   const fieldClass = 'w-full rounded-2xl border border-white/[0.08] bg-white/[0.035] px-4 py-3 text-sm text-white placeholder:text-zinc-700';
   return (
     <form key={details.contact_version || 'missing'} onSubmit={save}
@@ -3880,6 +3908,8 @@ const DemoContactSettings = ({ generation }) => {
             </div>
             {randomized ? <input id={`demo-contact-${field.key}`} readOnly value={field.randomLabel} className={fieldClass} />
               : <input id={`demo-contact-${field.key}`} type={field.type} name={field.key} disabled={saving}
+                inputMode={field.type === 'tel' ? 'tel' : undefined}
+                onChange={field.type === 'tel' ? maskDemoPhone : undefined}
                 required={field.required || (details.random_fields || []).includes(field.key)} placeholder={field.placeholder}
                 defaultValue={(details.random_fields || []).includes(field.key) ? '' : field.value || ''} className={fieldClass} />}
           </div>
