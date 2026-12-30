@@ -107,9 +107,28 @@ def random_contact_values(field, rows, seed):
         raise HTTPException(409, "Demo contact records must be unique.")
     rng = random.Random(seed)
     if field == "email":
-        # A seeded sample without replacement; example.com is reserved.
-        values = [f"demo-{seed}-{value:08x}@example.com"
-                  for value in rng.sample(range(2**32), len(ids))]
+        if str(seed).startswith("short:"):
+            # These resemble everyday addresses for text-only demo conversations.
+            # The randomized channel is blocked from real delivery, and the
+            # customer import excludes demo People and contact routing.
+            names = ("ada", "amy", "ana", "ava", "eva", "eve", "ivy", "kay", "lea", "lia",
+                     "liz", "meg", "mia", "nia", "noa", "zoe", "ali", "ben", "cal", "dan",
+                     "dom", "eli", "ian", "jay", "joe", "kai", "leo", "max", "rob", "sam",
+                     "ted", "tom", "kim")
+            domains = ("gmail.com", "yahoo.com", "icloud.com")
+            suffix_limit = 100 if len(ids) <= len(names) * 100 else 1000
+            locals_ = [f"{name}{suffix}" for name in names for suffix in range(suffix_limit)]
+            if len(ids) > len(locals_):
+                raise HTTPException(409, "There are too many records for unique fictional emails.")
+            chosen = rng.sample(locals_, len(ids))
+            # Balance the domain mix, then shuffle; every local part is unique.
+            mixed_domains = [domains[i % len(domains)] for i in range(len(ids))]
+            rng.shuffle(mixed_domains)
+            values = [f"{local}@{domain}" for local, domain in zip(chosen, mixed_domains)]
+        else:
+            # Existing random email generations stay unchanged until Random is selected again.
+            values = [f"demo-{seed}-{value:08x}@example.com"
+                      for value in rng.sample(range(2**32), len(ids))]
     else:
         areas = PEOPLE_AREAS if field == "phone" else STAFF_AREAS
         pool = [f"+1{area}555{suffix:04d}" for area in areas for suffix in range(100, 200)]
@@ -601,7 +620,8 @@ def build_router(store):
         if not regenerate <= selected:
             raise HTTPException(422, "Select Random before regenerating a contact field.")
         previous_seeds = current.get("random_seeds") or {}
-        seeds = {field: (token_hex(12) if field in regenerate or field not in previous_seeds
+        seeds = {field: ((("short:" if field == "email" else "") + token_hex(12))
+                         if field in regenerate or field not in previous_seeds
                          else previous_seeds[field]) for field in sorted(selected)}
         details = {}
         for field in ("phone", "email", "escalation_phone"):

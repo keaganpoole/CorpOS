@@ -226,7 +226,9 @@ def test_random_outbound_200_unique_and_independent_from_email(prepared):
     assert response.status_code == 200
     assert phones == [row["phone"].split(":",3)[-1] for row in people]
     emails = [row["email"].split(":",3)[-1] for row in people]
-    assert len(set(emails)) == 200 and all(e.endswith("@example.com") for e in emails)
+    assert len(set(emails)) == 200 and all(re.fullmatch(r"[a-z]{3}[0-9]{1,2}@(gmail|yahoo|icloud)[.]com", e) for e in emails)
+    assert {email.split("@")[1] for email in emails} == {"gmail.com", "yahoo.com", "icloud.com"}
+    assert max(map(len, emails)) <= 16
     saved = client.get(PATH).json()
     assert client.post(PATH,json={"generation":3,"random_fields":["phone","email"],
           "rerandomize_fields":["phone"],"contact_version":version}).status_code == 409
@@ -294,3 +296,16 @@ def test_random_escalation_saved_to_each_staff_record(prepared, monkeypatch):
     values = [row["phone"].split(":",3)[-1] for row in staff]
     assert len(set(values)) == len(staff)
     assert all(row["phone"].endswith(":+12075550199") for row in people)
+
+
+
+def test_short_random_emails_unique_at_max_roster_and_legacy_stable():
+    import re
+    rows = [{"id":i} for i in range(10000)]
+    values = demo_preparation.random_contact_values("email", rows, "short:fixture")
+    assert len(set(values.values())) == 10000
+    assert all(re.fullmatch(r"[a-z]{3}[0-9]{1,3}@(gmail|yahoo|icloud)[.]com", address) for address in values.values())
+    assert max(map(len, values.values())) <= 17
+    assert demo_preparation.random_contact_values("email", rows, "short:fixture") == values
+    legacy = demo_preparation.random_contact_values("email", rows[:200], "oldseed")
+    assert len(set(legacy.values())) == 200 and all(e.endswith("@example.com") for e in legacy.values())
