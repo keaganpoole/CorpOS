@@ -231,6 +231,7 @@ partners = Partners(supabase_admin, auth_url=customer_auth_url, auth_key=custome
 app.include_router(partners.router(get_current_user))
 partner_worker = None
 scheduled_call_worker = None
+prepaid_usage_worker = None
 NODEMERE_LEGAL_ACCEPTANCE_KEY = "nodemere_legal_acceptance_v2026_10_28"
 NODEMERE_LEGAL_ACCEPTANCE_VERSION = "2026-10-28"
 # scheduler = AsyncIOScheduler()
@@ -2270,6 +2271,7 @@ async def startup_scenario_engine():
     global scenario_engine
     global partner_worker
     global scheduled_call_worker
+    global prepaid_usage_worker
     from .audit import enforced
     from .envelope import writes_enabled, keyring
     enforced()  # Invalid production mode is a startup failure, not a silent bypass.
@@ -2279,6 +2281,8 @@ async def startup_scenario_engine():
         partner_worker = asyncio.create_task(partners.run())
     if os.getenv("NODEMERE_SCHEDULED_CALLS", "").lower() in {"1", "true", "on"}:
         scheduled_call_worker = asyncio.create_task(scheduled_calls.run())
+    if prepaid_ledger_enabled():
+        prepaid_usage_worker = asyncio.create_task(run_prepaid_usage_worker())
     if elevenlabs_api_key and (elevenlabs_agent_id_inbound or elevenlabs_agent_id_intercom or elevenlabs_agent_id_outbound):
         try:
             BUSINESS_KNOWLEDGE_STARTUP_TASK = asyncio.create_task(delayed_startup_business_knowledge_sync())
@@ -2301,6 +2305,11 @@ async def shutdown_scenario_engine():
     global BUSINESS_KNOWLEDGE_WATCH_TASK
     global partner_worker
     global scheduled_call_worker
+    global prepaid_usage_worker
+    if prepaid_usage_worker:
+        prepaid_usage_worker.cancel()
+        await asyncio.gather(prepaid_usage_worker, return_exceptions=True)
+        prepaid_usage_worker = None
     if scheduled_call_worker:
         scheduled_call_worker.cancel()
         await asyncio.gather(scheduled_call_worker, return_exceptions=True)
@@ -3609,6 +3618,9 @@ async def add_security_headers(request: Request, call_next):
 
 def is_public_api_route(request: Request) -> bool:
     path = request.url.path
+    # Dedicated server-to-server proposal route verifies its own scoped secret.
+    if request.method == 'POST' and path == '/api/xlead/proposals/bridge':
+        return True
     # Partner routes verify the dedicated Supabase Auth role. Attribution capture
     # verifies main Auth itself, before the new customer has a membership.
     if path.startswith("/api/partners/") or path in {
@@ -5625,6 +5637,50 @@ def parse_usage_seconds(value) -> int:
     except (TypeError, ValueError):
         return 0
 
+
+def prepaid_ledger_enabled():
+    return os.getenv('NODEMERE_PREPAID_LEDGER_ENABLED') == '1'
+
+
+def prepaid_ledger():
+    from .prepaid_usage import Ledger
+    return Ledger(getattr(supabase_admin,'raw',supabase_admin))
+
+
+def prepaid_snapshot(user_id, business_id):
+    if not prepaid_ledger_enabled() or demo.in_demo() or not business_id:
+        return {'managed':False}
+    try:
+        return prepaid_ledger().snapshot(user_id, business_id)
+    except Exception:
+        raise HTTPException(503,'Prepaid call allowance could not be verified.') from None
+
+
+def record_prepaid_provider_usage(user_id, business_id, webhook_type, call_log):
+    if not prepaid_ledger_enabled() or demo.in_demo() or not business_id:
+        return False
+    ledger=prepaid_ledger()
+    if webhook_type!='post_call_transcription':
+        return ledger.has_history(user_id,business_id,at=call_log.get('started_at'))
+    started=call_log.get('started_at'); conversation=call_log.get('conversation_id'); duration=call_log.get('duration_seconds')
+    if not started or not conversation or type(duration) is not int or duration<0:
+        if ledger.has_history(user_id,business_id):
+            raise HTTPException(503,'Authoritative call usage was incomplete; retry the provider event.')
+        return False
+    try:
+        return ledger.record(user_id,business_id,'elevenlabs:'+str(conversation),started,duration).get('managed') is True
+    except Exception:
+        # Do not fall back to the old aggregate after an unknown ledger write.
+        # The signed provider can retry the same cumulative conversation safely.
+        raise HTTPException(503,'Prepaid call usage could not be recorded.') from None
+
+
+def record_legacy_tool_usage(user_id,business_id,seconds,started_at=None):
+    if prepaid_ledger_enabled() and not demo.in_demo() and business_id and prepaid_ledger().has_history(
+            user_id,business_id,at=parse_optional_datetime(started_at) if started_at else None):
+        return  # Signed final transcription supplies the authoritative duration.
+    increment_business_usage_summary(business_id,seconds)
+
 def increment_business_usage_summary(business_id, duration_delta_seconds) -> None:
     business_id = int_or_none(business_id)
     duration_delta_seconds = parse_usage_seconds(duration_delta_seconds)
@@ -5887,6 +5943,14 @@ def enforce_call_minutes(user_id: str, business: Optional[dict], *, direction: s
     overage_enabled = context["entitlements"].get("overage_enabled") is True
     overage_cap_cents = int(context["entitlements"].get("overage_cap_cents") or 0)
 
+    prepaid=prepaid_snapshot(normalized_user_id,business.get('id'))
+    if prepaid.get('managed'):
+        used_seconds=prepaid['used_seconds']; included_seconds=prepaid['included_seconds']
+        estimated_overage_amount_cents=prepaid['estimated_overage_amount_cents']
+        overage_enabled=True; overage_cap_cents=prepaid['overage_cap_cents']
+        if prepaid.get('billing_blocked'):
+            raise HTTPException(402,detail={'code':'prepaid_overage_pending','message':'A previous monthly usage cycle is awaiting billing confirmation.'})
+
     if used_seconds >= included_seconds and not overage_enabled:
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
@@ -5925,6 +5989,12 @@ def get_usage_snapshot(user_id: str) -> dict:
     billable_overage_minutes = math.ceil(overage_seconds / 60) if overage_seconds else 0
     estimated_overage_amount_cents = billable_overage_minutes * overage_rate_cents
     overage_cap_cents = int(context["entitlements"].get("overage_cap_cents") or 0)
+    prepaid=prepaid_snapshot(user_id,business.get('id'))
+    if prepaid.get('managed'):
+        used_seconds=prepaid['used_seconds']; included_seconds=prepaid['included_seconds']; overage_seconds=prepaid['overage_seconds']
+        overage_rate_cents=prepaid['overage_price_per_minute_cents']; overage_cap_cents=prepaid['overage_cap_cents']
+        billable_overage_minutes=math.ceil(overage_seconds/60) if overage_seconds else 0
+        estimated_overage_amount_cents=prepaid['estimated_overage_amount_cents']
     overage_limit_reached = bool(
         context["entitlements"].get("overage_enabled") is True
         and overage_cap_cents > 0
@@ -5961,12 +6031,13 @@ def get_usage_snapshot(user_id: str) -> dict:
         "overage_cap_cents": overage_cap_cents or None,
         "remaining_overage_cap_cents": max(0, overage_cap_cents - estimated_overage_amount_cents) if overage_cap_cents else None,
         "overage_limit_reached": overage_limit_reached,
-        "billing_access": context["plan"] == "free" or context["status"] in SUBSCRIPTION_ACCESS_STATUSES,
+        "billing_access": (context["plan"] == "free" or context["status"] in SUBSCRIPTION_ACCESS_STATUSES) and not prepaid.get('billing_blocked'),
         "overage_enabled": context["entitlements"].get("overage_enabled") is True,
         "usage_percent": round(usage_percent, 2),
         "alert_level": alert_level,
-        "cycle_started_at": business.get("current_cycle_started_at"),
-        "cycle_ends_at": business.get("current_cycle_ends_at"),
+        "cycle_started_at": prepaid.get('period_start') if prepaid.get('managed') else business.get("current_cycle_started_at"),
+        "cycle_ends_at": prepaid.get('period_end') if prepaid.get('managed') else business.get("current_cycle_ends_at"),
+        **({'prepaid_billing_pending': bool(prepaid.get('billing_blocked'))} if prepaid.get('managed') else {}),
     }
 
 
@@ -10809,7 +10880,7 @@ async def legacy_server_tool(
         claim_call_milestones(supabase, saved)
         record_call_nest_event(supabase, saved)
         if not is_activation_agent_call({"agent_id": call_log.get("elevenlabs_agent_id")}):
-            increment_business_usage_summary(call_log.get("business_id"), duration_seconds)
+            record_legacy_tool_usage(user_id,call_log.get("business_id"),duration_seconds,call_log.get('started_at'))
         return {"ok": True, "call_log": saved}
 
     if normalized_tool == "transfer-call":
@@ -11246,7 +11317,9 @@ async def persist_elevenlabs_event(payload):
     saved_duration_seconds = parse_usage_seconds(saved.get("duration_seconds") or call_log.get("duration_seconds"))
     usage_business_id = saved.get("business_id") or call_log.get("business_id") or (existing[0].get("business_id") if existing else None)
     if not is_activation_agent_call({"agent_id": call_log.get("elevenlabs_agent_id") or saved.get("elevenlabs_agent_id")}):
-        increment_business_usage_summary(usage_business_id, max(0, saved_duration_seconds - (previous_duration_seconds or 0)))
+        managed_usage=record_prepaid_provider_usage(tenant.owner_id,usage_business_id,webhook_type,call_log)
+        if not managed_usage:
+            increment_business_usage_summary(usage_business_id,max(0,saved_duration_seconds-(previous_duration_seconds or 0)))
     if call_log.get("hired_receptionist_id"):
         refresh_receptionist_call_metrics(call_log.get("hired_receptionist_id"))
 
@@ -14956,6 +15029,15 @@ async def get_money_table_data(current_rep: str = Depends(get_current_rep)):
 
 
 # --- Billing Endpoints ---
+from .xlead_sales_bridge import (build_router as build_xlead_sales_bridge_router, Store as XLeadProposalStore,
+    verify_paid_checkout as verify_xlead_paid_checkout, verify_bound_subscription as verify_xlead_bound_subscription,
+    verify_subscription_invoice as verify_xlead_subscription_invoice, subscription_invoice_metadata, subscription_invoice_id,
+    PrepaidOverageProvider, PREPAID_PROVIDER_STAGING_VERIFIED)
+app.include_router(build_xlead_sales_bridge_router(
+    getattr(supabase_admin, 'raw', supabase_admin), stripe, get_current_user,
+    current_tenant.get, STRIPE_LIVE_SECRET_KEY, is_payment_test_mode,
+))
+
 @app.get("/plans", tags=["Billing"])
 async def get_plans():
     try:
@@ -15048,6 +15130,17 @@ async def create_checkout_session(request: CreateCheckoutSessionRequest, current
         "mode": "test",
         "subscription": serialize_stripe_subscription(subscription),
       }
+
+    if os.getenv('NODEMERE_XLEAD_LEASES_ENABLED') == '1':
+      # Both checkout paths reserve the same account before contacting Stripe.
+      # Ordinary checkout's Stripe expiry is 24h by default.
+      try:
+        XLeadProposalStore(getattr(supabase_admin, 'raw', supabase_admin)).call(
+            'regular_claim', user_id=str(current_user_id), attempt=str(uuid4()),
+            expires_at=int(datetime.now(timezone.utc).timestamp())+86520,
+        )
+      except HTTPException as exc:
+        return JSONResponse(status_code=exc.status_code, content={'detail':exc.detail})
 
     if not customer_id:
       customer = stripe.Customer.create(email=user_email, metadata={'supabase_user_id': str(current_user_id)})
@@ -16262,6 +16355,97 @@ async def update_payment(request: PaymentUpdateRequest, current_user: dict = Dep
 
     return updated_payment
 
+def apply_verified_prepaid_invoice(invoice_id):
+    """Only captured, exact subscription collections can extend allowance coverage."""
+    raw=getattr(supabase_admin,'raw',supabase_admin)
+    evidence=verify_xlead_subscription_invoice(raw,stripe,STRIPE_LIVE_SECRET_KEY,invoice_id)
+    user_id=evidence['user_id']; subscription_id=evidence['subscription_id']
+    businesses=raw.table('businesses').select('id').eq('user_id',user_id).eq('is_demo',False).limit(2).execute().data or []
+    if len(businesses)!=1: raise HTTPException(409,'No unique owned business for the paid proposal.')
+    business_id=businesses[0]['id']
+    users=raw.table('users').select('stripe_subscription_id,account_status').eq('id',user_id).limit(1).execute().data or []
+    if not users or users[0].get('account_status') in {'closed','disabled','pending_deletion'} or users[0].get('stripe_subscription_id') not in {None,subscription_id}:
+        raise HTTPException(409,'Paid proposal account needs review.')
+    ledger=prepaid_ledger()
+    # Allowance activation and the account's plan/status are one locked DB
+    # transaction. A cancellation or duplicate invoice cannot race a second
+    # independent profile update and accidentally resurrect access.
+    result=ledger.activate(user_id,business_id,subscription_id,invoice_id,evidence['plan'],evidence['term_months'],
+                           evidence['period_start'],evidence['period_end'],evidence['paid_at'])
+    if not result.get('managed'): raise HTTPException(503,'Paid allowance activation could not be verified.')
+
+
+def run_prepaid_usage_tick():
+    ledger=prepaid_ledger(); ledger.close()
+    if not PREPAID_PROVIDER_STAGING_VERIFIED or is_payment_test_mode(): return
+    provider=PrepaidOverageProvider(getattr(supabase_admin,'raw',supabase_admin),stripe,STRIPE_LIVE_SECRET_KEY,ledger)
+    charge_enabled=(os.getenv('NODEMERE_PREPAID_OVERAGE_AUTOCOLLECTION_ENABLED')=='1'
+                    and os.getenv('NODEMERE_PREPAID_OVERAGE_TERMS_VERIFIED')=='1')
+    for item in ledger.pending():
+        try:
+            if item['state']=='unknown': provider.reconcile(item)
+            elif charge_enabled and item['state']=='pending': provider.submit(item)
+        except Exception:
+            # Claimed unknown payments remain blocked for read-only/manual
+            # reconciliation, not an automated repeated charge attempt.
+            logging.warning('main.prepaid_usage_worker.event_1')
+
+
+async def run_prepaid_usage_worker():
+    while True:
+        try: await asyncio.to_thread(run_prepaid_usage_tick)
+        except Exception: logging.warning('main.prepaid_usage_worker.event_2')
+        await asyncio.sleep(60)
+
+
+def handle_prepaid_stripe_event(event):
+    """Return True for sales-proposal billing; keep ordinary billing untouched."""
+    if event.get('account'): return False
+    kind=event['type']; obj=event['data']['object']; meta=obj.get('metadata') or {}
+    invoice_event=kind.startswith('invoice.')
+    sub=subscription_invoice_id(obj) if invoice_event else obj.get('subscription') if kind.startswith('checkout.session.') else obj.get('id') if kind.startswith('customer.subscription.') else None
+    sales_meta=subscription_invoice_metadata(obj) if invoice_event else meta
+    is_sales=bool(sales_meta.get('xlead_attempt_id'))
+    is_overage=bool(invoice_event and meta.get('nodemere_prepaid_overage_id'))
+    if not is_sales and not is_overage and not (prepaid_ledger_enabled() and sub and (invoice_event or kind.startswith('customer.subscription.'))): return False
+    if not prepaid_ledger_enabled(): raise HTTPException(503,'Prepaid ledger processing is not configured.')
+    ledger=prepaid_ledger(); raw=getattr(supabase_admin,'raw',supabase_admin)
+    recognized=ledger.recognize(sub) if sub else {'managed':False}
+    if not is_sales and not is_overage and not recognized.get('managed'): return False
+    if event.get('livemode') is not True: raise HTTPException(409,'Test events cannot activate prepaid billing.')
+    if is_overage:
+        if kind in {'invoice.paid','invoice.payment_succeeded'}:
+            if not PREPAID_PROVIDER_STAGING_VERIFIED: raise HTTPException(503,'Standalone overage verification is not enabled.')
+            item=ledger.overage(int(meta['nodemere_prepaid_overage_id']))
+            provider=PrepaidOverageProvider(raw,stripe,STRIPE_LIVE_SECRET_KEY,ledger)
+            if not provider.reconcile(item,obj['id']): raise HTTPException(409,'Standalone overage payment needs reconciliation.')
+        # The separate manual invoice must never affect legacy subscription
+        # activation, legacy salesperson points or renewal commission totals.
+        return True
+    if kind=='checkout.session.completed':
+        verify_xlead_paid_checkout(raw,stripe,STRIPE_LIVE_SECRET_KEY,obj)
+        if not obj.get('invoice'): raise HTTPException(409,'Paid proposal checkout invoice unavailable.')
+        apply_verified_prepaid_invoice(obj['invoice'])
+        return True
+    if invoice_event:
+        if kind in {'invoice.paid','invoice.payment_succeeded'}:
+            apply_verified_prepaid_invoice(obj['id'])
+        # No legacy invoice-created usage reset or overage line insertion for
+        # prepaid subscriptions; failed renewal grants no future coverage.
+        return True
+    if kind=='customer.subscription.deleted':
+        if not recognized.get('managed'): raise HTTPException(409,'Unknown prepaid cancellation.')
+        current=stripe.Subscription.retrieve(sub,api_key=STRIPE_LIVE_SECRET_KEY)
+        row=verify_xlead_bound_subscription(raw,stripe,STRIPE_LIVE_SECRET_KEY,current)
+        if row['user_id']!=recognized['user_id'] or current.get('status')!='canceled' or type(current.get('ended_at')) is not int:
+            raise HTTPException(409,'Prepaid cancellation could not be confirmed.')
+        ledger.cancel(recognized['user_id'],sub,datetime.fromtimestamp(current['ended_at'],timezone.utc))
+        return True
+    # Subscription status events are not evidence of payment; only an actual
+    # paid invoice extends access. Cancellation above truncates coverage.
+    return True
+
+
 @app.post("/stripe-webhook", tags=["Billing"])
 async def stripe_webhook(request: Request, stripe_signature: str = Header(None)):
     if not stripe_webhook_secret and not stripe_connect_webhook_secret and not stripe_connect_test_webhook_secret:
@@ -16301,6 +16485,10 @@ async def stripe_webhook(request: Request, stripe_signature: str = Header(None))
     event_type = event["type"]
     connected_account_id = event.get("account")
     is_connected_account_event = bool(connected_account_id)
+    if not is_connected_account_event and await asyncio.to_thread(handle_prepaid_stripe_event,event):
+        if event_type in {'checkout.session.completed','invoice.paid'}:
+            await asyncio.to_thread(record_verified_billing_event,supabase_admin,event)
+        return {'status':'success'}
     # Only the signature-verified platform event can establish paid conversion.
     # This is independent of downstream legacy billing handling and best effort.
     await asyncio.to_thread(record_verified_billing_event, supabase_admin, event)
@@ -16352,13 +16540,14 @@ async def stripe_webhook(request: Request, stripe_signature: str = Header(None))
             # Extract source from price metadata
             # The user has added a 'source' key to the metadata of the Stripe price.
             source = price_data.get('metadata', {}).get('source')
-            source = source.lower() # Store source in lowercase
+            source = str(source or '').lower() # Store source in lowercase
 
             # Extract billing period
             if price_data.get('recurring') and price_data['recurring'].get('interval'):
                 interval = price_data['recurring']['interval']
                 if interval == 'month':
-                    billing_period = 'monthly'
+                    count = price_data['recurring'].get('interval_count',1)
+                    billing_period = {1:'monthly',3:'quarterly',6:'semiannual',12:'yearly'}.get(count)
                 elif interval == 'year':
                     billing_period = 'yearly'
 

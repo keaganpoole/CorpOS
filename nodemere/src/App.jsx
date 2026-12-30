@@ -8,6 +8,7 @@ import HomePage from './pages/HomePage';
 import PricingPage from './pages/PricingPage';
 import OfferPage from './pages/OfferPage';
 import AuthPage from './pages/AuthPage';
+import SalesProposalPage from './pages/SalesProposalPage';
 import DemoInvitePage from './pages/DemoInvitePage';
 import OAuthConsentPage from './pages/OAuthConsentPage';
 import AccountRecoveryPage from './pages/AccountRecoveryPage';
@@ -176,6 +177,7 @@ function AppContent() {
         <Route path="/" element={<><VisitorTracking /><HomePage /></>} />
         <Route path="/pricing" element={<PricingPage />} />
         <Route path="/auth" element={<AuthPage />} />
+        <Route path="/sales-proposal" element={<SalesProposalPage />} />
         <Route path="/oauth/consent" element={<OAuthConsentPage />} />
         <Route path="/invite/:invitationId" element={<AuthPage />} />
         <Route path="/demo/join" element={<DemoInvitePage />} />
