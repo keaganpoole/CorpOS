@@ -3,7 +3,7 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException, FastAPI
 from fastapi.testclient import TestClient
-from backend.xlead_sales_bridge import Bridge, Provider, frozen_quote, build_router, MONTHLY_PREPAID_ALLOWANCES_SUPPORTED, PREPAID_PROVIDER_STAGING_VERIFIED
+from backend.xlead_sales_bridge import Bridge, Provider, frozen_quote, build_router, MONTHLY_PREPAID_ALLOWANCES_SUPPORTED, PREPAID_PROVIDER_STAGING_VERIFIED, overage_disclosure, ORDER_FORM_VERSION
 NOW=2000000000
 USER=str(uuid4())
 META={f'xlead_{name}_id':str(uuid4()) for name in ('attempt','proposal','seller','lead')}
@@ -12,7 +12,7 @@ ORIGIN='https://xlead-crm.onrender.com'
 
 def quote(plan,months,setup):
     amount={'Essentials':20000,'Pro':60000,'Ultra':110000}[plan]*months*(100-{3:0,6:5,12:10}[months])//100
-    return dict(plan=plan,months=months,subscription_cents=amount,renewal_cents=amount,setup_cents=setup,total_cents=amount+setup,email='buyer@example.test',terms_version='2026-10-28',terms_url='https://nodemere.ai/terms')
+    return dict(plan=plan,months=months,subscription_cents=amount,renewal_cents=amount,setup_cents=setup,total_cents=amount+setup,email='buyer@example.test',terms_version='2026-10-28',terms_url='https://nodemere.ai/terms',order_form_version=ORDER_FORM_VERSION,overage=overage_disclosure(plan))
 
 class FakeStore:
     def __init__(self): self.row={}
@@ -177,3 +177,28 @@ def test_standalone_overage_outbox_never_recharges_unknown(uncertain):
     assert ledger.resolutions==[(1,'paid','in_overage')] and ledger.claims==1
     assert [name for name,_ in calls]==['create','line','finalize','pay']
     assert len({data['idempotency_key'] for _,data in calls})==4
+
+
+@pytest.mark.parametrize('field,bad',[
+    ('monthly_minutes',999),('cents_per_excess_minute',31),('monthly_cap_cents',2500),
+    ('reset','calendar_month'),('unused_minutes_carry_forward',True),('round_up',1),
+    ('billed_separately',False),('saved_payment_method_authorized',False)])
+def test_reject_tampered_order_form_policy(field,bad):
+    q=quote('Pro',3,49900); q['overage'][field]=bad
+    with pytest.raises(HTTPException): frozen_quote(q)
+
+
+def test_legacy_order_form_cannot_prepare_or_reopen_checkout():
+    q=quote('Pro',3,49900)
+    legacy={k:v for k,v in q.items() if k not in ('order_form_version','overage')}
+    stripe,store,bridge,body=sample(q)
+    with pytest.raises(HTTPException):
+        bridge.service({**body,'quote':legacy},'Bearer '+KEY,'xlead-checkout/'+META['xlead_attempt_id'])
+    token=bridge.service(body,'Bearer '+KEY,'xlead-checkout/'+META['xlead_attempt_id'])['url'].split('#')[1]
+    store.row['quote']=legacy
+    with pytest.raises(HTTPException):
+        bridge.checkout(token,USER)
+    assert not stripe.calls
+    # Legacy sandbox payment evidence is explicitly read-only, not consent.
+    assert frozen_quote(legacy,require_order_form=False)==legacy
+    with pytest.raises(HTTPException): frozen_quote({**q,'order_form_version':'old'})

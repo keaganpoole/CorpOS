@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {createRequire} from 'node:module';
+const require=createRequire(import.meta.url);
+const {PGlite}=require('@electric-sql/pglite');
+const db=new PGlite();
+const user='11111111-1111-4111-8111-111111111111';
+const attempt='22222222-2222-4222-8222-222222222222';
+const proposal='33333333-3333-4333-8333-333333333333';
+const metadata={xlead_attempt_id:attempt,xlead_proposal_id:proposal,xlead_seller_id:'admin',xlead_lead_id:proposal};
+const policy={monthly_minutes:1000,cents_per_excess_minute:30,monthly_cap_cents:10000,reset:'monthly_anniversary',unused_minutes_carry_forward:false,round_up:true,billed_separately:true,saved_payment_method_authorized:true};
+const quote={email:'buyer@example.test',plan:'Pro',months:3,subscription_cents:180000,setup_cents:49900,total_cents:229900,renewal_cents:180000,terms_version:'2026-10-28',terms_url:'https://nodemere.ai/terms',order_form_version:'2026-12-30',overage:policy};
+try {
+await db.exec(`create role anon; create role authenticated; create role service_role bypassrls;
+create schema auth; create table auth.users(id uuid primary key,email text not null,email_confirmed_at timestamptz);
+create table users(id uuid primary key,onboarded boolean, stripe_customer_id text,stripe_subscription_id text, plan text default 'free',account_status text default 'active',subscription_status text,source text,billing_period text,months_subscribed int,trial_start_date date,trial_end_date date,started_trial boolean,card_retries int,log text);
+create table businesses(id bigint primary key,user_id uuid not null,is_demo boolean,current_cycle_started_at timestamptz,current_cycle_ends_at timestamptz,current_cycle_included_seconds bigint,current_cycle_used_seconds bigint,current_cycle_overage_seconds bigint);
+create table plans(slug text primary key,entitlements jsonb not null);
+insert into users(id,onboarded) values('${user}',true);
+insert into auth.users values('${user}','buyer@example.test',now());
+insert into businesses(id,user_id,is_demo) values(1,'${user}',false);
+insert into plans values('pro','{"included_call_minutes":9999,"overage_enabled":true,"overage_price_per_minute_cents":90,"overage_cap_cents":20000}');`);
+for(const file of ['20261230023734_xlead_sales_bridge.sql','20261230023740_nodemere_prepaid_usage.sql','20261230043358_nodemere_prepaid_accepted_policy.sql'])
+ await db.exec(await readFile(new URL('../supabase/migrations/'+file,import.meta.url),'utf8'));
+const call=async(fn,action,data)=>(await db.query('select public.'+fn+'($1,$2::jsonb) v',[action,JSON.stringify(data)])).rows[0].v;
+const bridge=(a,d)=>call('nodemere_xlead_proposal_action',a,d);
+const ledger=(a,d)=>call('nodemere_prepaid_usage_action',a,d);
+const token_hash='1'.repeat(64);
+const prep={attempt,metadata,quote,token_hash,expires_at:Math.floor(Date.now()/1000)+3500};
+assert.equal((await bridge('prepare',prep)).attempt,attempt);
+assert.equal((await bridge('prepare',{...prep,quote:{...quote,overage:{...policy,monthly_minutes:1}}})).status,409);
+assert.equal((await bridge('bind',{token_hash,user_id:user})).user_id,user);
+assert.equal((await bridge('customer',{attempt,user_id:user,customer_id:'cus_fixture',price_id:'price_fixture',setup_price_id:'price_setup'})).customer_id,'cus_fixture');
+assert.equal((await bridge('checkout',{attempt,user_id:user,checkout_id:'cs_live_fixture'})).checkout_id,'cs_live_fixture');
+const term={user_id:user,business_id:1,subscription_id:'sub_fixture',invoice_id:'in_fixture',plan:'pro',term_months:3,period_start:'2028-01-31T00:00:00Z',period_end:'2028-04-30T00:00:00Z',paid_at:'2028-01-31T00:00:00Z',attempt_id:attempt,checkout_id:'cs_live_fixture',order_form_version:'2026-12-30',overage:policy};
+for(const changed of [{order_form_version:null},{checkout_id:'cs_live_other'},{attempt_id:proposal},{overage:{...policy,saved_payment_method_authorized:false}},{overage:{...policy,monthly_minutes:9999}}])
+ await assert.rejects(()=>ledger('activate',{...term,...changed}));
+assert.equal((await db.query('select count(*)::int n from nodemere_prepaid_contracts')).rows[0].n,0);
+assert.equal((await ledger('activate',term)).managed,true);
+assert.equal((await ledger('activate',term)).managed,true);
+const snap=await ledger('snapshot',{user_id:user,business_id:1,at:'2028-02-01T00:00:00Z'});
+assert.equal(snap.included_seconds,60000); assert.equal(snap.overage_price_per_minute_cents,30); assert.equal(snap.overage_cap_cents,10000);
+assert.equal((await db.query('select plan,months_subscribed from users')).rows[0].plan,'pro');
+const renewal={...term,invoice_id:'in_renewal',period_start:'2028-04-30T00:00:00Z',period_end:'2028-07-31T00:00:00Z',paid_at:'2028-04-30T00:00:00Z'};
+await assert.rejects(()=>ledger('activate',{...renewal,overage:{...policy,monthly_cap_cents:20000}}));
+assert.equal((await ledger('activate',renewal)).managed,true);
+assert.equal((await ledger('snapshot',{user_id:user,business_id:1,at:'2028-06-01T00:00:00Z'})).included_seconds,60000);
+const grants=(await db.query("select has_function_privilege('anon','public.nodemere_prepaid_usage_action(text,jsonb)','EXECUTE') anon,has_function_privilege('authenticated','public.nodemere_prepaid_usage_action(text,jsonb)','EXECUTE') auth,has_function_privilege('service_role','public.nodemere_prepaid_usage_action(text,jsonb)','EXECUTE') svc")).rows[0];
+assert.deepEqual(grants,{anon:false,auth:false,svc:true});
+console.log('Accepted policy immutable across changed plans, bad consent/binding rejected, renewal uses original monthly allowance, service-only ACL passed');
+} finally {await db.close()}

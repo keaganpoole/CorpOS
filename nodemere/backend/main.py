@@ -16371,7 +16371,9 @@ def apply_verified_prepaid_invoice(invoice_id):
     # transaction. A cancellation or duplicate invoice cannot race a second
     # independent profile update and accidentally resurrect access.
     result=ledger.activate(user_id,business_id,subscription_id,invoice_id,evidence['plan'],evidence['term_months'],
-                           evidence['period_start'],evidence['period_end'],evidence['paid_at'])
+                           evidence['period_start'],evidence['period_end'],evidence['paid_at'],
+                           attempt_id=evidence['attempt_id'],checkout_id=evidence['checkout_id'],
+                           order_form_version=evidence['order_form_version'],overage=evidence['overage'])
     if not result.get('managed'): raise HTTPException(503,'Paid allowance activation could not be verified.')
 
 

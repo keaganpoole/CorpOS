@@ -124,7 +124,7 @@ class SyntheticBindingDB:
 
 
 def verify_fixture(reader,key,manifest,catalog_ids,setup_id):
-    quote=frozen_quote(manifest['quote']); meta=verified_metadata(manifest['metadata'])
+    quote=frozen_quote(manifest['quote'],require_order_form=False); meta=verified_metadata(manifest['metadata'])
     row=dict(attempt=meta['xlead_attempt_id'],metadata=meta,quote=quote,user_id=manifest['supabase_user_id'],
              customer_id=manifest['customer_id'],checkout_id=manifest['checkout_id'],
              price_id=catalog_ids[f'{quote["plan"]}:{quote["months"]}'],setup_price_id=setup_id if quote['setup_cents'] else None)

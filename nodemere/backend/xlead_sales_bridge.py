@@ -17,6 +17,8 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 PRICES = {'Essentials': 20000, 'Pro': 60000, 'Ultra': 110000}
 DISCOUNTS = {3: 0, 6: 5, 12: 10}
 TERMS = '2026-10-28'
+ORDER_FORM_VERSION = '2026-12-30'
+OVERAGE_PLANS = {'Essentials': (200, 2500), 'Pro': (1000, 10000), 'Ultra': (2500, 25000)}
 ORIGIN = 'https://nodemere.ai'
 META = {'xlead_attempt_id','xlead_proposal_id','xlead_lead_id','xlead_seller_id'}
 # A separate monthly ledger and provider-independent closure replaces the old
@@ -69,7 +71,7 @@ def verify_subscription_invoice(db, stripe, live_key, invoice_id, *, expected_li
     sub=subscription_invoice_id(invoice)
     if checkout.get('payment_status')!='paid' or checkout.get('status')!='complete' or checkout.get('subscription')!=sub:
         fail(409,'Invoice is not bound to a paid sales checkout.')
-    quote=row['quote']; initial=invoice.get('billing_reason')=='subscription_create'
+    quote=frozen_quote(row['quote'],require_order_form=expected_livemode); initial=invoice.get('billing_reason')=='subscription_create'
     setup=quote['setup_cents'] if initial else 0
     subtotal=quote['subscription_cents']; total=subtotal+setup
     lines=invoice.get('lines') or {}; items=lines.get('data') or []
@@ -97,7 +99,9 @@ def verify_subscription_invoice(db, stripe, live_key, invoice_id, *, expected_li
         or charge.get('disputed') is not False): fail(409,'Invoice collection is not confirmed.')
     return {'user_id':row['user_id'],'subscription_id':sub,'invoice_id':invoice_id,'plan':quote['plan'].lower(),
             'term_months':quote['months'],'period_start':timestamp(period.get('start')),'period_end':timestamp(period.get('end')),
-            'paid_at':timestamp((invoice.get('status_transitions') or {}).get('paid_at')),'initial':initial}
+            'paid_at':timestamp((invoice.get('status_transitions') or {}).get('paid_at')),'initial':initial,
+            **({'order_form_version':quote['order_form_version'],'overage':quote['overage'],
+                'attempt_id':row['attempt'],'checkout_id':row['checkout_id']} if 'order_form_version' in quote else {})}
 
 
 def overage_metadata(item):
@@ -204,8 +208,18 @@ def verified_metadata(value):
     return {k: v if k == 'xlead_seller_id' and v == 'admin' else uuid(v) for k,v in value.items()}
 
 
-def frozen_quote(value):
-    if not isinstance(value, dict) or set(value) != {'plan','months','subscription_cents','setup_cents','total_cents','renewal_cents','terms_version','terms_url','email'}:
+def overage_disclosure(plan):
+    minutes, cap = OVERAGE_PLANS[plan]
+    return {'monthly_minutes': minutes, 'cents_per_excess_minute': 30, 'monthly_cap_cents': cap,
+            'reset': 'monthly_anniversary', 'unused_minutes_carry_forward': False, 'round_up': True,
+            'billed_separately': True, 'saved_payment_method_authorized': True}
+
+
+def frozen_quote(value, *, require_order_form=True):
+    fields = {'plan','months','subscription_cents','setup_cents','total_cents','renewal_cents','terms_version','terms_url','email'}
+    # Historical test-only evidence may be read, never accepted for checkout.
+    complete = fields | {'order_form_version','overage'}
+    if not isinstance(value, dict) or (set(value) != complete and (require_order_form or set(value) != fields)):
         fail(422, 'Invalid proposal quote.')
     plan, months = value['plan'],value['months']
     if not isinstance(plan,str) or plan not in PRICES or type(months) is not int or months not in DISCOUNTS:
@@ -216,6 +230,12 @@ def frozen_quote(value):
         or setup not in (0,49900) or value['subscription_cents'] != amount or value['renewal_cents'] != amount
         or value['total_cents'] != amount + setup or value['terms_version'] != TERMS or value['terms_url'] != ORIGIN+'/terms'):
         fail(422, 'Proposal pricing or agreement does not match Nodemere.')
+    if set(value) == complete:
+        expected = overage_disclosure(plan)
+        policy = value['overage']
+        if (value['order_form_version'] != ORDER_FORM_VERSION or not isinstance(policy, dict) or set(policy) != set(expected)
+                or any(type(policy[k]) is not type(v) or policy[k] != v for k,v in expected.items())):
+            fail(422, 'Proposal monthly allowance or overage disclosure does not match Nodemere.')
     email = value['email']
     if not isinstance(email,str) or len(email)>254 or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email):
         fail(422, 'A valid proposal recipient is required.')
@@ -337,6 +357,7 @@ def verify_paid_checkout(db, stripe, live_key, session, *, expected_livemode=Tru
     if session.get('payment_status')!='paid' or session.get('status')!='complete':
         fail(409,'Proposal payment is not completed.')
     row=Store(db).call('verify',attempt=metadata['xlead_attempt_id'],metadata=metadata,checkout_id=session['id'])
+    frozen_quote(row['quote'],require_order_form=expected_livemode)
     provider=Provider(stripe,live_key,{},None,expected_livemode=expected_livemode)
     current=provider.verify(row,provider.retrieve(session['id']))
     if current.get('payment_status')!='paid' or current.get('status')!='complete' or not current.get('subscription'):
@@ -348,6 +369,7 @@ def verify_bound_subscription(db, stripe, live_key, subscription, *, expected_li
     meta=subscription.get('metadata') or {}
     metadata=verified_metadata({k:meta.get(k) for k in META})
     row=Store(db).call('bound_subscription',attempt=metadata['xlead_attempt_id'],metadata=metadata)
+    frozen_quote(row['quote'],require_order_form=expected_livemode)
     provider=Provider(stripe,live_key,{},None,expected_livemode=expected_livemode)
     checkout=provider.verify(row,provider.retrieve(row['checkout_id']))
     if checkout.get('subscription')!=subscription.get('id') or checkout.get('payment_status')!='paid' or checkout.get('status')!='complete':
@@ -385,12 +407,16 @@ class Bridge:
             if payload.get('attempt')!=attempt or not isinstance(checkout_id,str) or not checkout_id.startswith(prefix) or idempotency!='xlead-checkout-verify/'+checkout_id:
                 fail(422,'Invalid checkout verification.')
             row=self.store.call('verify',attempt=attempt,metadata=metadata,checkout_id=checkout_id)
+            frozen_quote(row['quote'],require_order_form=self.provider.expected_livemode)
             session=self.provider.verify(row,self.provider.retrieve(checkout_id))
             return {'attempt':attempt,'checkout_id':checkout_id,'metadata':metadata,'account_bound':True,'livemode':self.provider.expected_livemode,
                     'customer':session['customer'],'subscription':session.get('subscription'),'supabase_user_id':row['user_id']}
         fail(422,'Invalid proposal action.')
     def checkout(self, token, user_id):
         row=self.store.call('bind',token_hash=token_hash(token),user_id=uuid(user_id))
+        # A legacy prepared link cannot create or reopen a payable session
+        # without the explicit accepted order-form disclosure.
+        frozen_quote(row['quote'])
         if row.get('checkout_id'):
             session=self.provider.verify(row,self.provider.retrieve(row['checkout_id']))
             if session.get('status')!='open' or not isinstance(session.get('url'),str) or not session['url'].startswith('https://checkout.stripe.com/'):

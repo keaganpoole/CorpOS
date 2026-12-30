@@ -36,7 +36,7 @@ export default function SalesProposalPage() {
         <a href={session?.access_token ? '/onboarding' : '/auth'} target="_blank" rel="noopener noreferrer" className="inline-block rounded-xl bg-white px-5 py-3 font-medium text-black">{session?.access_token ? 'Complete account setup' : 'Sign in or create an account'}</a>
         <button type="button" onClick={() => window.location.reload()} className="block text-sm text-gray-300 underline">I’ve finished account setup</button>
       </> : <>
-        <p className="text-gray-300">Continue to secure Stripe Checkout using the plan, term and price you accepted in your proposal.</p>
+        <p className="text-gray-300">Continue to secure Stripe Checkout using the plan, term, price and monthly usage terms you accepted in your proposal.</p>
         <button type="button" disabled={busy} onClick={checkout} className="rounded-xl bg-white px-5 py-3 font-medium text-black disabled:opacity-50">{busy ? 'Preparing checkout…' : 'Continue to payment'}</button>
         <button type="button" onClick={() => logout()} className="block text-sm text-gray-300 underline">Use a different account</button>
       </>}
