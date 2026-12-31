@@ -1,366 +1,366 @@
-"""Call-bound email verification for inbound tools.
-
-The model never chooses the recipient, supplies authentication evidence, or
-gets the link/token. The database, verified ingress, and current contact
-record are the authority. This is intentionally independent of dashboard
-and outbound authentication.
-"""
-import hashlib
-import json
-import logging
-import os
-import re
-import uuid
-from datetime import timedelta
-from urllib.parse import urlsplit
-
-from .inbound_payments import _verify_compatible_call, inbound_payment_claims, compatible_inbound_claims
-from .outbound_payments import contact_digits
-from .request_service import create_request, is_expired, now_utc, load_request_by_token
-
-PUBLIC = {"get-services", "get-staff", "get-business-info", "inbound-get-business-info",
-          "check-availability", "check-staff-availability", "warm-escalation-transfer", "transfer-call"}
-LOOKUP = {"identify-caller", "lookup-customer"}
-PERSON_UPDATE = {"update-person", "update-record", "update-customer"}
-APPOINTMENT_READ = {"get-appointments", "search-appointments"}
-APPOINTMENT_WRITE = {"update-appointment", "cancel-appointment"}
-DOC_REQUEST = {"request-docs", "document-request", "document-upload-request"}
-DOC_STATUS = {"get-docs", "document-verify", "document-upload-verify"}
-AUTH_STATUS = {"check-verification-status", "check-authentication", "verify-authentication", "auth-verify",
-               "check-caller-verification"}
-PERSON_CREATE = {"create-person", "create-record"}
-PROTECTED = PERSON_UPDATE | APPOINTMENT_READ | APPOINTMENT_WRITE | DOC_REQUEST | DOC_STATUS | {"inbound-send-payment-link"}
-PERSON_KEYS = ("person_id", "people_id", "record_id", "customer_id")
-PHONE_KEYS = ("phone", "phone_number", "customer_phone", "to_phone", "person_phone",
-              "caller_number", "from_number", "caller_phone", "system__caller_id", "system_caller_id", "From")
-EMAIL_KEYS = ("email", "caller_email", "customer_email")
-NAME_KEYS = ("name", "full_name", "customer_name")
-
-def enabled():
-    return os.getenv("NODEMERE_INBOUND_EMAIL_AUTH_ENABLED", "").lower() in {"1", "true", "yes", "on"}
-
-def active(claims):
-    return enabled() and bool(claims and (claims.get("inbound_auth_scope") or claims.get("inbound_payment_call")))
-
-def inbound_claims(payment_claims=None):
-    return {"inbound_auth_scope": True, **(payment_claims or {})}
-
-def compatible_claims(api, payload, call_payload, business, activation_test_call):
-    # Demo calls use the same verified Twilio origin. Payment itself still
-    # rejects demos; email verification can only use the confirmed demo inbox.
-    eligible_business = {**business, "is_demo": False} if business and business.get("is_demo") else business
-    return inbound_claims(compatible_inbound_claims(api, payload, call_payload, eligible_business, activation_test_call))
-
-def unavailable():
-    return {"ok": False, "success": False, "status": "unavailable",
-            "message": "Verification cannot be completed. Offer a human transfer without revealing customer information."}
-
-def required():
-    return {"ok": False, "success": False, "status": "authentication_required",
-            "message": "Verify the caller using the existing email-on-file verification flow before accessing or changing existing records."}
-
-def _first(api, payload, *keys):
-    return api.first_present(payload, *keys)
-
-def _phone(value):
-    digits = contact_digits(value)
-    return "1" + digits if len(digits) == 10 else digits
-
-def _email(value):
-    return str(value or "").strip().casefold()
-
-def _fingerprint(value):
-    return hashlib.sha256(_email(value).encode("utf-8")).hexdigest()
-
-def _id(claims):
-    # A single attempt per actual call. The unique primary key also prevents
-    # concurrent tool invocations from sending duplicate verification emails.
-    return str(uuid.uuid5(uuid.NAMESPACE_URL, "nodemere-inbound-auth:v1:" +
-                         str(claims["business_id"]) + ":" + str(claims["inbound_payment_call"])))
-
-def _context(api, claims):
-    if not claims or not claims.get("inbound_auth_scope") or not inbound_payment_claims(
-            claims.get("inbound_payment_phone"), claims.get("inbound_payment_call")):
-        return None
-    business = api.load_business_by_id(claims.get("business_id")) or {}
-    if str(business.get("user_id")) != str(claims.get("sub")) or not business.get("id"):
-        return None
-    if business.get("is_demo") and business.get("demo_generation") != claims.get("demo_generation"):
-        return None
-    return business
-
-def _recipient(api, business, person):
-    # Demo roster addresses are synthetic. Match the established secure-link
-    # routing and use only the confirmed inbox for this prepared generation.
-    if business.get("is_demo"):
-        return api.demo.contact_destination(api.supabase_admin, business["id"], business["demo_generation"], "email")
-    return person.get("email")
-
-def _people(api, business, phone):
-    matches = []
-    # Phone and email are encrypted; query by business, decrypt only this
-    # small projection, check the entire bounded set so duplicates fail closed.
-    for offset in range(0, 25000, 500):
-        rows = (api.supabase_admin.table("people").select("id,business_id,user_id,phone,email,first_name,last_name")
-                .eq("business_id", business["id"]).order("id").range(offset, offset + 499).execute().data or [])
-        matches.extend(row for row in rows if _phone(row.get("phone")) == _phone(phone))
-        if len(matches) > 1:
-            return None, False
-        if len(rows) < 500:
-            return (matches[0] if matches else None), True
-    return None, False
-
-def _person(api, business, person_id):
-    return (api.supabase_admin.table("people").select("id,business_id,user_id,phone,email,first_name,last_name")
-            .eq("business_id", business["id"]).eq("id", person_id).limit(1).execute().data or [None])[0]
-
-def _row(api, claims):
-    return (api.supabase_admin.table("requests").select("*").eq("id", _id(claims))
-            .eq("business_id", claims["business_id"]).eq("request_type", "auth").limit(1).execute().data or [None])[0]
-
-def _bound_person(api, claims, business, row):
-    if not row or not row.get("expires_at") or is_expired(row):
-        return None
-    meta = row.get("metadata") or {}
-    if (meta.get("purpose") != "inbound_caller_verification" or
-            meta.get("call_sid") != claims.get("inbound_payment_call") or
-            str(row.get("user_id")) != str(claims.get("sub")) or
-            _phone(row.get("phone")) != _phone(claims["inbound_payment_phone"]) or
-            meta.get("delivery_confirmed") is not True):
-        return None
-    person = _person(api, business, row.get("person_id"))
-    if (not person or _phone(person.get("phone")) != _phone(claims["inbound_payment_phone"])
-            or not person.get("email") or _fingerprint(person["email"]) != meta.get("email_digest")
-            or _fingerprint(_recipient(api, business, person)) != meta.get("recipient_digest")):
-        return None
-    return person
-
-def verified(api, claims):
-    business = _context(api, claims)
-    if not business:
-        return None
-    row = _row(api, claims)
-    if not row or row.get("status") != "completed":
-        return None
-    return _bound_person(api, claims, business, row)
-
-def check(api, claims):
-    try:
-        business = _context(api, claims)
-        if not business:
-            return unavailable()
-        row = _row(api, claims)
-        if not row:
-            return {"ok": False, "success": False, "status": "not_requested"}
-        if not _bound_person(api, claims, business, row):
-            return unavailable()
-        if row.get("status") == "completed":
-            return {"ok": True, "success": True, "status": "verified"}
-        if row.get("status") == "pending":
-            return {"ok": True, "success": True, "status": "pending"}
-    except Exception:
-        logging.warning("Caller verification status unavailable")
-    return unavailable()
-
-def _consented(payload):
-    if payload.get("confirmed") is not True:
-        return False
-    try:
-        raw = payload.get("conversation_history")
-        if not isinstance(raw, str) or len(raw) > 512000:
-            return False
-        history = json.loads(raw)["entries"]
-        turns = [(item.get("role"), item["message"].strip().casefold()) for item in history
-                 if isinstance(item, dict) and item.get("role") in {"agent", "user"}
-                 and isinstance(item.get("message"), str) and item["message"].strip()]
-        if len(turns) < 2 or turns[-2][0] != "agent" or turns[-1][0] != "user":
-            return False
-        question, reply = turns[-2][1], turns[-1][1]
-        if not ("verification link" in question and "email" in question and "?" in question):
-            return False
-        # The provider supplies the actual conversation history, not an
-        # LLM-generated account of consent. Fail closed on equivocal answers.
-        return re.fullmatch(
-            r"(?:yes|yeah|yep|yup|sure|okay|ok|absolutely|of course|please do|go ahead|send it|you can|i can|sure thing|that would be great|that'd be great|that’s fine|that's fine)"
-            r"(?:[, .!]+(?:please|thanks|thank you|go ahead|send it|that's fine|that's okay|i can|you can|that works|i have access|that would be great|that's great))*[.! ]*",
-            reply) is not None
-    except (ValueError, TypeError, KeyError):
-        return False
-
-def start(api, claims, payload):
-    # Existing delivered attempts should report status rather than re-send;
-    # a fresh request always demands explicit consent from a prior turn.
-    if not _consented(payload):
-        return {"ok": False, "success": False, "status": "consent_required",
-                "message": "Ask whether the caller wants a verification link emailed to the address on file. Wait for an explicit yes before requesting it."}
-    try:
-        business = _context(api, claims)
-        if not business:
-            return unavailable()
-        if claims.get("inbound_payment_verify_twilio") and not _verify_compatible_call(api, claims, business):
-            return unavailable()
-        existing = _row(api, claims)
-        if existing:
-            return check(api, claims)
-        person, unique = _people(api, business, claims["inbound_payment_phone"])
-        if not unique or not person or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", _email(person.get("email"))):
-            return unavailable()
-        recipient = _recipient(api, business, person)
-        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", _email(recipient)):
-            return unavailable()
-        base = urlsplit(api.verification_base_url)
-        if base.scheme != "https" or not base.netloc or base.username or base.password:
-            return unavailable()
-        recent = (api.supabase_admin.table("requests").select("id").eq("business_id", business["id"])
-                  .eq("person_id", person["id"]).eq("request_type", "auth")
-                  .gte("created_at", (now_utc() - timedelta(minutes=15)).isoformat()).limit(3).execute().data or [])
-        if len(recent) >= 3:
-            return unavailable()
-        meta = {"purpose": "inbound_caller_verification", "call_sid": claims["inbound_payment_call"],
-                "email_digest": _fingerprint(person["email"]), "recipient_digest": _fingerprint(recipient),
-                "delivery_confirmed": False}
-        session_id = _id(claims)
-        result = create_request(api.supabase_admin, base_url=api.verification_base_url, path_prefix="verify",
-                                request_type="auth", business_id=business["id"], person_id=person["id"],
-                                phone=claims["inbound_payment_phone"], user_id=claims["sub"],
-                                metadata=meta, request_id=session_id)
-        # The token is in the fragment, never in an HTTP access-log URL.
-        link = result["verification_url"].replace("/verify/", "/verify#", 1)
-        try:
-            delivery = api.send_secure_link_email(kind="verification", recipient_email=recipient,
-                                       business_name=business.get("name") or "your business",
-                                       secure_link=link, configuration=api._system_resend_configuration(),
-                                       idempotency_key="inbound-verify-" + session_id)
-            if not delivery or delivery.get("success") is not True:
-                raise RuntimeError("Verification email was not accepted")
-        except Exception:
-            api.supabase_admin.table("requests").update({"status": "cancelled"}).eq("id", session_id).eq("business_id", business["id"]).eq("status", "pending").execute()
-            return unavailable()
-        # Do not let email scanners or a racing click bypass confirmed delivery.
-        api.supabase_admin.table("requests").update({"metadata": {**meta, "delivery_confirmed": True}}).eq("id", session_id).eq("business_id", business["id"]).execute()
-        return check(api, claims)
-    except Exception:
-        logging.warning("Caller verification request unavailable")
-        return unavailable()
-
-def _same_target(api, payload, person, claims):
-    target = _first(api, payload, *PERSON_KEYS)
-    phone = _first(api, payload, *PHONE_KEYS)
-    email = _first(api, payload, *EMAIL_KEYS)
-    name = _first(api, payload, *NAME_KEYS)
-    full_name = " ".join(filter(None, [person.get("first_name"), person.get("last_name")])).casefold()
-    return (not target or str(target) == str(person["id"])) and (
-        not phone or _phone(phone) == _phone(claims["inbound_payment_phone"])) and (
-        not email or _email(email) == _email(person.get("email"))) and (
-        not name or str(name).strip().casefold() in {full_name, str(person.get("first_name") or "").casefold()})
-
-def gate(api, claims, tool, payload):
-    """Return (immediate result, safe payload). Never resolve model-supplied
-    record references before the caller-specific policy has run."""
-    if not active(claims):
-        return None, payload
-    if tool in AUTH_STATUS:
-        return check(api, claims), payload
-    if tool == "request-caller-verification":
-        return start(api, claims, payload), payload
-    if tool in {"transfer-call", "warm-escalation-transfer"}:
-        sid = claims.get("inbound_payment_call")
-        if not sid:
-            return unavailable(), payload
-        return None, {**payload, "twilio_call_sid": sid}
-    if tool in PUBLIC:
-        return None, payload
-    try:
-        business = _context(api, claims)
-        if not business:
-            return unavailable(), payload
-        person = verified(api, claims)
-        if tool in LOOKUP:
-            if person:
-                if not _same_target(api, payload, person, claims):
-                    return unavailable(), payload
-                view = {k: person.get(k) for k in ("id", "first_name", "last_name", "phone", "email")}
-                view["name"] = " ".join(filter(None, [view["first_name"], view["last_name"]]))
-                return {"ok": True, "found": True, "customer": view, "person": view,
-                        "matches": [view], "count": 1, "status": "verified"}, payload
-            # No name, email, notes, appointment or custom fields before auth.
-            # The agent may use a caller-bound ID for an ordinary NEW booking.
-            own, unique = _people(api, business, claims["inbound_payment_phone"])
-            if not unique or (own and not _same_target(api, payload, own, claims)):
-                return required(), payload
-            if not own:
-                if (_first(api, payload, *PERSON_KEYS, *EMAIL_KEYS, *NAME_KEYS) or
-                        (_first(api, payload, *PHONE_KEYS) and _phone(_first(api, payload, *PHONE_KEYS)) != _phone(claims["inbound_payment_phone"]))):
-                    return required(), payload
-                return {"ok": True, "found": False, "customer": None, "person": None,
-                        "matches": [], "count": 0}, payload
-            view = {"id": own["id"]}
-            return {"ok": True, "found": True, "person": view, "customer": view, "matches": [view],
-                    "count": 1, "status": "authentication_required", "new_booking_only": True}, payload
-        if tool in PERSON_CREATE or tool == "create-appointment":
-            own, unique = _people(api, business, claims["inbound_payment_phone"])
-            if not unique:
-                return unavailable(), payload
-            # Intake is flattened by the legacy handler; enforce exactly the
-            # same effective fields before allowing it to run.
-            import json
-            intake = payload.get("intake_values") or {}
-            if not isinstance(intake, dict):
-                return unavailable(), payload
-            if payload.get("intake_values_json"):
-                extra = json.loads(payload["intake_values_json"])
-                if not isinstance(extra, dict):
-                    return unavailable(), payload
-                intake = {**intake, **extra}
-            merged = {**intake, **payload}
-            if tool in PERSON_CREATE:
-                phone = _first(api, merged, "phone", "customer_phone", "caller_number")
-                if own or not phone or _phone(phone) != _phone(claims["inbound_payment_phone"]):
-                    return unavailable(), payload
-                return None, payload
-            target = _first(api, merged, "person_id")
-            if not own or not target or str(target) != str(own["id"]):
-                return unavailable(), payload
-            return None, {**payload, "person_id": own["id"]}
-        if tool not in PROTECTED:
-            return unavailable(), payload
-        if not person:
-            return required(), payload
-        # Contact updates may contain a NEW email/phone/name. They are values
-        # to write, not selectors; only the target person ID is authoritative.
-        for key in PERSON_KEYS:
-            target = _first(api, payload, key)
-            if target and str(target) != str(person["id"]):
-                return unavailable(), payload
-        if tool in APPOINTMENT_READ:
-            if not _same_target(api, payload, person, claims):
-                return unavailable(), payload
-            return None, {**payload, "person_id": person["id"]}
-        if tool in PERSON_UPDATE:
-            return None, {**payload, "people_id": person["id"], "person_id": person["id"]}
-        if tool in APPOINTMENT_WRITE:
-            aid = _first(api, payload, "appointment_id", "id")
-            rows = (api.supabase_admin.table("appointments").select("id").eq("business_id", business["id"])
-                    .eq("person_id", person["id"]).eq("id", aid).limit(1).execute().data or []) if aid else []
-            if not rows:
-                return unavailable(), payload
-            return None, payload
-        if tool in DOC_REQUEST:
-            return None, {**payload, "person_id": person["id"], "phone": person["phone"]}
-        if tool in DOC_STATUS:
-            token = _first(api, payload, "token", "document_token", "request_token")
-            rid = _first(api, payload, "request_id", "document_request_id", "session_id")
-            row = load_request_by_token(api.supabase_admin, token, "document_upload") if token else None
-            if not token and rid:
-                row = (api.supabase_admin.table("requests").select("*").eq("id", rid)
-                       .eq("business_id", business["id"]).eq("request_type", "document_upload").limit(1).execute().data or [None])[0]
-            if not row or str(row.get("person_id")) != str(person["id"]) or str(row.get("business_id")) != str(business["id"]):
-                return unavailable(), payload
-            return None, payload
-        if tool == "inbound-send-payment-link":
-            if _email(payload.get("customer_email")) != _email(person.get("email")):
-                return unavailable(), payload
-            return None, payload
-    except Exception:
-        logging.warning("Inbound caller authorization unavailable")
-    return unavailable(), payload
+"""Call-bound email verification for inbound tools.
+
+The model never chooses the recipient, supplies authentication evidence, or
+gets the link/token. The database, verified ingress, and current contact
+record are the authority. This is intentionally independent of dashboard
+and outbound authentication.
+"""
+import hashlib
+import json
+import logging
+import os
+import re
+import uuid
+from datetime import timedelta
+from urllib.parse import urlsplit
+
+from .inbound_payments import _verify_compatible_call, inbound_payment_claims, compatible_inbound_claims
+from .outbound_payments import contact_digits
+from .request_service import create_request, is_expired, now_utc, load_request_by_token
+
+PUBLIC = {"get-services", "get-staff", "get-business-info", "inbound-get-business-info",
+          "check-availability", "check-staff-availability", "warm-escalation-transfer", "transfer-call"}
+LOOKUP = {"identify-caller", "lookup-customer"}
+PERSON_UPDATE = {"update-person", "update-record", "update-customer"}
+APPOINTMENT_READ = {"get-appointments", "search-appointments"}
+APPOINTMENT_WRITE = {"update-appointment", "cancel-appointment"}
+DOC_REQUEST = {"request-docs", "document-request", "document-upload-request"}
+DOC_STATUS = {"get-docs", "document-verify", "document-upload-verify"}
+AUTH_STATUS = {"check-verification-status", "check-authentication", "verify-authentication", "auth-verify",
+               "check-caller-verification"}
+PERSON_CREATE = {"create-person", "create-record"}
+PROTECTED = PERSON_UPDATE | APPOINTMENT_READ | APPOINTMENT_WRITE | DOC_REQUEST | DOC_STATUS | {"inbound-send-payment-link"}
+PERSON_KEYS = ("person_id", "people_id", "record_id", "customer_id")
+PHONE_KEYS = ("phone", "phone_number", "customer_phone", "to_phone", "person_phone",
+              "caller_number", "from_number", "caller_phone", "system__caller_id", "system_caller_id", "From")
+EMAIL_KEYS = ("email", "caller_email", "customer_email")
+NAME_KEYS = ("name", "full_name", "customer_name")
+
+def enabled():
+    return os.getenv("NODEMERE_INBOUND_EMAIL_AUTH_ENABLED", "").lower() in {"1", "true", "yes", "on"}
+
+def active(claims):
+    return enabled() and bool(claims and (claims.get("inbound_auth_scope") or claims.get("inbound_payment_call")))
+
+def inbound_claims(payment_claims=None):
+    return {"inbound_auth_scope": True, **(payment_claims or {})}
+
+def compatible_claims(api, payload, call_payload, business, activation_test_call):
+    # Demo calls use the same verified Twilio origin. Payment itself still
+    # rejects demos; email verification can only use the confirmed demo inbox.
+    eligible_business = {**business, "is_demo": False} if business and business.get("is_demo") else business
+    return inbound_claims(compatible_inbound_claims(api, payload, call_payload, eligible_business, activation_test_call))
+
+def unavailable():
+    return {"ok": False, "success": False, "status": "unavailable",
+            "message": "Verification cannot be completed. Offer a human transfer without revealing customer information."}
+
+def required():
+    return {"ok": False, "success": False, "status": "authentication_required",
+            "message": "Verify the caller using the existing email-on-file verification flow before accessing or changing existing records."}
+
+def _first(api, payload, *keys):
+    return api.first_present(payload, *keys)
+
+def _phone(value):
+    digits = contact_digits(value)
+    return "1" + digits if len(digits) == 10 else digits
+
+def _email(value):
+    return str(value or "").strip().casefold()
+
+def _fingerprint(value):
+    return hashlib.sha256(_email(value).encode("utf-8")).hexdigest()
+
+def _id(claims):
+    # A single attempt per actual call. The unique primary key also prevents
+    # concurrent tool invocations from sending duplicate verification emails.
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, "nodemere-inbound-auth:v1:" +
+                         str(claims["business_id"]) + ":" + str(claims["inbound_payment_call"])))
+
+def _context(api, claims):
+    if not claims or not claims.get("inbound_auth_scope") or not inbound_payment_claims(
+            claims.get("inbound_payment_phone"), claims.get("inbound_payment_call")):
+        return None
+    business = api.load_business_by_id(claims.get("business_id")) or {}
+    if str(business.get("user_id")) != str(claims.get("sub")) or not business.get("id"):
+        return None
+    if business.get("is_demo") and business.get("demo_generation") != claims.get("demo_generation"):
+        return None
+    return business
+
+def _recipient(api, business, person):
+    # Demo roster addresses are synthetic. Match the established secure-link
+    # routing and use only the confirmed inbox for this prepared generation.
+    if business.get("is_demo"):
+        return api.demo.contact_destination(api.supabase_admin, business["id"], business["demo_generation"], "email")
+    return person.get("email")
+
+def _people(api, business, phone):
+    matches = []
+    # Phone and email are encrypted; query by business, decrypt only this
+    # small projection, check the entire bounded set so duplicates fail closed.
+    for offset in range(0, 25000, 500):
+        rows = (api.supabase_admin.table("people").select("id,business_id,user_id,phone,email,first_name,last_name")
+                .eq("business_id", business["id"]).order("id").range(offset, offset + 499).execute().data or [])
+        matches.extend(row for row in rows if _phone(row.get("phone")) == _phone(phone))
+        if len(matches) > 1:
+            return None, False
+        if len(rows) < 500:
+            return (matches[0] if matches else None), True
+    return None, False
+
+def _person(api, business, person_id):
+    return (api.supabase_admin.table("people").select("id,business_id,user_id,phone,email,first_name,last_name")
+            .eq("business_id", business["id"]).eq("id", person_id).limit(1).execute().data or [None])[0]
+
+def _row(api, claims):
+    return (api.supabase_admin.table("requests").select("*").eq("id", _id(claims))
+            .eq("business_id", claims["business_id"]).eq("request_type", "auth").limit(1).execute().data or [None])[0]
+
+def _bound_person(api, claims, business, row):
+    if not row or not row.get("expires_at") or is_expired(row):
+        return None
+    meta = row.get("metadata") or {}
+    if (meta.get("purpose") != "inbound_caller_verification" or
+            meta.get("call_sid") != claims.get("inbound_payment_call") or
+            str(row.get("user_id")) != str(claims.get("sub")) or
+            _phone(row.get("phone")) != _phone(claims["inbound_payment_phone"]) or
+            meta.get("delivery_confirmed") is not True):
+        return None
+    person = _person(api, business, row.get("person_id"))
+    if (not person or _phone(person.get("phone")) != _phone(claims["inbound_payment_phone"])
+            or not person.get("email") or _fingerprint(person["email"]) != meta.get("email_digest")
+            or _fingerprint(_recipient(api, business, person)) != meta.get("recipient_digest")):
+        return None
+    return person
+
+def verified(api, claims):
+    business = _context(api, claims)
+    if not business:
+        return None
+    row = _row(api, claims)
+    if not row or row.get("status") != "completed":
+        return None
+    return _bound_person(api, claims, business, row)
+
+def check(api, claims):
+    try:
+        business = _context(api, claims)
+        if not business:
+            return unavailable()
+        row = _row(api, claims)
+        if not row:
+            return {"ok": False, "success": False, "status": "not_requested"}
+        if not _bound_person(api, claims, business, row):
+            return unavailable()
+        if row.get("status") == "completed":
+            return {"ok": True, "success": True, "status": "verified"}
+        if row.get("status") == "pending":
+            return {"ok": True, "success": True, "status": "pending"}
+    except Exception:
+        logging.warning("Caller verification status unavailable")
+    return unavailable()
+
+def _consented(payload):
+    if payload.get("confirmed") is not True:
+        return False
+    try:
+        raw = payload.get("conversation_history")
+        if not isinstance(raw, str) or len(raw) > 512000:
+            return False
+        history = json.loads(raw)["entries"]
+        turns = [(item.get("role"), item["message"].strip().casefold()) for item in history
+                 if isinstance(item, dict) and item.get("role") in {"agent", "user"}
+                 and isinstance(item.get("message"), str) and item["message"].strip()]
+        if len(turns) < 2 or turns[-2][0] != "agent" or turns[-1][0] != "user":
+            return False
+        question, reply = turns[-2][1], turns[-1][1]
+        if not ("verification link" in question and "email" in question and "?" in question):
+            return False
+        # The provider supplies the actual conversation history, not an
+        # LLM-generated account of consent. Fail closed on equivocal answers.
+        return re.fullmatch(
+            r"(?:yes|yeah|yep|yup|sure|okay|ok|absolutely|of course|please do|go ahead|send it|you can|i can|sure thing|that would be great|that'd be great|that’s fine|that's fine)"
+            r"(?:[, .!]+(?:please|thanks|thank you|go ahead|send it|that's fine|that's okay|i can|you can|that works|i have access|that would be great|that's great))*[.! ]*",
+            reply) is not None
+    except (ValueError, TypeError, KeyError):
+        return False
+
+def start(api, claims, payload):
+    # Existing delivered attempts should report status rather than re-send;
+    # a fresh request always demands explicit consent from a prior turn.
+    if not _consented(payload):
+        return {"ok": False, "success": False, "status": "consent_required",
+                "message": "Ask whether the caller wants a verification link emailed to the address on file. Wait for an explicit yes before requesting it."}
+    try:
+        business = _context(api, claims)
+        if not business:
+            return unavailable()
+        if claims.get("inbound_payment_verify_twilio") and not _verify_compatible_call(api, claims, business):
+            return unavailable()
+        existing = _row(api, claims)
+        if existing:
+            return check(api, claims)
+        person, unique = _people(api, business, claims["inbound_payment_phone"])
+        if not unique or not person or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", _email(person.get("email"))):
+            return unavailable()
+        recipient = _recipient(api, business, person)
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", _email(recipient)):
+            return unavailable()
+        base = urlsplit(api.verification_base_url)
+        if base.scheme != "https" or not base.netloc or base.username or base.password:
+            return unavailable()
+        recent = (api.supabase_admin.table("requests").select("id").eq("business_id", business["id"])
+                  .eq("person_id", person["id"]).eq("request_type", "auth")
+                  .gte("created_at", (now_utc() - timedelta(minutes=15)).isoformat()).limit(3).execute().data or [])
+        if len(recent) >= 3:
+            return unavailable()
+        meta = {"purpose": "inbound_caller_verification", "call_sid": claims["inbound_payment_call"],
+                "email_digest": _fingerprint(person["email"]), "recipient_digest": _fingerprint(recipient),
+                "delivery_confirmed": False}
+        session_id = _id(claims)
+        result = create_request(api.supabase_admin, base_url=api.verification_base_url, path_prefix="verify",
+                                request_type="auth", business_id=business["id"], person_id=person["id"],
+                                phone=claims["inbound_payment_phone"], user_id=claims["sub"],
+                                metadata=meta, request_id=session_id)
+        # The token is in the fragment, never in an HTTP access-log URL.
+        link = result["verification_url"].replace("/verify/", "/verify#", 1)
+        try:
+            delivery = api.send_secure_link_email(kind="verification", recipient_email=recipient,
+                                       business_name=business.get("name") or "your business",
+                                       secure_link=link, configuration=api._system_resend_configuration(),
+                                       idempotency_key="inbound-verify-" + session_id)
+            if not delivery or delivery.get("success") is not True:
+                raise RuntimeError("Verification email was not accepted")
+        except Exception:
+            api.supabase_admin.table("requests").update({"status": "cancelled"}).eq("id", session_id).eq("business_id", business["id"]).eq("status", "pending").execute()
+            return unavailable()
+        # Do not let email scanners or a racing click bypass confirmed delivery.
+        api.supabase_admin.table("requests").update({"metadata": {**meta, "delivery_confirmed": True}}).eq("id", session_id).eq("business_id", business["id"]).execute()
+        return check(api, claims)
+    except Exception:
+        logging.warning("Caller verification request unavailable")
+        return unavailable()
+
+def _same_target(api, payload, person, claims):
+    target = _first(api, payload, *PERSON_KEYS)
+    phone = _first(api, payload, *PHONE_KEYS)
+    email = _first(api, payload, *EMAIL_KEYS)
+    name = _first(api, payload, *NAME_KEYS)
+    full_name = " ".join(filter(None, [person.get("first_name"), person.get("last_name")])).casefold()
+    return (not target or str(target) == str(person["id"])) and (
+        not phone or _phone(phone) == _phone(claims["inbound_payment_phone"])) and (
+        not email or _email(email) == _email(person.get("email"))) and (
+        not name or str(name).strip().casefold() in {full_name, str(person.get("first_name") or "").casefold()})
+
+def gate(api, claims, tool, payload):
+    """Return (immediate result, safe payload). Never resolve model-supplied
+    record references before the caller-specific policy has run."""
+    if not active(claims):
+        return None, payload
+    if tool in AUTH_STATUS:
+        return check(api, claims), payload
+    if tool == "request-caller-verification":
+        return start(api, claims, payload), payload
+    if tool in {"transfer-call", "warm-escalation-transfer"}:
+        sid = claims.get("inbound_payment_call")
+        if not sid:
+            return unavailable(), payload
+        return None, {**payload, "twilio_call_sid": sid}
+    if tool in PUBLIC:
+        return None, payload
+    try:
+        business = _context(api, claims)
+        if not business:
+            return unavailable(), payload
+        person = verified(api, claims)
+        if tool in LOOKUP:
+            if person:
+                if not _same_target(api, payload, person, claims):
+                    return unavailable(), payload
+                view = {k: person.get(k) for k in ("id", "first_name", "last_name", "phone", "email")}
+                view["name"] = " ".join(filter(None, [view["first_name"], view["last_name"]]))
+                return {"ok": True, "found": True, "customer": view, "person": view,
+                        "matches": [view], "count": 1, "status": "verified"}, payload
+            # No name, email, notes, appointment or custom fields before auth.
+            # The agent may use a caller-bound ID for an ordinary NEW booking.
+            own, unique = _people(api, business, claims["inbound_payment_phone"])
+            if not unique or (own and not _same_target(api, payload, own, claims)):
+                return required(), payload
+            if not own:
+                if (_first(api, payload, *PERSON_KEYS, *EMAIL_KEYS, *NAME_KEYS) or
+                        (_first(api, payload, *PHONE_KEYS) and _phone(_first(api, payload, *PHONE_KEYS)) != _phone(claims["inbound_payment_phone"]))):
+                    return required(), payload
+                return {"ok": True, "found": False, "customer": None, "person": None,
+                        "matches": [], "count": 0}, payload
+            view = {"id": own["id"]}
+            return {"ok": True, "found": True, "person": view, "customer": view, "matches": [view],
+                    "count": 1, "status": "authentication_required", "new_booking_only": True}, payload
+        if tool in PERSON_CREATE or tool == "create-appointment":
+            own, unique = _people(api, business, claims["inbound_payment_phone"])
+            if not unique:
+                return unavailable(), payload
+            # Intake is flattened by the legacy handler; enforce exactly the
+            # same effective fields before allowing it to run.
+            import json
+            intake = payload.get("intake_values") or {}
+            if not isinstance(intake, dict):
+                return unavailable(), payload
+            if payload.get("intake_values_json"):
+                extra = json.loads(payload["intake_values_json"])
+                if not isinstance(extra, dict):
+                    return unavailable(), payload
+                intake = {**intake, **extra}
+            merged = {**intake, **payload}
+            if tool in PERSON_CREATE:
+                phone = _first(api, merged, "phone", "customer_phone", "caller_number")
+                if own or not phone or _phone(phone) != _phone(claims["inbound_payment_phone"]):
+                    return unavailable(), payload
+                return None, payload
+            target = _first(api, merged, "person_id")
+            if not own or not target or str(target) != str(own["id"]):
+                return unavailable(), payload
+            return None, {**payload, "person_id": own["id"]}
+        if tool not in PROTECTED:
+            return unavailable(), payload
+        if not person:
+            return required(), payload
+        # Contact updates may contain a NEW email/phone/name. They are values
+        # to write, not selectors; only the target person ID is authoritative.
+        for key in PERSON_KEYS:
+            target = _first(api, payload, key)
+            if target and str(target) != str(person["id"]):
+                return unavailable(), payload
+        if tool in APPOINTMENT_READ:
+            if not _same_target(api, payload, person, claims):
+                return unavailable(), payload
+            return None, {**payload, "person_id": person["id"]}
+        if tool in PERSON_UPDATE:
+            return None, {**payload, "people_id": person["id"], "person_id": person["id"]}
+        if tool in APPOINTMENT_WRITE:
+            aid = _first(api, payload, "appointment_id", "id")
+            rows = (api.supabase_admin.table("appointments").select("id").eq("business_id", business["id"])
+                    .eq("person_id", person["id"]).eq("id", aid).limit(1).execute().data or []) if aid else []
+            if not rows:
+                return unavailable(), payload
+            return None, payload
+        if tool in DOC_REQUEST:
+            return None, {**payload, "person_id": person["id"], "phone": person["phone"]}
+        if tool in DOC_STATUS:
+            token = _first(api, payload, "token", "document_token", "request_token")
+            rid = _first(api, payload, "request_id", "document_request_id", "session_id")
+            row = load_request_by_token(api.supabase_admin, token, "document_upload") if token else None
+            if not token and rid:
+                row = (api.supabase_admin.table("requests").select("*").eq("id", rid)
+                       .eq("business_id", business["id"]).eq("request_type", "document_upload").limit(1).execute().data or [None])[0]
+            if not row or str(row.get("person_id")) != str(person["id"]) or str(row.get("business_id")) != str(business["id"]):
+                return unavailable(), payload
+            return None, payload
+        if tool == "inbound-send-payment-link":
+            if _email(payload.get("customer_email")) != _email(person.get("email")):
+                return unavailable(), payload
+            return None, payload
+    except Exception:
+        logging.warning("Inbound caller authorization unavailable")
+    return unavailable(), payload
