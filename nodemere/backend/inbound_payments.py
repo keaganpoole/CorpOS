@@ -154,6 +154,9 @@ def _confirmed(payload):
         r"\bif there(?:'s| is) not one already,? i don't need a new one\b",
         r"\bi don't want (?:anything new charged|a new charge(?: made)?|to be charged again)\b",
     )
+    # A caller can distinguish an existing link from buying/paying again.
+    a = re.sub(r"\b(?:just|only) the existing (?:payment )?link,? not a new (?:payment|charge|link|one)\b",
+               "i only want the existing link", a)
     for pattern in safe_existing:
         a = re.sub(pattern, "i only want the existing link", a)
     if (not (direct_question or contextual_question)
@@ -169,7 +172,7 @@ def _confirmed(payload):
     destination = r"(?:that email(?: address)?|the one (?:you have )?on file|(?:the|my) email(?: address)? (?:already )?on file)"
     send = rf"(?:go ahead and )?(?:just )?(?:send|request) {link}(?: now)?(?: to {destination})?"
     later = (r"(?:then )?(?:i'll|i will) (?:just )?(?:deal with it|take care of it|pay it|check (?:my email|my inbox|for it)|look (?:at it|for it)|open the link|complete the payment)"
-             r"(?: (?:after we hang up|after this call|later|tonight|tomorrow|when i get home|when i'm home|tonight when i get home|tomorrow when i'm home|tomorrow when i get home))?(?:,? though)?")
+             r"(?: (?:after (?:we hang up|this call|work|my shift|lunch|dinner|breakfast)|later(?: today| on| this (?:morning|afternoon|evening))?|tonight|tomorrow|this (?:morning|afternoon|evening|weekend)|in (?:a bit|a little while|an hour)|(?:when|once) (?:i get home|i'm home|i finish work|i get off work|i'm back at my computer|i get to my computer)|tonight when i get home|tomorrow when i'm home|tomorrow when i get home))?(?:,? though)?")
     purpose = r"i (?:just|only) (?:need|want) the (?:existing one|existing (?:payment )?link|one from the reminder email)(?: for (?:that|the) missed payment)?"
     reference = r"the (?:payment )?link that was already requested"
     suffix = rf"(?:{ack}|please|thank you|thanks|i already said yes|i'm good with that|i accept that|that's what i was hoping for|{send}|{later}|{purpose}|{reference}|let me know when (?:it's sent|it is sent|you've sent it|you send it)|(?:and )?tell me whether the request was received)"

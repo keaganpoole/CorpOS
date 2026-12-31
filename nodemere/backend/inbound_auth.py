@@ -213,6 +213,17 @@ def _consented(payload):
                 reply)
             if separate_conflict:
                 reply = separate_conflict.group(1)
+        # Limiting the later payment request to an existing link is a
+        # separate benign purpose, not a withdrawal of verification consent.
+        if "on file" in question:
+            payment_purpose = re.fullmatch(
+                r"((?:yes|yeah|yep|yup|sure|okay|ok|absolutely|of course)[^?]*?"
+                r"\b(?:you can send|go ahead and send|please send) (?:the|a) verification link(?: to (?:the|my) email (?:we have )?on file)?)"
+                r"[, .!]+(?:and )?i (?:just|only) want an? existing (?:secure )?payment link,? not a new (?:one|payment|charge|link)[.! ]*",
+                reply,
+            )
+            if payment_purpose:
+                reply = payment_purpose.group(1)
         if re.search(r"\b(?:no|not|never|don\'t|can\'t|cannot|won\'t|didn\'t|shouldn\'t|but|instead|borrowed|friend|someone else|different email|new email|other email)\b", reply):
             return False
         positive = re.match(r"^(?:yes|yeah|yep|yup|sure|okay|ok|absolutely|of course)\b", reply)

@@ -135,6 +135,20 @@ class InboundVerificationTests(unittest.TestCase):
                 self.assertEqual(self.gate("transfer-call",body(offer,reply))[0]["status"],"consent_required")
         self.assertIsNotNone(self.gate("transfer-call",body("The salon has staff who may help.","Yeah, a person would be better."))[0])
 
+    def test_verification_affirmative_with_existing_payment_purpose(self):
+        def payload(reply):
+            return {"confirmed":True,"conversation_history":json.dumps({"entries":[
+                {"role":"agent","message":"If you'd like an existing secure payment link, can I send a verification link to the email we have on file?"},
+                {"role":"user","message":reply}]})}
+        self.assertTrue(auth._consented(payload("Ok, fair enough. Yeah, you can send the verification link, and I just want an existing payment link, not a new one.")))
+        for reply in (
+            "No, don't send the verification link, I just want an existing payment link, not a new one.",
+            "Yeah, you can send the verification link to a different email, and I just want an existing payment link, not a new one.",
+            "Yeah, you can send the verification link, and I just want an existing payment link, not a new one. Actually wait.",
+            "I'd like an existing payment link, not a new one.",
+        ):
+            self.assertFalse(auth._consented(payload(reply)))
+
     def test_preverification_no_private_data(self):
         result,_=self.gate("lookup-customer",{"phone":self.person["phone"]})
         self.assertEqual(result["person"],{"id":12})

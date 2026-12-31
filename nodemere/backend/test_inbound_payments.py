@@ -157,6 +157,11 @@ class InboundPaymentTests(unittest.TestCase):
             "Sure, request the payment link. I'll look for it after this call.",
             "Yes, please send it. I'll check my inbox tomorrow.",
             "Yes, send the payment link to the email on file. I'll open the link later.",
+            "Yes, please send the payment link to that email. I'll take care of it after work.",
+            "Sure, send it. I'll check for it after dinner.",
+            "Yes, send it. I'll look for it later this evening.",
+            "Yeah, please send it. Just the existing link, not a new payment.",
+
         )
         for text in valid:
             with self.subTest(reply=text):
