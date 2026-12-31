@@ -154,6 +154,14 @@ class InboundPaymentTests(unittest.TestCase):
         ]
         self.send(history=history)
         self.mail.assert_called_once()
+        history2=self.history[:1]+[
+            {"role":"agent","message":"Would you like me to send a secure payment link to the email already on file?"},
+            {"role":"user","message":"Yeah, go ahead and send it. Will it show me what I owe, though?"},
+            {"role":"agent","message":"I can't check or confirm what you owe. If an available payment link is sent, it will go to the email already on file. Would you like me to send it?"},
+            {"role":"user","message":"Yes, please send it. I get that it might not show what I owe, so I'll just check when I open it."},
+        ]
+        self.send(history=history2)
+        self.assertEqual(self.mail.call_count,2)
         for earlier in (
             "Send it to a new email instead?",
             "Can you send it to another address?",
@@ -161,7 +169,7 @@ class InboundPaymentTests(unittest.TestCase):
         ):
             wrong=history[:2]+[{"role":"user","message":earlier}]+history[3:]
             self.send(history=wrong)
-        self.mail.assert_called_once()
+        self.assertEqual(self.mail.call_count,2)
 
     def test_wrong_payment_state_customer_metadata_url_or_multiple_neutral(self):
         for field,value in (("payment_status","paid"),("status","expired"),("livemode",False),

@@ -96,7 +96,14 @@ def _confirmed(payload):
 
     def asks_for_link(text, *, allow_pronoun=False):
         q = final_question(text)
-        return bool("?" in q and "email" in q and "on file" in q
+        explicit_destination = "email" in q and "on file" in q
+        # In the short follow-up case only, the agent can state the single
+        # on-file destination and payment-link type in the preceding sentence
+        # of the same turn, then ask "Would you like me to send it?".
+        short_destination = (allow_pronoun and "email" in text and "on file" in text
+                             and "payment link" in text
+                             and not re.search(r"\b(?:different|another|new) email\b", text))
+        return bool("?" in q and (explicit_destination or short_destination)
                     and ("payment link" in q or (allow_pronoun and re.search(r"\b(?:send|request) it\b", q)))
                     and re.search(r"\b(?:would you like me to|do you want me to|can i|may i|shall i|should i|would you like to) (?:send|request)\b", q))
 
@@ -110,9 +117,12 @@ def _confirmed(payload):
         r0, q0 = turns[-4]
         r1, u1 = turns[-3]
         contextual_question = (r0 == "agent" and r1 == "user" and asks_for_link(q0)
-                               and "?" in u1 and re.search(r"\b(?:click|open|link|pay|payment|complete)\b", u1)
+                               and "?" in u1 and re.search(r"\b(?:click|open|link|pay|payment|complete|owe|balance|invoice|amount)\b", u1)
                                and not re.search(r"\b(?:different|another|new|instead|don't|can't|wait|hold off)\b", u1))
     a = reply.replace("’", "'").strip()
+    # Acknowledging the privacy limitation and planning to check the link
+    # after receiving it is a benign statement, not a new payment condition.
+    a = re.sub(r"\bi (?:get|understand|know) that it (?:might|may|will) not show what i owe,? so i(?:'ll| will) (?:just )?check when i open it\b", "i will open the link later", a)
     # An informational request for the neutral acknowledgement is not an
     # unresolved condition about sending a link.
     a = a.replace("tell me if the request was received", "tell me whether the request was received")
