@@ -95,6 +95,7 @@ class InboundVerificationTests(unittest.TestCase):
             "Yeah, that's fine. I can still get into my old email, so go ahead and send it.",
             "Yeah, sure, that works. Go ahead and send it.",
             "Uh, ok, sure. Go ahead and send it.",
+            "Yes, that's fine. Send it to the email on file. I've got a schedule conflict, so I can't make it.",
         ):
             body=self.consent(); history=json.loads(body["conversation_history"])
             history["entries"][-1]["message"]=reply; body["conversation_history"]=json.dumps(history)

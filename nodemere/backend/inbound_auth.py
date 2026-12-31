@@ -204,6 +204,15 @@ def _consented(payload):
             )
             if separate_value:
                 reply = separate_value.group(1)
+            # Explicit on-file agreement followed by a separate statement of
+            # inability to attend the appointment, not inability to verify.
+            separate_conflict = re.fullmatch(
+                r"((?:yes|yeah|yep|yup|sure|okay|ok|absolutely|of course)[^.!?]*[.!]\s*"
+                r"(?:please\s+)?send (?:it|the link|the verification link) to (?:the|my) email on file)"
+                r"[.!]\s*(?:i've got|i have|there's|there is) (?:a )?schedule conflict,?\s+so i can't make it[.!]?",
+                reply)
+            if separate_conflict:
+                reply = separate_conflict.group(1)
         if re.search(r"\b(?:no|not|never|don\'t|can\'t|cannot|won\'t|didn\'t|shouldn\'t|but|instead|borrowed|friend|someone else|different email|new email|other email)\b", reply):
             return False
         positive = re.match(r"^(?:yes|yeah|yep|yup|sure|okay|ok|absolutely|of course)\b", reply)

@@ -21,9 +21,18 @@ class ExactBookingTests(unittest.TestCase):
         self.assertFalse(b.confirmed_slot(self.payload("Can I book a Haircut with Kaitlyn on January 6, 2027 at noon?"),self.slot,"Haircut","Kaitlyn"))
         for q in ("Can I book that appointment?","Can I book a Haircut with Kaitlyn January 6, 2026 at 2 PM?","Can I book a Haircut with Kaitlyn January 6, 2027 at 2 AM?","Can I book a Blowout with Kaitlyn on January 6, 2027 at 2 PM?","Can I book a Haircut with Alex on January 6, 2027 at 2 PM?","Can I book your Haircut with Kaitlyn January 6, 2027 at 2 PM or 3 PM?"):
             self.assertFalse(b.confirmed_slot(self.payload(q),self.slot,"Haircut","Kaitlyn"),q)
-        for a in ("No.","Actually, wait.","Yes, but at 3 PM.","My friend said yes.", "Yes, not that day."):
+        for a in ("No.","Actually, wait.","Yes, but at 3 PM.","My friend said yes.", "Yes, not that day.","Yes please book it at 3 PM.","Yes, with Alexis.","Yes, January 7, 2027.","Yes, please. I have work by 4 though, will it fit?","Yes, if I can finish before noon."):
             self.assertFalse(b.confirmed_slot(self.payload(a=a),self.slot,"Haircut","Kaitlyn"),a)
         self.assertFalse(b.confirmed_slot({},self.slot,"Haircut","Kaitlyn"))
+    def test_duration_clarification_then_explicit_booking(self):
+        def hist(reply="Yes, please book it. Haircut with Kaitlyn, January 6 at 2 PM.", follow="Does the whole haircut fit before then?",answer="The haircut is scheduled for 60 minutes and would finish by 3 PM. Would you like me to book it?"):
+            return {"conversation_history":json.dumps({"entries":[{"role":"agent","message":"Can I book a Haircut with Kaitlyn on January 6, 2027 at 2 PM?"},{"role":"user","message":follow},{"role":"agent","message":answer},{"role":"user","message":reply}]})}
+        self.assertTrue(b.confirmed_slot(hist(),self.slot,"Haircut","Kaitlyn"))
+        self.assertTrue(b.confirmed_slot(hist(reply="Hmm, 3 o'clock is cutting it close, but I think that works. Yeah, go ahead and book it.",answer="The service is scheduled for one hour, so it would run until about 3 PM. Would that still work for you?"),self.slot,"Haircut","Kaitlyn"))
+        for reply in ("Yes, 3 PM works", "Yes please book it, but with another stylist", "No, please book it", "Yes, please book it if the time changes","Yes, please book it at 3 PM.","Yes, please book it with Alexis."):
+            self.assertFalse(b.confirmed_slot(hist(reply=reply),self.slot,"Haircut","Kaitlyn"))
+        self.assertFalse(b.confirmed_slot(hist(follow="Can we change to a different stylist?"),self.slot,"Haircut","Kaitlyn"))
+
     def test_inbound_availability_exclusion_requires_own_verified_record(self):
         from backend.test_inbound_auth import InboundVerificationTests
         t=InboundVerificationTests(); t.setUp()

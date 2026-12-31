@@ -27,49 +27,83 @@ def future_slot(values, now):
     except (ValueError, KeyError, TypeError):
         return False
 
-def confirmed_slot(payload, slot, service_name, staff_name, *, reschedule=False):
-    """Exact date/time/service/staff readback plus a separate genuine yes.
-    The caller may confirm an informationally complete question naturally;
-    contradictory/changed replies fail closed.
-    """
+def _matches_slot(q, slot, service_name, staff_name):
     try:
-        raw = payload.get("conversation_history")
-        if not isinstance(raw, str) or len(raw) > 512000:
-            return False
-        h = json.loads(raw)["entries"]
-        turns = [(x["role"],x["message"].strip().casefold().replace("’","'")) for x in h
-                 if x.get("role") in ("agent","user") and isinstance(x.get("message"),str) and x["message"].strip()]
-        if len(turns)<2 or turns[-2][0]!="agent" or turns[-1][0]!="user":
-            return False
-        q,a=turns[-2][1],turns[-1][1]
-        a=re.sub(r"^(?:(?:uh+|um+|hmm+|well)[, .!]+)+","",a)
-        if "?" not in q or not re.match(r"^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|absolutely|correct|that's right|please do|go ahead|sounds good|perfect)\b",a):
-            return False
-        if re.search(r"\b(?:no|not|never|don't|can't|cannot|won't|didn't|but|instead|wrong|different|wait|actually)\b",a):
-            return False
-        if not re.search(r"\b(?:book|booking|schedule|reschedule|move|change|confirm|correct|right|sound good|work for you)\w*\b",q):
-            return False
         d=date.fromisoformat(str(slot["date"]));time=datetime.strptime(str(slot["time"])[:5],"%H:%M").time()
         month=d.strftime("%B").casefold()
         dp=rf"\b{month}\s+0?{d.day}(?:st|nd|rd|th)?\s*,?\s+{d.year}\b"
         if not (re.search(dp,q) or re.search(rf"(?<!\d){d.isoformat()}(?!\d)",q)):
             return False
-        # Confirmation must contain one unambiguous resolved DATE and TIME.
         dates=re.findall(r"\b(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2}(?:st|nd|rd|th)?(?:\s*,?\s+\d{4})?\b|\b\d{4}-\d{2}-\d{2}\b",q)
         times=re.findall(r"(?<![0-9:])\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?(?![a-z0-9])|(?<![0-9:])\d{2}:\d{2}(?![0-9:])|\b(?:noon|midnight)\b",q)
-        if len(dates)!=1 or len(times)!=1:
-            return False
-        hr=time.hour%12 or 12; suffix="a" if time.hour<12 else "p"
-        mn=rf":{time.minute:02d}" if time.minute else r"(?::00)?"
+        if len(dates)!=1 or len(times)!=1:return False
+        hr=time.hour%12 or 12; suffix="a" if time.hour<12 else "p"; mn=rf":{time.minute:02d}" if time.minute else r"(?::00)?"
         tp=rf"(?<![0-9:])0?{hr}{mn}\s*{suffix}\.?m\.?(?![a-z0-9])"
         iso=rf"(?<![0-9:]){time.hour:02d}:{time.minute:02d}(?![0-9:])"
-        special = (time.hour==12 and time.minute==0 and re.search(r"\bnoon\b",q)) or (time.hour==0 and time.minute==0 and re.search(r"\bmidnight\b",q))
-        if not (special or re.search(tp,q) or (not re.search(r"\b[ap]\.?m\.?(?![a-z])",q) and re.search(iso,q))):
-            return False
+        special=(time.hour==12 and time.minute==0 and re.search(r"\bnoon\b",q)) or (time.hour==0 and time.minute==0 and re.search(r"\bmidnight\b",q))
+        if not (special or re.search(tp,q) or (not re.search(r"\b[ap]\.?m\.?(?![a-z])",q) and re.search(iso,q))):return False
         def words(v):return " ".join(re.findall(r"\w+",str(v).casefold().replace("&"," and ")))
         text=words(q)
-        if not service_name or not staff_name:
+        return bool(service_name and staff_name) and all(re.search(r"\b"+re.escape(words(v))+r"\b",text) for v in (service_name,staff_name))
+    except (ValueError, KeyError, TypeError):return False
+
+def _reply_consistent(a, slot, staff_name):
+    """Explicit contradictory dates/times in an affirmative are not consent."""
+    try:
+        d=date.fromisoformat(str(slot["date"]));t=datetime.strptime(str(slot["time"])[:5],"%H:%M").time()
+        months="january|february|march|april|may|june|july|august|september|october|november|december"
+        for m in re.finditer(rf"\b({months})\s+(\d{{1,2}})(?:st|nd|rd|th)?(?:\s*,?\s+(\d{{4}}))?\b",a):
+            if m.group(1)!=d.strftime("%B").casefold() or int(m.group(2))!=d.day or (m.group(3) and int(m.group(3))!=d.year):return False
+        if any(v!=d.isoformat() for v in re.findall(r"\b\d{4}-\d{2}-\d{2}\b",a)):return False
+        times=re.findall(r"(?<![0-9:])\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?(?![a-z0-9])|(?<![0-9:])\d{2}:\d{2}(?![0-9:])|\b(?:noon|midnight)\b",a)
+        for value in times:
+            v=re.sub(r"[.\s]","",value)
+            if v=="noon":actual=(12,0)
+            elif v=="midnight":actual=(0,0)
+            elif v.endswith(("am","pm")):
+                suffix=v[-2:];digits=v[:-2].split(":");actual=(int(digits[0])%12+(12 if suffix=="pm" else 0),int(digits[1]) if len(digits)>1 else 0)
+            else:
+                actual=tuple(map(int,v.split(":")))
+            if actual!=(t.hour,t.minute):return False
+        # A named different staff member in the affirmative is not equivalent.
+        if re.search(r"\bwith\s+(?:another|a different|someone else)\b",a):return False
+        if re.search(r"\bwith\s+[a-z]+\b",a) and not re.search(r"\b"+re.escape(str(staff_name).casefold())+r"\b",a) and not re.search(r"\bwith (?:the same|that|no)\b",a):return False
+        return True
+    except (TypeError,ValueError,KeyError):return False
+
+def confirmed_slot(payload, slot, service_name, staff_name, *, reschedule=False):
+    """Exact readback plus a separate genuine yes. Permit a single strictly
+    informational duration clarification between exact offer and explicit
+    acceptance, not a changed service/date/staff or ambiguous approval."""
+    try:
+        raw=payload.get("conversation_history")
+        if not isinstance(raw,str) or len(raw)>512000:return False
+        h=json.loads(raw)["entries"]
+        turns=[(x["role"],x["message"].strip().casefold().replace("’","'")) for x in h if x.get("role") in ("agent","user") and isinstance(x.get("message"),str) and x["message"].strip()]
+        if len(turns)<2 or turns[-2][0]!="agent" or turns[-1][0]!="user":return False
+        q,a=turns[-2][1],turns[-1][1]
+        a=re.sub(r"^(?:(?:uh+|um+|hmm+|well)[, .!]+)+","",a)
+        positive=r"^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|absolutely|correct|that's right|please do|go ahead|sounds good|perfect)\b"
+        negative=r"\b(?:no|not|never|don't|can't|cannot|won't|didn't|but|instead|wrong|different|wait|actually)\b"
+        action=r"\b(?:book|booking|schedule|reschedule|move|change|confirm|correct|right|sound good|work for you)\w*\b"
+        if "?" in q and "?" not in a and re.search(action,q) and re.match(positive,a) and not re.search(negative,a) and not re.search(r"\b(?:if|though|provided that|as long as)\b",a) and _matches_slot(q,slot,service_name,staff_name) and _reply_consistent(a,slot,staff_name):
+            return True
+        if len(turns)<4 or reschedule:return False
+        (r0,q0),(r1,u1)=turns[-4:-2]
+        # Only an unchanged exact BOOKING offer followed by a duration question
+        # and an informational answer that asks for booking/fit confirmation.
+        if r0!="agent" or r1!="user" or "?" not in q0 or not re.search(r"\bbook(?:ing)?\b",q0) or not _matches_slot(q0,slot,service_name,staff_name):
             return False
-        return all(re.search(r"\b"+re.escape(words(v))+r"\b",text) for v in (service_name,staff_name))
-    except (ValueError, KeyError, TypeError, IndexError, AttributeError):
-        return False
+        if "?" not in u1 or not re.search(r"\b(?:how long|duration|finish|end|fit|whole service|whole haircut|whole appointment|whole color and cut|before then|before noon)\b",u1):
+            return False
+        if re.search(r"\b(?:instead|different|change|move|reschedule|another|cancel|don't book|not book|wait|hold off|start at|come at|begin at|arrive at)\b",u1):return False
+        if "?" not in q or not re.search(r"\b(?:scheduled for|lasts|takes|finish|run|end)\b",q) or not re.search(r"\b(?:would you like me to book it|would that still work for you|shall i book it|can i book it)\b",q):
+            return False
+        if re.search(r"\b(?:instead|different|change|move|reschedule|another|cancel|don't|can't|unavailable)\b",q):return False
+        # Explicit final booking command, not simply agreement about the duration.
+        if "?" in a or not re.search(r"(?:^|[.!?;,]\s+|\b)(?:yes[, ]*please book it|go ahead and book it|please go ahead and book it|please book it)\b",a):return False
+        if re.search(r"\b(?:no|not|never|don't|can't|cannot|won't|didn't|instead|wrong|different|wait|actually|if|another|change|reschedule)\b",a):return False
+        if "but" in a and not re.search(r"\bbut (?:i think that works|that works|it works)\b",a):return False
+        command=re.search(r"\b(?:yes[, ]*please book it|go ahead and book it|please book it)\b",a)
+        return bool(command) and _reply_consistent(a[command.end():],slot,staff_name)
+    except (ValueError,KeyError,TypeError,IndexError,AttributeError):return False
