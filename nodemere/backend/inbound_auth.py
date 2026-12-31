@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 from .inbound_payments import _verify_compatible_call, inbound_payment_claims, compatible_inbound_claims
 from .outbound_payments import contact_digits
-from .request_service import create_request, is_expired, now_utc, load_request_by_token
+from .request_service import create_request, is_expired, now_utc, parse_datetime, load_request_by_token
 
 PUBLIC = {"get-services", "get-staff", "get-business-info", "inbound-get-business-info",
           "check-availability", "check-staff-availability", "warm-escalation-transfer", "transfer-call"}
@@ -224,6 +224,39 @@ def _context(api, claims):
         return None
     return business
 
+def caller_policy(api, business):
+    """Only business-owned, persisted settings. Missing settings retain existing defaults."""
+    rows = (api.supabase_admin.table("account_settings").select("preferences")
+            .eq("business_id", business["id"]).eq("user_id", business["user_id"]).limit(2).execute().data or [])
+    if len(rows) > 1:
+        raise ValueError("Ambiguous caller authentication preferences")
+    prefs = rows[0].get("preferences") if rows else None
+    if prefs is None:
+        prefs = {}
+    if not isinstance(prefs, dict) or not isinstance(prefs.get("calls", {}), dict):
+        raise ValueError("Invalid caller authentication preferences")
+    calls = prefs.get("calls", {})
+    return {key: calls.get(key, False) is not False for key in ("verify_new_bookings", "verify_new_registrations")}
+
+
+def _new_caller_required():
+    return {"ok": False, "success": False, "status": "authentication_required",
+            "message": "This business requires verification for this new customer action. Verify the calling mobile number by SMS before continuing; if unavailable, offer staff. No record was changed."}
+
+
+def _request_valid(row):
+    """Pending codes/links expire in ten minutes. A completed proof remains
+    valid within the same signed, normally 90-minute call context, not just
+    the original code lifetime. Never accept a completion after expiry."""
+    if not row or not row.get("expires_at"):
+        return False
+    if row.get("status") != "completed":
+        return not is_expired(row)
+    completed = parse_datetime(row.get("completed_at"))
+    expires = parse_datetime(row.get("expires_at"))
+    return bool(completed and completed <= expires and completed <= now_utc() < completed + timedelta(minutes=90))
+
+
 def _recipient(api, business, person):
     # Demo roster addresses are synthetic. Match the established secure-link
     # routing and use only the confirmed inbox for this prepared generation.
@@ -255,19 +288,29 @@ def _row(api, claims, channel="email"):
 
 
 def _bound_person(api, claims, business, row, channel="email"):
-    if not row or not row.get("expires_at") or is_expired(row):
+    if not _request_valid(row):
         return None
     meta = row.get("metadata") or {}
     purpose = "inbound_caller_sms_verification" if channel == "sms" else "inbound_caller_verification"
-    if (meta.get("purpose") != purpose or
+    registration = channel == "sms" and meta.get("purpose") == "inbound_new_caller_sms_verification" and row.get("person_id") is None
+    if (not registration and meta.get("purpose") != purpose or
             meta.get("call_sid") != claims.get("inbound_payment_call") or
             str(row.get("user_id")) != str(claims.get("sub")) or
             _phone(row.get("phone")) != _phone(claims["inbound_payment_phone"]) or
             meta.get("delivery_confirmed") is not True):
         return None
-    person = _person(api, business, row.get("person_id"))
-    if (not person or _phone(person.get("phone")) != _phone(claims["inbound_payment_phone"])
-            or _fingerprint(person.get("email")) != meta.get("email_digest")):
+    if registration:
+        # An unbound new-caller proof can never expose or modify a pre-existing
+        # record. Recheck that the calling number is still unregistered.
+        own, unique = _people(api, business, claims["inbound_payment_phone"])
+        if not unique or own:
+            return None
+        person = {"phone": claims["inbound_payment_phone"]}
+    else:
+        person = _person(api, business, row.get("person_id"))
+        if not person or _phone(person.get("phone")) != _phone(claims["inbound_payment_phone"]):
+            return None
+    if _fingerprint(person.get("email")) != meta.get("email_digest"):
         return None
     if channel == "sms":
         if (business.get("is_demo") or not _sms_service(api, business)
@@ -284,8 +327,43 @@ def _bound_person(api, claims, business, row, channel="email"):
 def _completed(api, claims, business, channel):
     row = _row(api, claims, channel)
     if row and row.get("status") == "completed":
-        return _bound_person(api, claims, business, row, channel)
+        person = _bound_person(api, claims, business, row, channel)
+        return person if person and person.get("id") is not None else None
     return None
+
+
+def _registration_verified(api, claims, business):
+    row = _row(api, claims, "sms")
+    return bool(row and row.get("status") == "completed" and
+                (row.get("metadata") or {}).get("purpose") == "inbound_new_caller_sms_verification" and
+                _bound_person(api, claims, business, row, "sms"))
+
+
+def bind_new_registration(api, claims, business, created):
+    """Bind a completed pre-registration proof only to the exact record returned
+    by this call's successful INSERT. Never bind to a model-supplied ID or lookup."""
+    try:
+        row = _row(api, claims, "sms")
+        if not row or row.get("status") != "completed" or row.get("person_id") is not None or not _request_valid(row):
+            return False
+        meta = row.get("metadata") or {}
+        if (meta.get("purpose") != "inbound_new_caller_sms_verification" or
+                meta.get("call_sid") != claims.get("inbound_payment_call") or
+                str(row.get("user_id")) != str(claims.get("sub")) or
+                _phone(row.get("phone")) != _phone(claims["inbound_payment_phone"]) or
+                meta.get("delivery_confirmed") is not True or not created.get("id")):
+            return False
+        own, unique = _people(api, business, claims["inbound_payment_phone"])
+        if not unique or not own or str(own["id"]) != str(created["id"]):
+            return False
+        # Scope the SMS to the new contact (never authenticate its email).
+        changed = api.supabase_admin.table("requests").update({"person_id": own["id"], "metadata": {
+            **meta, "purpose": "inbound_caller_sms_verification", "email_digest": _fingerprint(own.get("email"))
+        }}).eq("id", row["id"]).eq("business_id", business["id"]).eq("status", "completed").execute()
+        return bool(changed.data and _completed(api, claims, business, "sms"))
+    except Exception:
+        logging.warning("New caller verification binding unavailable")
+        return False
 
 
 def verified(api, claims, channel=None):
@@ -344,7 +422,7 @@ def _check_channel(api, claims, business, channel, payload):
         res = api.supabase_admin.table("requests").update({
             "status": "completed", "completed_at": completed_at, "updated_at": completed_at
         }).eq("id", _id(claims, "sms")).eq("business_id", claims["business_id"]).eq("status", "pending").gt("expires_at", completed_at).execute()
-        if res.data and _completed(api, claims, business, "sms"):
+        if res.data and (_completed(api, claims, business, "sms") or _registration_verified(api, claims, business)):
             return _status("verified", "sms")
         return _sms_fallback()
     except Exception:
@@ -369,7 +447,7 @@ def check(api, claims, payload=None):
         if "code" in payload:
             return _check_channel(api, claims, business, "sms", payload)
         for channel in ("email", "sms"):
-            if _completed(api, claims, business, channel):
+            if _completed(api, claims, business, channel) or (channel == "sms" and _registration_verified(api, claims, business)):
                 return _status("verified", channel)
         for channel in ("email", "sms"):
             if _row(api, claims, channel):
@@ -496,8 +574,15 @@ def start(api, claims, payload):
                 return _status("pending", channel)
             return _check_channel(api, claims, business, channel, {})
         person, unique = _people(api, business, claims["inbound_payment_phone"])
-        if not unique or not person:
+        if not unique:
             return _sms_fallback() if channel == "sms" else unavailable()
+        registration = not person
+        if registration:
+            # Only the signed calling number, never a caller-provided number
+            # or email. A new customer has no trusted email on file yet.
+            if channel != "sms" or not any(caller_policy(api, business).values()):
+                return _sms_fallback() if channel == "sms" else unavailable()
+            person = {"phone": claims["inbound_payment_phone"]}
         if channel == "sms":
             if not _sms_enabled() or business.get("is_demo") or not _sms_destination(person):
                 return _sms_fallback()
@@ -511,19 +596,29 @@ def start(api, claims, payload):
         base = urlsplit(api.verification_base_url)
         if base.scheme != "https" or not base.netloc or base.username or base.password:
             return unavailable()
-        recent = (api.supabase_admin.table("requests").select("id").eq("business_id", business["id"])
-                  .eq("person_id", person["id"]).eq("request_type", "auth")
-                  .gte("created_at", (now_utc() - timedelta(minutes=15)).isoformat()).limit(3).execute().data or [])
-        if len(recent) >= 3:
-            return unavailable()
-        purpose = "inbound_caller_sms_verification" if channel == "sms" else "inbound_caller_verification"
+        if registration:
+            # The phone column is encrypted; filter by tenant/time in SQL and
+            # compare the decrypted calling number. Saturation fails closed.
+            recent = (api.supabase_admin.table("requests").select("phone").eq("business_id", business["id"])
+                      .eq("request_type", "auth").gte("created_at", (now_utc() - timedelta(minutes=15)).isoformat())
+                      .limit(500).execute().data or [])
+            if len(recent) >= 500 or sum(_phone(r.get("phone")) == _phone(claims["inbound_payment_phone"]) for r in recent) >= 3:
+                return unavailable()
+        else:
+            recent = (api.supabase_admin.table("requests").select("id").eq("business_id", business["id"])
+                      .eq("person_id", person["id"]).eq("request_type", "auth")
+                      .gte("created_at", (now_utc() - timedelta(minutes=15)).isoformat()).limit(3).execute().data or [])
+            if len(recent) >= 3:
+                return unavailable()
+        purpose = ("inbound_new_caller_sms_verification" if registration else
+                   "inbound_caller_sms_verification" if channel == "sms" else "inbound_caller_verification")
         meta = {"purpose": purpose, "call_sid": claims["inbound_payment_call"],
                 "email_digest": _fingerprint(person.get("email")), "recipient_digest": _fingerprint(recipient),
                 "delivery_confirmed": False, "consent_confirmed_at": now_utc().isoformat(),
                 "consent_notice": "inbound_one_time_verification_v1", "channel": channel}
         session_id = _id(claims, channel)
         result = create_request(api.supabase_admin, base_url=api.verification_base_url, path_prefix="verify",
-                                request_type="auth", business_id=business["id"], person_id=person["id"],
+                                request_type="auth", business_id=business["id"], person_id=person.get("id"),
                                 phone=claims["inbound_payment_phone"], user_id=claims["sub"],
                                 metadata=meta, request_id=session_id)
         if channel == "sms":
@@ -614,13 +709,14 @@ def gate(api, claims, tool, payload):
             return unavailable(), payload
         person = verified(api, claims)
         if tool in LOOKUP:
+            policy = caller_policy(api, business)
             if person:
                 if not _same_target(api, payload, person, claims):
                     return unavailable(), payload
                 view = {k: person.get(k) for k in ("id", "first_name", "last_name", "phone", "email")}
                 view["name"] = " ".join(filter(None, [view["first_name"], view["last_name"]]))
                 return {"ok": True, "found": True, "customer": view, "person": view,
-                        "matches": [view], "count": 1, "status": "verified"}, payload
+                        "matches": [view], "count": 1, "status": "verified", "caller_verification": policy}, payload
             # No name, email, notes, appointment or custom fields before auth.
             # The agent may use a caller-bound ID for an ordinary NEW booking.
             own, unique = _people(api, business, claims["inbound_payment_phone"])
@@ -631,11 +727,14 @@ def gate(api, claims, tool, payload):
                         (_first(api, payload, *PHONE_KEYS) and _phone(_first(api, payload, *PHONE_KEYS)) != _phone(claims["inbound_payment_phone"]))):
                     return required(), payload
                 return {"ok": True, "found": False, "customer": None, "person": None,
-                        "matches": [], "count": 0}, payload
+                        "matches": [], "count": 0, "caller_verification": policy,
+                        "registration_phone_verified": _registration_verified(api, claims, business)}, payload
             view = {"id": own["id"]}
             return {"ok": True, "found": True, "person": view, "customer": view, "matches": [view],
-                    "count": 1, "status": "authentication_required", "new_booking_only": True}, payload
+                    "count": 1, "status": "authentication_required", "new_booking_only": not policy["verify_new_bookings"],
+                    "caller_verification": policy}, payload
         if tool in PERSON_CREATE or tool == "create-appointment":
+            policy = caller_policy(api, business)
             own, unique = _people(api, business, claims["inbound_payment_phone"])
             if not unique:
                 return unavailable(), payload
@@ -654,10 +753,14 @@ def gate(api, claims, tool, payload):
                 phone = _first(api, merged, "phone", "customer_phone", "caller_number")
                 if own or not phone or _phone(phone) != _phone(claims["inbound_payment_phone"]):
                     return unavailable(), payload
+                if policy["verify_new_registrations"] and not _registration_verified(api, claims, business):
+                    return _new_caller_required(), payload
                 return None, payload
             target = _first(api, merged, "person_id")
             if not own or not target or str(target) != str(own["id"]):
                 return unavailable(), payload
+            if policy["verify_new_bookings"] and (not person or str(person["id"]) != str(own["id"])):
+                return required(), payload
             return None, {**payload, "person_id": own["id"]}
         if tool not in PROTECTED:
             return unavailable(), payload

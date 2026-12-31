@@ -50,6 +50,133 @@ class InboundSMSVerificationTests(unittest.TestCase):
         self.assertEqual(self.start()["status"], "pending")
         self.api.requests.post.return_value = self.reply(status="approved")
         self.assertEqual(self.check("012345")["status"], "verified")
+    def set_policy(self, bookings=False, registrations=False):
+        self.t.db.data["account_settings"] = [{"business_id":21,"user_id":"owner", "preferences":{"calls":{
+            "verify_new_bookings":bookings,"verify_new_registrations":registrations}}}]
+
+    def gate(self, tool, body=None, claims=None):
+        return auth.gate(self.api, claims or self.claims, tool, body or {})[0]
+
+    def test_new_booking_settings_independent_of_mandatory_authentication(self):
+        for bookings in (False, True):
+            for registrations in (False, True):
+                self.set_policy(bookings, registrations)
+                result=self.gate("lookup-customer", {"phone":self.t.person["phone"]})
+                self.assertEqual(result["caller_verification"], {"verify_new_bookings":bookings,"verify_new_registrations":registrations})
+                self.assertEqual(result["person"],{"id":12})
+                blocked=self.gate("create-appointment", {"person_id":12})
+                self.assertEqual(blocked is not None, bookings)
+                if blocked: self.assertEqual(blocked["status"],"authentication_required")
+                for tool in ("get-appointments","update-person","update-appointment","inbound-send-payment-link","request-docs"):
+                    self.assertEqual(self.gate(tool)["status"],"authentication_required")
+                self.assertIsNotNone(self.gate("create-appointment", {"person_id":13}))
+        self.approve()
+        self.assertIsNone(self.gate("create-appointment", {"person_id":12}))
+        self.assertIsNone(self.gate("get-appointments", {"person_id":12}))
+        self.assertEqual(self.gate("update-person", {"person_id":12,"email":"new@example.com","confirmed":True})["status"],"email_verification_required")
+
+    def test_new_registration_policy_and_same_call_binding(self):
+        self.t.db.data["people"]=[self.t.other]
+        body={"first_name":"New","last_name":"Caller","phone":self.t.person["phone"],"email":"new@example.com"}
+        for bookings in (False, True):
+            for registrations in (False, True):
+                self.set_policy(bookings, registrations)
+                self.assertEqual(self.gate("create-person", body) is not None, registrations)
+        self.set_policy(True, True)
+        self.assertEqual(self.gate("lookup-customer")["found"],False)
+        self.assertEqual(self.start()["status"],"pending")
+        self.assertIsNone(self.t.db.data["requests"][0]["person_id"])
+        self.api.requests.post.return_value=self.reply(status="approved")
+        self.assertEqual(self.check("012345")["status"],"verified")
+        self.assertIsNone(auth.verified(self.api,self.claims))
+        self.assertEqual(self.gate("get-appointments")["status"],"authentication_required")
+        self.assertIsNone(self.gate("create-person",body))
+        self.assertIsNotNone(self.gate("create-person",{**body,"phone":self.t.other["phone"]}))
+        other_call={**self.claims,"inbound_payment_call":"CA"+"b"*32}
+        self.assertIsNotNone(self.gate("create-person",body,other_call))
+        created={**body,"id":14,"business_id":21,"user_id":"owner"}
+        self.t.db.data["people"].append(created)
+        # Unbound proof cannot unlock an existing record even if the number matches.
+        self.assertIsNone(auth.verified(self.api,self.claims))
+        self.assertIsNotNone(self.gate("create-appointment", {"person_id":14}))
+        self.assertTrue(auth.bind_new_registration(self.api,self.claims,self.t.business,created))
+        self.assertEqual(auth.verified(self.api,self.claims)["id"],14)
+        self.assertIsNone(self.gate("create-appointment",{"person_id":14}))
+        self.assertIsNotNone(self.gate("create-appointment",{"person_id":13}))
+        self.assertIsNotNone(self.gate("create-appointment",{"person_id":14},other_call))
+        self.assertFalse(auth.bind_new_registration(self.api,self.claims,self.t.business,created))
+        self.assertEqual(self.api.requests.post.call_count,2) # one send and one code check
+
+    def test_new_registration_real_create_handler_binds_before_booking(self):
+        import asyncio
+        from contextlib import ExitStack
+        from types import SimpleNamespace
+        from backend import main
+        from backend.test_inbound_auth import Query
+        self.t.db.data["people"]=[self.t.other]
+        self.set_policy(True,True)
+        body={"first_name":"New","last_name":"Caller","phone":self.t.person["phone"],"email":"new@example.com"}
+        async def parsed(_): return body
+        original_insert=Query.insert
+        def insert(q,row):
+            return original_insert(q,{**row,"id":14} if q.name=="people" else row)
+        req=SimpleNamespace(state=SimpleNamespace(internal_claims=self.claims))
+        with ExitStack() as st:
+            for key,val in {"supabase":self.t.db,"supabase_admin":self.t.db,"load_business_by_id":self.api.load_business_by_id,
+                        "resolve_business_context":lambda *_:{"business":self.t.business,"user_id":"owner","receptionist":None},
+                        "parse_request_payload":parsed,"gate_intercom_write":lambda *_:None,
+                        "build_people_intake_fields":lambda *_:[],"normalize_people_payload_custom_fields":lambda row,*_:row,
+                        "schedule_backend_scenario_execution":Mock(),"record_intercom_write_action":Mock()}.items():
+                st.enter_context(patch.object(main,key,val))
+            st.enter_context(patch.object(Query,"insert",insert))
+            rejected=asyncio.run(main.legacy_server_tool("create_person",req))
+            self.assertEqual(rejected["status"],"authentication_required")
+            self.assertEqual(len(self.t.db.data["people"]),1)
+            self.assertEqual(self.start()["status"],"pending")
+            self.api.requests.post.return_value=self.reply(status="approved")
+            self.assertEqual(self.check("012345")["status"],"verified")
+            with patch.object(auth,"_sms_service",return_value=self.service):
+                created=asyncio.run(main.legacy_server_tool("create_person",req))
+            self.assertTrue(created["ok"])
+            self.assertTrue(created["caller_verified"])
+            self.assertEqual(created["person_id"],14)
+            self.assertEqual(len(self.t.db.data["people"]),2)
+            self.assertIsNone(self.gate("create-appointment",{"person_id":14}))
+            self.assertEqual(asyncio.run(main.legacy_server_tool("create_person",req))["status"],"unavailable")
+            self.assertEqual(len(self.t.db.data["people"]),2)
+
+    def test_unknown_call_delivery_requires_enabled_policy_and_safe_recipient(self):
+        self.t.db.data["people"]=[self.t.other]
+        self.set_policy()
+        self.assertEqual(self.start()["status"],"unavailable")
+        self.set_policy(registrations=True)
+        self.assertEqual(self.start(channel="email")["status"],"unavailable")
+        self.api.send_secure_link_email.assert_not_called()
+        self.api.requests.post.assert_not_called()
+        self.assertEqual(auth.start(self.api,self.claims,{"phase":"send","confirmed":True,"channel":"sms"})["status"],"consent_required")
+        self.api.requests.post.assert_not_called()
+        self.t.db.data["requests"]=[{"id":str(i),"phone":self.t.person["phone"],"business_id":21,"request_type":"auth","created_at":request_service.now_utc().isoformat()} for i in range(3)]
+        self.assertEqual(self.start()["status"],"unavailable")
+        self.api.requests.post.assert_not_called()
+
+    def test_policy_uses_only_tenant_preferences_and_rejects_ambiguous_settings(self):
+        self.set_policy(True,True)
+        self.t.db.data["account_settings"][0]["business_id"]=99
+        self.assertIsNone(self.gate("create-appointment",{"person_id":12}))
+        self.set_policy(True,True)
+        self.t.db.data["account_settings"]*=2
+        self.assertEqual(self.gate("create-appointment",{"person_id":12})["status"],"unavailable")
+
+    def test_completed_verification_survives_code_expiry_but_not_other_call_or_session_limit(self):
+        self.approve()
+        r=self.t.db.data["requests"][0]
+        r["completed_at"]=(request_service.now_utc()-timedelta(minutes=12)).isoformat()
+        r["expires_at"]=(request_service.now_utc()-timedelta(minutes=2)).isoformat()
+        self.assertEqual(auth.check(self.api,self.claims)["status"],"verified")
+        self.assertIsNone(self.gate("get-appointments",{"person_id":12}))
+        r["completed_at"]=(request_service.now_utc()-timedelta(minutes=91)).isoformat()
+        self.assertIsNone(auth.verified(self.api,self.claims))
+
     def test_early_true_without_preparation_or_caller_reply_never_sends(self):
         # Reproduces BC-0475: the initial appointment question was not permission.
         history={"x-elevenlabs-history":True,"entries":[
@@ -311,6 +438,24 @@ class InboundSMSVerificationTests(unittest.TestCase):
         before=self.api.requests.post.call_count
         self.assertEqual(auth.check(self.api,other,{"channel":"sms","code":"012345"})["status"],"not_requested")
         self.assertEqual(self.api.requests.post.call_count,before)
+    def test_unregistered_sms_token_cannot_be_completed_by_public_email_page(self):
+        from backend import main
+        from fastapi.testclient import TestClient
+        self.t.db.data["people"]=[self.t.other]
+        self.set_policy(registrations=True)
+        captured=[]
+        create=auth.create_request
+        def capture(*a,**kw):
+            r=create(*a,**kw);captured.append(r["verification_url"].rsplit("/",1)[-1]);return r
+        with patch.object(auth,"create_request",side_effect=capture):
+            self.assertEqual(self.start()["status"],"pending")
+        with patch.object(main,"supabase_admin",self.t.db):
+            client=TestClient(main.app)
+            self.assertEqual(client.post("/api/verification/complete",json={"token":captured[0]}).json()["status"],"unavailable")
+            self.assertEqual(client.post("/api/verification/"+captured[0]+"/complete").json()["status"],"unavailable")
+        self.assertEqual(self.t.db.data["requests"][0]["status"],"pending")
+        self.assertIsNotNone(self.gate("create-person",{"phone":self.t.person["phone"]}))
+
     def test_sms_token_cannot_be_completed_by_public_email_page(self):
         from backend import main
         from fastapi.testclient import TestClient

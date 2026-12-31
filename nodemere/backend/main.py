@@ -8166,7 +8166,7 @@ async def get_verification_page_state(token: str):
 async def complete_verification_page(token: str):
     from .request_service import load_request_by_token
     row = await asyncio.to_thread(load_request_by_token, supabase_admin, token, "auth")
-    if row and (row.get("metadata") or {}).get("purpose") in {"inbound_caller_verification", "inbound_caller_sms_verification"}:
+    if row and (row.get("metadata") or {}).get("purpose") in {"inbound_caller_verification", "inbound_caller_sms_verification", "inbound_new_caller_sms_verification"}:
         return {"success": False, "status": "unavailable"}
     return complete_verification(supabase_admin, token)
 
@@ -10373,6 +10373,10 @@ async def legacy_server_tool(
 
         response = supabase.table("people").insert(person_payload).execute()
         created = response.data[0] if response.data else person_payload
+        registration_verified = False
+        if inbound_auth.active(claims) and response.data:
+            registration_verified = await asyncio.to_thread(
+                inbound_auth.bind_new_registration, auth_backend, claims, business, created)
         person_name = format_person_display_name(created)
         if person_name:
             created = {**created, "name": person_name}
@@ -10392,6 +10396,8 @@ async def legacy_server_tool(
             "person_id": created.get("id"),
             "record_id": created.get("id"),
         }
+        if inbound_auth.active(claims):
+            result["caller_verified"] = registration_verified
         record_intercom_write_action(request, normalized_tool, result)
         return result
 
