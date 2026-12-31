@@ -8153,7 +8153,8 @@ async def check_caller_verification(request: Request, _internal: None = Depends(
     if not inbound_auth.active(request.state.internal_claims or {}):
         return inbound_auth.unavailable()
     from . import main as auth_backend
-    return await asyncio.to_thread(inbound_auth.check, auth_backend, request.state.internal_claims)
+    payload = await parse_request_payload(request)
+    return await asyncio.to_thread(inbound_auth.check, auth_backend, request.state.internal_claims, payload)
 
 
 @app.get("/api/verification/{token}", tags=["Verification"])
@@ -8165,7 +8166,7 @@ async def get_verification_page_state(token: str):
 async def complete_verification_page(token: str):
     from .request_service import load_request_by_token
     row = await asyncio.to_thread(load_request_by_token, supabase_admin, token, "auth")
-    if row and (row.get("metadata") or {}).get("purpose") == "inbound_caller_verification":
+    if row and (row.get("metadata") or {}).get("purpose") in {"inbound_caller_verification", "inbound_caller_sms_verification"}:
         return {"success": False, "status": "unavailable"}
     return complete_verification(supabase_admin, token)
 

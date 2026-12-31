@@ -223,6 +223,14 @@ When a business uses Nodemere, you may interact with an **AI assistant rather th
 
 For questions about a specific call, message, payment, appointment, or business service, contact the business that contacted you. For a Nodemere privacy request, email support@nodemere.ai.
 
+## One-time verification texts
+
+If a business offers phone verification through Nodemere, you may choose to receive a one-time transactional security code at your phone number already on file. A code is only requested after your explicit permission; this is not a subscription to recurring or marketing texts. Message frequency depends on verification requests. Standard message and data rates may apply.
+
+You can decline text verification, ask for email verification or contact the business for assistance. You can also reply STOP to a verification message where supported or contact support@nodemere.ai to request that verification texts stop. For assistance, contact the business or support@nodemere.ai. Carriers are not liable for delayed or undelivered messages.
+
+See the [Terms of Service](/terms) and [Privacy Policy](/privacy-policy) for additional information.
+
 ## Required Customer opening for outbound AI calls
 
 Before making an outbound AI call, Customers must configure and preserve a clear opening that identifies the business, identifies the assistant as AI, states the purpose, and gives the recording/transcription notice when enabled. A compliant baseline is:

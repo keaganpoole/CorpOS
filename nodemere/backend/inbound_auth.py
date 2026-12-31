@@ -1,4 +1,4 @@
-"""Call-bound email verification for inbound tools.
+"""Call-bound email and SMS verification for inbound tools.
 
 The model never chooses the recipient, supplies authentication evidence, or
 gets the link/token. The database, verified ingress, and current contact
@@ -57,7 +57,7 @@ def unavailable():
 
 def required():
     return {"ok": False, "success": False, "status": "authentication_required",
-            "message": "Verify the caller using the existing email-on-file verification flow before accessing or changing existing records."}
+            "message": "Verify the caller using their on-file phone or email before accessing or changing existing records."}
 
 def _first(api, payload, *keys):
     return api.first_present(payload, *keys)
@@ -72,11 +72,146 @@ def _email(value):
 def _fingerprint(value):
     return hashlib.sha256(_email(value).encode("utf-8")).hexdigest()
 
-def _id(claims):
-    # A single attempt per actual call. The unique primary key also prevents
-    # concurrent tool invocations from sending duplicate verification emails.
+def _id(claims, channel="email"):
+    # Keep the legacy email ID; reserve one separate SMS attempt per call.
+    # Deterministic primary keys prevent concurrent duplicate requests.
+    suffix = "" if channel == "email" else ":sms"
     return str(uuid.uuid5(uuid.NAMESPACE_URL, "nodemere-inbound-auth:v1:" +
-                         str(claims["business_id"]) + ":" + str(claims["inbound_payment_call"])))
+                         str(claims["business_id"]) + ":" + str(claims["inbound_payment_call"]) + suffix))
+
+
+def _sms_enabled():
+    return os.getenv("NODEMERE_INBOUND_SMS_AUTH_ENABLED", "").lower() in {"1", "true", "yes", "on"}
+
+
+def _service_row(api, business):
+    rows = (api.supabase_admin.table("inbound_verify_services").select("*")
+            .eq("business_id", business["id"]).limit(1).execute().data or [])
+    return rows[0] if rows else None
+
+
+def _sms_service(api, business):
+    if not _sms_enabled() or business.get("is_demo"):
+        return None
+    row = _service_row(api, business)
+    if (row and row.get("state") == "active"
+            and row.get("brand") == _sms_brand(business)
+            and re.fullmatch(r"VA[0-9a-fA-F]{32}", str(row.get("service_sid") or ""))):
+        return row["service_sid"]
+    return None
+
+
+def _ensure_sms_service(api, business):
+    """Provision one standard-template Verify Service per real business.
+
+    Reserve its unique business row before the provider call. An uncertain
+    response leaves a provisioning record; fail closed to email instead of
+    blindly creating duplicate services. A name change updates that same
+    tenant service, never a shared service or another business's service.
+    """
+    if not _sms_enabled() or business.get("is_demo"):
+        return None
+    if not api.get_twilio_auth_tuple() or not api.twilio_account_sid:
+        return None
+    ready = _sms_service(api, business)
+    if ready:
+        return ready
+    row = _service_row(api, business)
+    brand = _sms_brand(business)
+    claim = str(uuid.uuid4())
+    now = now_utc().isoformat()
+    table = api.supabase_admin.table("inbound_verify_services")
+    existing_sid = row.get("service_sid") if row else None
+    if row:
+        # Only a previously active, owned service may be renamed. Concurrent
+        # claims and uncertain provisioning attempts never create duplicates.
+        if row.get("state") != "active" or not re.fullmatch(r"VA[0-9a-fA-F]{32}", str(existing_sid or "")):
+            return None
+        acquired = (table.update({"state":"provisioning","claim_id":claim,"updated_at":now})
+                    .eq("business_id", business["id"]).eq("state","active")
+                    .eq("service_sid", existing_sid).eq("brand",row["brand"]).execute().data or [])
+    else:
+        try:
+            acquired = (table.insert({"business_id":business["id"],"state":"provisioning",
+                         "brand":brand,"claim_id":claim,"updated_at":now}).execute().data or [])
+        except Exception:
+            # Duplicate primary key, request still being provisioned elsewhere.
+            return _sms_service(api,business)
+    if not acquired:
+        return _sms_service(api,business)
+    try:
+        origin = "https://verify.twilio.com/v2/Services"
+        url = origin + ("/" + existing_sid if existing_sid else "")
+        data = {"FriendlyName": brand}
+        if not existing_sid:
+            data["CodeLength"] = 6
+            data["DoNotShareWarningEnabled"] = True
+        result = api.requests.post(url, auth=api.get_twilio_auth_tuple(), data=data,
+                                   timeout=10, allow_redirects=False)
+        if not result.ok:
+            return None
+        service = result.json()
+        sid = service.get("sid")
+        if (not re.fullmatch(r"VA[0-9a-fA-F]{32}", str(sid or ""))
+                or service.get("account_sid") != api.twilio_account_sid
+                or service.get("friendly_name") != brand or service.get("code_length") != 6
+                or (existing_sid and existing_sid != sid)):
+            return None
+        saved = (api.supabase_admin.table("inbound_verify_services").update({
+            "state":"active","service_sid":sid,"brand":brand,
+            "updated_at":now_utc().isoformat()
+        }).eq("business_id",business["id"]).eq("claim_id",claim).eq("state","provisioning").execute().data or [])
+        return sid if saved else None
+    except Exception:
+        # No repeated side-effecting provider attempt on unknown outcome.
+        logging.warning("Branded SMS verification service provisioning unavailable")
+        return None
+
+
+def _sms_destination(person):
+    # Only a phone number already bound to the signed inbound call may be
+    # used. Never trust a caller/model supplied destination or a demo number.
+    digits = _phone(person.get("phone"))
+    if not re.fullmatch(r"1[2-9][0-9]{2}[2-9][0-9]{6}", digits):
+        return None  # US rollout; other destinations use the email fallback.
+    if re.fullmatch(r"1[0-9]{3}55501[0-9]{2}", digits):
+        return None  # Reserved fictional North American numbers.
+    return "+" + digits
+
+
+def _sms_brand(business):
+    # Verify custom company names are limited to 30 characters. Use the
+    # authorized business profile only, not model-provided message content.
+    value = " ".join(str(business.get("name") or "").split())
+    clean = "".join(c for c in value if c.isalnum() or c in " &'.,-")
+    return clean[:30].strip() or "Nodemere"
+
+
+def _verify_response(api, response, sid, to, verification_sid=None):
+    return (isinstance(response, dict)
+            and response.get("service_sid") == sid
+            and response.get("account_sid") == api.twilio_account_sid
+            and response.get("channel") == "sms"
+            and response.get("to") == to
+            and bool(re.fullmatch(r"VE[0-9a-fA-F]{32}", str(response.get("sid") or "")))
+            and (verification_sid is None or response["sid"] == verification_sid))
+
+
+def _sms_post(api, sid, path, data):
+    auth = api.get_twilio_auth_tuple()
+    if not re.fullmatch(r"VA[0-9a-fA-F]{32}", str(sid or "")) or not auth or not api.twilio_account_sid:
+        return None
+    response = api.requests.post(
+        f"https://verify.twilio.com/v2/Services/{sid}/{path}",
+        auth=auth, data=data, timeout=8, allow_redirects=False)
+    if not response.ok:
+        return None
+    return response.json()
+
+
+def _sms_fallback():
+    return {"ok": False, "success": False, "status": "unavailable", "channel": "sms",
+            "message": "Text verification is unavailable. Offer the existing email verification link with separate consent, or staff."}
 
 def _context(api, claims):
     if not claims or not claims.get("inbound_auth_scope") or not inbound_payment_claims(
@@ -114,15 +249,17 @@ def _person(api, business, person_id):
     return (api.supabase_admin.table("people").select("id,business_id,user_id,phone,email,first_name,last_name")
             .eq("business_id", business["id"]).eq("id", person_id).limit(1).execute().data or [None])[0]
 
-def _row(api, claims):
-    return (api.supabase_admin.table("requests").select("*").eq("id", _id(claims))
+def _row(api, claims, channel="email"):
+    return (api.supabase_admin.table("requests").select("*").eq("id", _id(claims, channel))
             .eq("business_id", claims["business_id"]).eq("request_type", "auth").limit(1).execute().data or [None])[0]
 
-def _bound_person(api, claims, business, row):
+
+def _bound_person(api, claims, business, row, channel="email"):
     if not row or not row.get("expires_at") or is_expired(row):
         return None
     meta = row.get("metadata") or {}
-    if (meta.get("purpose") != "inbound_caller_verification" or
+    purpose = "inbound_caller_sms_verification" if channel == "sms" else "inbound_caller_verification"
+    if (meta.get("purpose") != purpose or
             meta.get("call_sid") != claims.get("inbound_payment_call") or
             str(row.get("user_id")) != str(claims.get("sub")) or
             _phone(row.get("phone")) != _phone(claims["inbound_payment_phone"]) or
@@ -130,37 +267,117 @@ def _bound_person(api, claims, business, row):
         return None
     person = _person(api, business, row.get("person_id"))
     if (not person or _phone(person.get("phone")) != _phone(claims["inbound_payment_phone"])
-            or not person.get("email") or _fingerprint(person["email"]) != meta.get("email_digest")
-            or _fingerprint(_recipient(api, business, person)) != meta.get("recipient_digest")):
+            or _fingerprint(person.get("email")) != meta.get("email_digest")):
+        return None
+    if channel == "sms":
+        if (business.get("is_demo") or not _sms_service(api, business)
+                or not _sms_destination(person)
+                or _fingerprint(_sms_destination(person)) != meta.get("recipient_digest")
+                or meta.get("verify_service_sid") != _sms_service(api, business)
+                or not re.fullmatch(r"VE[0-9a-fA-F]{32}", str(meta.get("verify_sid") or ""))):
+            return None
+    elif not person.get("email") or _fingerprint(_recipient(api, business, person)) != meta.get("recipient_digest"):
         return None
     return person
 
-def verified(api, claims):
+
+def _completed(api, claims, business, channel):
+    row = _row(api, claims, channel)
+    if row and row.get("status") == "completed":
+        return _bound_person(api, claims, business, row, channel)
+    return None
+
+
+def verified(api, claims, channel=None):
     business = _context(api, claims)
     if not business:
         return None
-    row = _row(api, claims)
-    if not row or row.get("status") != "completed":
-        return None
-    return _bound_person(api, claims, business, row)
+    channels = (channel,) if channel else ("email", "sms")
+    for method in channels:
+        person = _completed(api, claims, business, method)
+        if person:
+            return person
+    return None
 
-def check(api, claims):
+
+def _status(status, channel, ok=True):
+    return {"ok": ok, "success": ok, "status": status, "channel": channel}
+
+
+def _cancel_sms(api, claims):
+    api.supabase_admin.table("requests").update({"status": "cancelled", "updated_at": now_utc().isoformat()}).eq("id", _id(claims, "sms")).eq("business_id", claims["business_id"]).eq("status", "pending").execute()
+
+
+def _check_channel(api, claims, business, channel, payload):
+    row = _row(api, claims, channel)
+    if not row:
+        return _status("not_requested", channel, False)
+    person = _bound_person(api, claims, business, row, channel)
+    if not person:
+        return _sms_fallback() if channel == "sms" else unavailable()
+    if row.get("status") == "completed":
+        return _status("verified", channel)
+    if row.get("status") != "pending":
+        return _sms_fallback() if channel == "sms" else unavailable()
+    if channel != "sms":
+        return _status("pending", "email")
+    code = payload.get("code")
+    if not isinstance(code, str) or not re.fullmatch(r"[0-9]{6}", code.strip()):
+        return _status("code_required", "sms", False)
+    # Twilio owns the OTP and approval; Nodemere never stores it. Use its
+    # verification SID, not an arbitrary number or model assertion.
+    meta = row.get("metadata") or {}
+    sid = meta.get("verify_sid")
+    try:
+        service_sid = _sms_service(api,business)
+        checked = _sms_post(api, service_sid, "VerificationCheck", {"VerificationSid": sid, "Code": code.strip()})
+        if not _verify_response(api, checked, service_sid, _sms_destination(person), sid):
+            _cancel_sms(api, claims)
+            return _sms_fallback()
+        if checked.get("status") == "pending":
+            return _status("incorrect_code", "sms", False)
+        if checked.get("status") != "approved":
+            _cancel_sms(api, claims)
+            return _sms_fallback()
+        completed_at = now_utc().isoformat()
+        # The request must still belong to this call, be pending and unexpired.
+        res = api.supabase_admin.table("requests").update({
+            "status": "completed", "completed_at": completed_at, "updated_at": completed_at
+        }).eq("id", _id(claims, "sms")).eq("business_id", claims["business_id"]).eq("status", "pending").gt("expires_at", completed_at).execute()
+        if res.data and _completed(api, claims, business, "sms"):
+            return _status("verified", "sms")
+        return _sms_fallback()
+    except Exception:
+        # Do not log exception payloads: they may contain the OTP or number.
+        logging.warning("SMS caller verification check unavailable")
+        return _sms_fallback()
+
+
+def check(api, claims, payload=None):
+    payload = payload or {}
     try:
         business = _context(api, claims)
         if not business:
             return unavailable()
-        row = _row(api, claims)
-        if not row:
-            return {"ok": False, "success": False, "status": "not_requested"}
-        if not _bound_person(api, claims, business, row):
-            return unavailable()
-        if row.get("status") == "completed":
-            return {"ok": True, "success": True, "status": "verified"}
-        if row.get("status") == "pending":
-            return {"ok": True, "success": True, "status": "pending"}
+        method = payload.get("channel")
+        if method is not None:
+            if method not in {"email", "sms"}:
+                return unavailable()
+            return _check_channel(api, claims, business, method, payload)
+        # Legacy status-only callers can still retrieve verified state. Any
+        # explicit check of a text code is restricted to the SMS challenge.
+        if "code" in payload:
+            return _check_channel(api, claims, business, "sms", payload)
+        for channel in ("email", "sms"):
+            if _completed(api, claims, business, channel):
+                return _status("verified", channel)
+        for channel in ("email", "sms"):
+            if _row(api, claims, channel):
+                return _check_channel(api, claims, business, channel, {})
+        return {"ok": False, "success": False, "status": "not_requested"}
     except Exception:
         logging.warning("Caller verification status unavailable")
-    return unavailable()
+        return unavailable()
 
 def confirmed(payload):
     """Use the receptionist's structured decision, not a vocabulary whitelist.
@@ -171,26 +388,42 @@ def confirmed(payload):
     return payload.get("confirmed") is True
 
 def start(api, claims, payload):
-    # Existing delivered attempts should report status rather than re-send;
-    # a fresh request always demands explicit consent from a prior turn.
+    # Older tool versions omit channel; preserve email delivery explicitly
+    # until the updated receptionist selects SMS. Never silently switch
+    # channels without separate permission.
+    channel = payload.get("channel", "email")
+    if channel not in {"email", "sms"}:
+        return unavailable()
     if not confirmed(payload):
         return {"ok": False, "success": False, "status": "consent_required",
-                "message": "Ask whether the caller wants a verification link emailed to the address on file. Wait for an explicit yes before requesting it."}
+                "message": "Ask permission for the chosen verification channel and wait for clear agreement before sending."}
     try:
         business = _context(api, claims)
         if not business:
             return unavailable()
         if claims.get("inbound_payment_verify_twilio") and not _verify_compatible_call(api, claims, business):
             return unavailable()
-        existing = _row(api, claims)
+        if channel == "sms" and _completed(api, claims, business, "email"):
+            return _status("verified", "email")
+        existing = _row(api, claims, channel)
         if existing:
-            return check(api, claims)
+            # A repeat invocation can retrieve the status, never send again.
+            if existing.get("status") == "pending" and _bound_person(api, claims, business, existing, channel):
+                return _status("pending", channel)
+            return _check_channel(api, claims, business, channel, {})
         person, unique = _people(api, business, claims["inbound_payment_phone"])
-        if not unique or not person or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", _email(person.get("email"))):
-            return unavailable()
-        recipient = _recipient(api, business, person)
-        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", _email(recipient)):
-            return unavailable()
+        if not unique or not person:
+            return _sms_fallback() if channel == "sms" else unavailable()
+        if channel == "sms":
+            if not _sms_enabled() or business.get("is_demo") or not _sms_destination(person):
+                return _sms_fallback()
+            recipient = _sms_destination(person)
+        else:
+            if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", _email(person.get("email"))):
+                return unavailable()
+            recipient = _recipient(api, business, person)
+            if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", _email(recipient)):
+                return unavailable()
         base = urlsplit(api.verification_base_url)
         if base.scheme != "https" or not base.netloc or base.username or base.password:
             return unavailable()
@@ -199,15 +432,37 @@ def start(api, claims, payload):
                   .gte("created_at", (now_utc() - timedelta(minutes=15)).isoformat()).limit(3).execute().data or [])
         if len(recent) >= 3:
             return unavailable()
-        meta = {"purpose": "inbound_caller_verification", "call_sid": claims["inbound_payment_call"],
-                "email_digest": _fingerprint(person["email"]), "recipient_digest": _fingerprint(recipient),
-                "delivery_confirmed": False}
-        session_id = _id(claims)
+        purpose = "inbound_caller_sms_verification" if channel == "sms" else "inbound_caller_verification"
+        meta = {"purpose": purpose, "call_sid": claims["inbound_payment_call"],
+                "email_digest": _fingerprint(person.get("email")), "recipient_digest": _fingerprint(recipient),
+                "delivery_confirmed": False, "consent_confirmed_at": now_utc().isoformat(),
+                "consent_notice": "inbound_one_time_verification_v1", "channel": channel}
+        session_id = _id(claims, channel)
         result = create_request(api.supabase_admin, base_url=api.verification_base_url, path_prefix="verify",
                                 request_type="auth", business_id=business["id"], person_id=person["id"],
                                 phone=claims["inbound_payment_phone"], user_id=claims["sub"],
                                 metadata=meta, request_id=session_id)
-        # The token is in the fragment, never in an HTTP access-log URL.
+        if channel == "sms":
+            try:
+                service_sid = _ensure_sms_service(api, business)
+                if not service_sid:
+                    _cancel_sms(api, claims)
+                    return _sms_fallback()
+                sent = _sms_post(api, service_sid, "Verifications", {"To": recipient, "Channel": "sms"})
+                if not _verify_response(api, sent, service_sid, recipient) or sent.get("status") != "pending":
+                    _cancel_sms(api, claims)
+                    return _sms_fallback()
+                updated = api.supabase_admin.table("requests").update({"metadata": {
+                    **meta, "delivery_confirmed": True, "verify_service_sid": service_sid,
+                    "verify_sid": sent["sid"]
+                }}).eq("id", session_id).eq("business_id", business["id"]).eq("status", "pending").execute()
+                if not updated.data:
+                    return _sms_fallback()
+                return _status("pending", "sms")
+            except Exception:
+                _cancel_sms(api, claims)
+                return _sms_fallback()
+        # Legacy email link: token in URL fragment, never exposed to the model.
         link = result["verification_url"].replace("/verify/", "/verify#", 1)
         try:
             delivery = api.send_secure_link_email(kind="verification", recipient_email=recipient,
@@ -219,12 +474,11 @@ def start(api, claims, payload):
         except Exception:
             api.supabase_admin.table("requests").update({"status": "cancelled"}).eq("id", session_id).eq("business_id", business["id"]).eq("status", "pending").execute()
             return unavailable()
-        # Do not let email scanners or a racing click bypass confirmed delivery.
         api.supabase_admin.table("requests").update({"metadata": {**meta, "delivery_confirmed": True}}).eq("id", session_id).eq("business_id", business["id"]).execute()
-        return check(api, claims)
+        return _check_channel(api, claims, business, "email", {})
     except Exception:
         logging.warning("Caller verification request unavailable")
-        return unavailable()
+        return _sms_fallback() if channel == "sms" else unavailable()
 
 def _same_target(api, payload, person, claims):
     target = _first(api, payload, *PERSON_KEYS)
@@ -248,7 +502,7 @@ def gate(api, claims, tool, payload):
     if not active(claims):
         return None, payload
     if tool in AUTH_STATUS:
-        return check(api, claims), payload
+        return check(api, claims, payload), payload
     if tool == "request-caller-verification":
         return start(api, claims, payload), payload
     if tool in {"transfer-call", "warm-escalation-transfer"}:
@@ -352,6 +606,12 @@ def gate(api, claims, tool, payload):
                 return {"ok": False, "success": False, "status": "no_changes", "message": "No changes supplied. Do not use an update tool to look up records. No change was made."}, payload
             if not confirmed(payload):
                 return _confirmation_required(), payload
+            # SMS possession is insufficient to change an authentication or
+            # recovery channel. Demand verification at the existing email,
+            # even if this call has already passed SMS verification.
+            if any(k in values for k in ("phone", "customer_phone", "email", "customer_email")) and not _completed(api, claims, business, "email"):
+                return {"ok": False, "success": False, "status": "email_verification_required",
+                        "message": "Changing a phone or email requires verification at the existing email address. No change was made."}, payload
             custom_keys = [k for k in values if str(k).startswith("custom_") and k != "custom_fields_json"]
             if custom_keys:
                 schema = (api.supabase_admin.table("people_schema").select("field_key,label").eq("business_id", business["id"]).eq("is_active", True).execute().data or [])
