@@ -108,6 +108,33 @@ class InboundVerificationTests(unittest.TestCase):
             with self.subTest(answer=answer):
                 self.assertEqual(self.gate("transfer-call",body(offer,("user",answer)))[0]["status"],"consent_required")
 
+    def test_contextual_transfer_consents_and_withdrawals(self):
+        def body(question, reply):
+            return {"conversation_history":json.dumps({"entries":[
+                {"role":"agent","message":question},{"role":"user","message":reply}]})}
+        offer="I can try connecting you with a staff member. Would you like me to try?"
+        for reply in (
+            "Yeah, a person would be better. I just want to know if the payment can be reversed.",
+            "Hmm, ok. So you can't send it to her at all? Yeah, I guess connecting me to someone is fine then.",
+            "Oh, ok. Yeah, connecting me to someone at the salon would be great, thank you.",
+            "Yeah, connecting me with someone would be great. I don't want the link going to my old email.",
+            "Sure, a human person would be helpful.",
+        ):
+            with self.subTest(reply=reply):
+                self.assertIsNone(self.gate("transfer-call",body(offer,reply))[0])
+        for reply in (
+            "Could someone on staff answer that?",
+            "Maybe a person would be better.",
+            "Yeah, a person would be better. Actually, no.",
+            "Yes, connecting me to someone would be great. No, don't.",
+            "Yeah, a person would be better, only if they're available.",
+            "Yeah, connecting me to someone would be fine. Hold off.",
+            "Yeah, a person would be better. Not now.",
+        ):
+            with self.subTest(reply=reply):
+                self.assertEqual(self.gate("transfer-call",body(offer,reply))[0]["status"],"consent_required")
+        self.assertIsNotNone(self.gate("transfer-call",body("The salon has staff who may help.","Yeah, a person would be better."))[0])
+
     def test_preverification_no_private_data(self):
         result,_=self.gate("lookup-customer",{"phone":self.person["phone"]})
         self.assertEqual(result["person"],{"id":12})

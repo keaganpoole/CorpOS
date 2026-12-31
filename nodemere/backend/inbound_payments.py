@@ -103,7 +103,8 @@ def _confirmed(payload):
         short_destination = (allow_pronoun and "email" in text and "on file" in text
                              and "payment link" in text
                              and not re.search(r"\b(?:different|another|new) email\b", text))
-        return bool("?" in q and (explicit_destination or short_destination)
+        return bool("?" in q and not re.search(r"\b(?:different|another|new|other) (?:email|address)\b|\binstead of\b", q)
+                    and (explicit_destination or short_destination)
                     and ("payment link" in q or (allow_pronoun and re.search(r"\b(?:send|request) it\b", q)))
                     and re.search(r"\b(?:would you like me to|do you want me to|can i|may i|shall i|should i|would you like to) (?:send|request)\b", q))
 
@@ -119,26 +120,61 @@ def _confirmed(payload):
         contextual_question = (r0 == "agent" and r1 == "user" and asks_for_link(q0)
                                and "?" in u1 and re.search(r"\b(?:click|open|link|pay|payment|complete|owe|balance|invoice|amount)\b", u1)
                                and not re.search(r"\b(?:different|another|new|instead|don't|can't|wait|hold off)\b", u1))
-    a = reply.replace("’", "'").strip()
-    # Acknowledging the privacy limitation and planning to check the link
-    # after receiving it is a benign statement, not a new payment condition.
+    # A full same-turn description can also disambiguate "send it" when
+    # repeated after an informational question. The preceding caller turn
+    # must not request a changed recipient, unrelated action or withdrawal.
+    if not direct_question and not contextual_question and len(turns) >= 3 and asks_for_link(question, allow_pronoun=True):
+        prev_role, prev_reply = turns[-3]
+        contextual_question = (
+            prev_role == "user" and "payment link" in question and "email" in question and "on file" in question
+            and not re.search(r"\b(?:different|another|new (?:email|address)|instead|don't|can't|wait|hold off|change (?:my|the) email|cancel)\b", prev_reply)
+        )
+    a = reply.replace("\u2019", "'").strip()
+    # An explicit agreement may carry a separate acknowledgement, a timing
+    # plan, or a restriction that is already inherent in blind resend. Parse
+    # those as benign context, not a new action. Still fail closed for
+    # unresolved questions about payment itself, withdrawal, redirection,
+    # contact changes or any other instruction.
     a = re.sub(r"\bi (?:get|understand|know) that it (?:might|may|will) not show what i owe,? so i(?:'ll| will) (?:just )?check when i open it\b", "i will open the link later", a)
-    # An informational request for the neutral acknowledgement is not an
-    # unresolved condition about sending a link.
     a = a.replace("tell me if the request was received", "tell me whether the request was received")
+    # Only these delivery-acknowledgement questions are nonconditional.
+    # A question about the actual charge, amount, recipient or next action
+    # must be answered before a new confirmation.
+    a = re.sub(
+        r"\b(?:can|could|would) you (?:just )?(?:tell me|let me know)(?: know)? (?:when|whether|if) (?:it(?:'s| is) sent|the request was received)(?: so i know (?:to look|when to check(?: my email)?))?\s*\?",
+        "tell me whether the request was received", a,
+    )
+    # "Only the existing link" and "no new charge" do not change the
+    # operation being authorized: this endpoint can neither create a link
+    # nor charge the caller. Normalize only the explicit safe restriction,
+    # not arbitrary "if", "but" or negative phrases.
+    safe_existing = (
+        r"\b(?:but )?(?:just|only) the existing (?:secure )?(?:payment )?link(?: (?:if|assuming) (?:there is one|it's already available|one exists))?\b",
+        r"\b(?:but )?only if there(?:'s| is) (?:already )?one\b",
+        r"\bif there(?:'s| is) not one already,? i don't need a new one\b",
+        r"\bi don't want (?:anything new charged|a new charge(?: made)?|to be charged again)\b",
+    )
+    for pattern in safe_existing:
+        a = re.sub(pattern, "i only want the existing link", a)
     if (not (direct_question or contextual_question)
             or "?" in a
             or re.search(r"\b(?:no|not|never|don't|can't|cannot|won't|wait|hold off|maybe|if|unless|instead|different|another|but|actually|new)\b", a)):
         return False
-    # Allow ordinary affirmative consent and limited benign follow-up
-    # statements about timing or the request acknowledgement. Never allow
-    # arbitrary instructions, a different address, or another condition.
-    a = re.sub(r"^(?:(?:uh+|um+|well)[,. !]+)+", "", a)
+    a = re.sub(r"^(?:(?:uh+|um+|hmm+|well)[,. !]+)+", "", a)
+    # Recognize a definite affirmative core and bounded, independently safe
+    # continuations. Constrain the action and destination; do not interpret
+    # arbitrary trailing instructions as approval.
     ack = r"(?:yes|yeah|yep|yup|sure|okay|ok|absolutely|of course|please do|go ahead|send it|that works|that's fine|that'd be great|that would be great)"
-    send = r"(?:go ahead and )?(?:just )?(?:send|request) (?:it|the (?:existing )?(?:secure )?payment link)(?: now)?(?: to (?:that email(?: address)?|the one on file|(?:the|my) email(?: address)? (?:already )?on file))?"
-    later = r"(?:i'll|i will) (?:deal with it|take care of it|pay it|check my email|check my inbox|open the link|complete the payment) (?:after we hang up|after this call|later|tonight when i get home|tonight|when i get home)(?:,? though)?"
-    purpose = r"i just (?:need|want) the (?:existing one|existing payment link|one from the reminder email)(?: for (?:that|the) missed payment)?"
-    suffix = rf"(?:yes|yeah|yep|yup|sure|okay|ok|please|thank you|thanks|go ahead|that works|that's fine|that'd be great|that would be great|i already said yes|i'm good with that|{send}|{later}|{purpose}|let me know when (?:it's sent|it is sent|you've sent it|you send it)|(?:and )?tell me whether the request was received)"
+    link = r"(?:it|that one|the (?:existing )?(?:secure )?payment link)"
+    destination = r"(?:that email(?: address)?|the one (?:you have )?on file|(?:the|my) email(?: address)? (?:already )?on file)"
+    send = rf"(?:go ahead and )?(?:just )?(?:send|request) {link}(?: now)?(?: to {destination})?"
+    later = (r"(?:then )?(?:i'll|i will) (?:just )?(?:deal with it|take care of it|pay it|check (?:my email|my inbox|for it)|look (?:at it|for it)|open the link|complete the payment)"
+             r"(?: (?:after we hang up|after this call|later|tonight|tomorrow|when i get home|when i'm home|tonight when i get home|tomorrow when i'm home|tomorrow when i get home))?(?:,? though)?")
+    purpose = r"i (?:just|only) (?:need|want) the (?:existing one|existing (?:payment )?link|one from the reminder email)(?: for (?:that|the) missed payment)?"
+    reference = r"the (?:payment )?link that was already requested"
+    suffix = rf"(?:{ack}|please|thank you|thanks|i already said yes|i'm good with that|i accept that|that's what i was hoping for|{send}|{later}|{purpose}|{reference}|let me know when (?:it's sent|it is sent|you've sent it|you send it)|(?:and )?tell me whether the request was received)"
+    # Split at natural punctuation without requiring every benign clause to
+    # be a literal pre-enumerated combined sentence.
     return re.fullmatch(rf"{ack}(?:[, .!;]+{suffix})*[.! ]*", a) is not None
 
 

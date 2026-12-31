@@ -424,6 +424,36 @@ def _transfer_consented(payload):
         if re.search(refused_transfer, reply) or re.search(withdrawn_transfer, reply):
             return False
         prior_offer = len(turns) >= 2 and turns[-2][0] == "agent" and re.search(r"\b(?:connect(?:ing)?|transfer(?:ring)?|put) you\b",turns[-2][1])
+        # A definite contextual affirmative to a specific offer can use
+        # ordinary language ("connecting me would be great", "a person
+        # would be better"). A separate decline of EMAIL or payment does
+        # not withdraw transfer consent; a generic staff question does not
+        # authorize a transfer. Preserve the whole-turn withdrawal guard.
+        withdrawal = r"(?:\bactually[, ]+(?:no|wait)\b|\b(?:hold off|not now|no thanks|changed my mind)\b|\b(?:yes|yeah|ok(?:ay)?)[,.! ]+(?:no|maybe|wait)\b)"
+        if re.search(withdrawal, reply):
+            return False
+        # Limit this contextual grammar to an actual, immediate offer.
+        explicit_offer = prior_offer and bool(re.search(
+            r"\b(?:would you like|do you want|shall i|can i|i can (?:try (?:to )?)?|if you'd like)\b",
+            turns[-2][1],
+        ))
+        if explicit_offer and not re.search(r"(?:[.!?;]\s*(?:actually[, ]+)?(?:no\b|wait\b|stop\b)|\b(?:unless|only if|don't want to (?:talk|speak)|not anymore)\b)", reply):
+            ordinary_affirmative = r"(?:yes|yeah|yep|yup|sure|ok(?:ay)?|absolutely|of course)"
+            transfer_action = (
+                r"(?:connect(?:ing)?|transfer(?:ring)?) me (?:to|with)(?: someone(?: on staff| at the salon)?| a (?:person|human|staff member)| staff| the (?:team|salon))"
+                r"(?: would be (?:great|fine|better|helpful)| is fine(?: then)?)"
+                r"|(?:a (?:real |human )?person|someone (?:on staff|at the salon)|staff) would be (?:better|great|fine|helpful)"
+            )
+            # A caller can ask a different question first, then affirm the
+            # exact transfer. Match a complete separate consent clause and
+            # never treat a non-affirmative request for information as consent.
+            for clause in re.split(r"[.!?;]+", reply):
+                clause = re.sub(r"^(?:(?:uh+|um+|hmm+|well)[, .!]+)+", "", clause.strip())
+                if re.fullmatch(
+                    rf"{ordinary_affirmative}[, ]+(?:i guess )?(?:{transfer_action})(?:[, ]+(?:please|thank you|thanks))?",
+                    clause,
+                ):
+                    return True
         # After a specific transfer question, "Yeah, please. I have to leave
         # and can't finish this today, so I need someone at the salon to
         # help" is an affirmative plus a reason for the handoff. Do not

@@ -145,6 +145,55 @@ class InboundPaymentTests(unittest.TestCase):
         self.send(history=self.history[:1]+[{"role":"agent","message":"A payment link would go to the email on file. Can I ask what your email is?"},{"role":"user","message":"Yes"}])
         self.assertEqual(self.mail.call_count,before)
 
+    def test_realistic_consent_with_bounded_benign_context(self):
+        valid = (
+            "Yes, please send it to the email on file. I accept that, go ahead.",
+            "Yeah, please send it to the email on file. I'll look at it tomorrow when I'm home.",
+            "Yes, please, send it to the one you have on file. Then I'll check for it.",
+            "Yeah, go ahead and send that one, the link that was already requested.",
+            "Yes, please send it. That's what I was hoping for.",
+            "Yes, I already said yes, please send it. Can you just tell me when it's sent so I know to look?",
+            "Yes, please, but just the existing link if there is one. I don't want anything new charged.",
+            "Sure, request the payment link. I'll look for it after this call.",
+            "Yes, please send it. I'll check my inbox tomorrow.",
+            "Yes, send the payment link to the email on file. I'll open the link later.",
+        )
+        for text in valid:
+            with self.subTest(reply=text):
+                before=self.mail.call_count
+                self.send(history=self.history[:-1]+[{"role":"user","message":text}])
+                self.assertEqual(self.mail.call_count,before+1)
+        blocked = (
+            "Yes, please send it. Can you just tell me what I owe?",
+            "Yes, please, but only if it doesn't charge me.",
+            "Yes, please send it to the email on file. Actually, wait.",
+            "Yes, please send it to the other email.",
+            "Sure, only if you can send it to my daughter.",
+            "Yes, please send it. I don't want anything new charged, and change the email first.",
+            "Yes, please send it. Can you tell me if the request was received? Actually, no.",
+            "Yes, please send the existing link if another customer can pay with it.",
+            "Yes, please send it if a person verifies my address.",
+            "Maybe, I'll look at it tomorrow when I'm home.",
+        )
+        for text in blocked:
+            with self.subTest(reply=text):
+                before=self.mail.call_count
+                self.send(history=self.history[:-1]+[{"role":"user","message":text}])
+                self.assertEqual(self.mail.call_count,before)
+
+    def test_repeated_same_offer_existing_only(self):
+        history=self.history[:1]+[
+            {"role":"agent","message":"I can request an existing secure payment link, if one is available. Would you like me to send it to the email already on file?"},
+            {"role":"user","message":"Yes, please send it to the email on file, but only if there's already one. Do you know which bill it was?"},
+            {"role":"agent","message":"I can't tell which bill it was. I can request an existing secure payment link be sent to the email on file, if one is available. Would you like me to send it to the email already on file?"},
+            {"role":"user","message":"Yes, please, go ahead and request it. If there's not one already, I don't need a new one."},
+        ]
+        self.send(history=history)
+        self.mail.assert_called_once()
+        history[-2]["message"]="I can request an existing payment link. Would you like me to send it to the new email instead?"
+        self.send(history=history)
+        self.mail.assert_called_once()
+
     def test_same_link_confirmation_after_process_question(self):
         history=self.history[:1]+[
             {"role":"agent","message":"Would you like me to send a secure payment link to the email already on file?"},
