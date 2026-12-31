@@ -43,6 +43,15 @@ class ExactBookingTests(unittest.TestCase):
         self.assertTrue(b.confirmed_slot(self.payload(q,"Yes, please move it to January 6, 2027 at 2 PM with Kaitlyn."),self.slot,"Haircut","Kaitlyn",reschedule=True,original=orig))
         self.assertFalse(b.confirmed_slot(self.payload(q,"Yes, please move it to January 7, 2027 at 2 PM."),self.slot,"Haircut","Kaitlyn",reschedule=True,original=orig))
         self.assertFalse(b.confirmed_slot(self.payload(q.replace("February 6","February 7"),"Yes, please move it to January 6, 2027 at 2 PM."),self.slot,"Haircut","Kaitlyn",reschedule=True,original=orig))
+    def test_great_yes_and_harmless_reschedule_narration(self):
+        self.assertTrue(b.confirmed_slot(self.payload(a="Great, yes, please book it for January 6th at 2 PM with Kaitlyn."),self.slot,"Haircut","Kaitlyn"))
+        slot={**self.slot,"staff_id":"staff","service_id":"svc"}
+        original={"date":"2027-02-06","time":"14:00","staff_id":"staff","service_id":"svc"}
+        h=json.loads(self.payload("I found a Haircut with Kaitlyn on January 6, 2027 at 2 PM. Would you like me to move your appointment to that time?","Yes, please move it to January 6th, 2027 at 2 PM. Nothing else should change.")["conversation_history"])
+        h["entries"].append({"role":"agent","message":"I'll update your appointment to January 6th at 2 PM, keeping the service and stylist the same."})
+        self.assertTrue(b.confirmed_slot({"conversation_history":json.dumps(h)},slot,"Haircut","Kaitlyn",reschedule=True,original=original))
+        h["entries"][-1]["message"]=h["entries"][-1]["message"].replace("2 PM","3 PM")
+        self.assertFalse(b.confirmed_slot({"conversation_history":json.dumps(h)},slot,"Haircut","Kaitlyn",reschedule=True,original=original))
     def test_inbound_availability_exclusion_requires_own_verified_record(self):
         from backend.test_inbound_auth import InboundVerificationTests
         t=InboundVerificationTests(); t.setUp()
