@@ -45,6 +45,7 @@ class ExactBookingTests(unittest.TestCase):
         self.assertFalse(b.confirmed_slot(self.payload(q.replace("February 6","February 7"),"Yes, please move it to January 6, 2027 at 2 PM."),self.slot,"Haircut","Kaitlyn",reschedule=True,original=orig))
     def test_great_yes_and_harmless_reschedule_narration(self):
         self.assertTrue(b.confirmed_slot(self.payload(a="Great, yes, please book it for January 6th at 2 PM with Kaitlyn."),self.slot,"Haircut","Kaitlyn"))
+        self.assertTrue(b.confirmed_slot(self.payload(a="Great, that works. Yes, please book it for January 6th at 2 PM with Kaitlyn."),self.slot,"Haircut","Kaitlyn"))
         slot={**self.slot,"staff_id":"staff","service_id":"svc"}
         original={"date":"2027-02-06","time":"14:00","staff_id":"staff","service_id":"svc"}
         h=json.loads(self.payload("I found a Haircut with Kaitlyn on January 6, 2027 at 2 PM. Would you like me to move your appointment to that time?","Yes, please move it to January 6th, 2027 at 2 PM. Nothing else should change.")["conversation_history"])

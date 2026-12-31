@@ -355,6 +355,10 @@ def _write_confirmed(payload, *, kind, appointment=None, custom_labels=None):
         # refusal. Preserve every other negative or correction in the reply.
         if kind in ("contact", "custom"):
             a = re.sub(r"\bno (?:other|additional|extra) changes\b", "", a)
+        if kind=="cancel":
+            # Explicit cancellation followed by a separate refusal to rebook
+            # is not refusal to cancel the identified existing appointment.
+            a=re.sub(r"[.!]\s*(?:i )?won't need to rebook(?: right now| today)?[.!]?$","",a)
         if kind == "custom" and any(str(v).casefold() == "no preference" for k,v in payload.items() if str(k).startswith("custom_")):
             a = a.replace("no preference", "")
         if "?" not in q or re.search(r"\b(?:no|not|never|don't|can't|cannot|won't|didn't|but|instead|wrong|different)\b", a):

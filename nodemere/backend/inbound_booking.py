@@ -91,7 +91,7 @@ def confirmed_slot(payload, slot, service_name, staff_name, *, reschedule=False,
         q,a=turns[-2][1],turns[-1][1]
         a=re.sub(r"^(?:(?:uh+|um+|hmm+|well|great)[, .!]+)+","",a)
         if reschedule:a=re.sub(r"\b(?:nothing else should change|nothing else changes|no other changes)\b","",a)
-        positive=r"^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|absolutely|correct|that's right|please do|go ahead|sounds good|perfect)\b"
+        positive=r"^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|absolutely|correct|that's right|that works|that's fine|that's good|please do|go ahead|sounds good|perfect)\b"
         negative=r"\b(?:no|not|never|don't|can't|cannot|won't|didn't|but|instead|wrong|different|wait|actually)\b"
         action=r"\b(?:book|booking|schedule|reschedule|move|change|confirm|correct|right|sound good|work for you)\w*\b"
         # An agent may answer an informational duration question and append
