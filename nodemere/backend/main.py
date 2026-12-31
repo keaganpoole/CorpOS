@@ -3692,6 +3692,13 @@ async def require_internal_tool_authorization(request: Request):
     if token:
         claims = verify_internal_context(internal_tool_secret, token)
         request.state.internal_claims = claims
+        if inbound_auth.active(claims) and scoped_path.startswith("/api/tools/"):
+            tool = scoped_path.rsplit("/", 1)[-1].replace("_", "-")
+            allowed = (inbound_auth.PUBLIC | inbound_auth.LOOKUP | inbound_auth.PROTECTED |
+                       inbound_auth.PERSON_CREATE | inbound_auth.AUTH_STATUS |
+                       {"create-appointment", "request-caller-verification"})
+            if tool not in allowed:
+                raise HTTPException(403, "Tool unavailable for inbound callers")
         business = load_business_by_id(claims.get("business_id"))
         if not business or str(business["user_id"]) != claims["sub"]:
             raise HTTPException(403, "Tool business unavailable")
@@ -7636,6 +7643,9 @@ def deliver_existing_secure_link_by_email(
 
 async def check_verification_status_tool(request: Request):
     payload = await parse_request_payload(request)
+    if inbound_auth.active(request.state.internal_claims or {}):
+        from . import main as auth_backend
+        return await asyncio.to_thread(inbound_auth.check, auth_backend, request.state.internal_claims)
     context = build_verification_request_context(payload)
     if not caller_authentication_allowed(user_id=context.get("user_id"), business_id=context.get("business_id")):
         raise HTTPException(
@@ -7676,6 +7686,10 @@ async def request_document_upload_tool(request: Request, payload: Optional[dict]
 
 async def check_document_upload_status_tool(request: Request):
     payload = await parse_request_payload(request)
+    from . import main as auth_backend
+    blocked, payload = await asyncio.to_thread(inbound_auth.gate, auth_backend, request.state.internal_claims or {}, "get-docs", payload)
+    if blocked is not None:
+        return blocked
     context = build_verification_request_context(payload)
     token = first_present(payload, "token", "document_token", "request_token")
     request_id = first_present(payload, "request_id", "document_request_id", "session_id")
@@ -8062,6 +8076,49 @@ async def upload_document_file(token: str, request: Request):
             await uploaded.close()
 
 
+class CallerVerificationToken(BaseModel):
+    token: str = Field(min_length=32, max_length=128)
+
+
+@app.post("/api/verification/status", tags=["Verification"])
+def caller_verification_page_state(payload: CallerVerificationToken):
+    from .request_service import load_request_by_token, is_expired
+    row = load_request_by_token(supabase_admin, payload.token, "auth")
+    if not row or not row.get("expires_at") or is_expired(row):
+        return {"status": "unavailable"}
+    if (row.get("metadata") or {}).get("purpose") != "inbound_caller_verification":
+        return {"status": "unavailable"}
+    if (row.get("metadata") or {}).get("delivery_confirmed") is not True:
+        return {"status": "pending_delivery"}
+    return {"status": {"pending": "pending", "completed": "verified"}.get(row.get("status"), "unavailable")}
+
+
+@app.post("/api/verification/complete", tags=["Verification"])
+def caller_verification_complete(payload: CallerVerificationToken):
+    state = caller_verification_page_state(payload)
+    if state.get("status") != "pending":
+        return state
+    result = complete_verification(supabase_admin, payload.token)
+    return {"status": "verified" if result.get("status") == "verified" else "unavailable"}
+
+
+@app.post("/api/tools/request-caller-verification", tags=["Server Tools"])
+async def request_caller_verification(request: Request, _internal: None = Depends(require_internal_tool_authorization)):
+    if not inbound_auth.active(request.state.internal_claims or {}):
+        return inbound_auth.unavailable()
+    from . import main as auth_backend
+    payload = await parse_request_payload(request)
+    return await asyncio.to_thread(inbound_auth.start, auth_backend, request.state.internal_claims, payload)
+
+
+@app.post("/api/tools/check-caller-verification", tags=["Server Tools"])
+async def check_caller_verification(request: Request, _internal: None = Depends(require_internal_tool_authorization)):
+    if not inbound_auth.active(request.state.internal_claims or {}):
+        return inbound_auth.unavailable()
+    from . import main as auth_backend
+    return await asyncio.to_thread(inbound_auth.check, auth_backend, request.state.internal_claims)
+
+
 @app.get("/api/verification/{token}", tags=["Verification"])
 async def get_verification_page_state(token: str):
     return get_public_verification(supabase_admin, token)
@@ -8069,6 +8126,10 @@ async def get_verification_page_state(token: str):
 
 @app.post("/api/verification/{token}/complete", tags=["Verification"])
 async def complete_verification_page(token: str):
+    from .request_service import load_request_by_token
+    row = await asyncio.to_thread(load_request_by_token, supabase_admin, token, "auth")
+    if row and (row.get("metadata") or {}).get("purpose") == "inbound_caller_verification":
+        return {"success": False, "status": "unavailable"}
     return complete_verification(supabase_admin, token)
 
 
@@ -8079,6 +8140,10 @@ async def complete_verification_page(token: str):
 async def request_document_upload_route(request: Request, _internal: None = Depends(require_internal_tool_authorization)):
     payload = await parse_request_payload(request)
     tool_name = "request-docs"
+    from . import main as auth_backend
+    blocked, payload = await asyncio.to_thread(inbound_auth.gate, auth_backend, request.state.internal_claims or {}, tool_name, payload)
+    if blocked is not None:
+        return blocked
     confirmation_result = gate_intercom_write(request, tool_name, payload)
     if confirmation_result:
         return confirmation_result
@@ -8708,7 +8773,7 @@ async def twilio_inbound_webhook(request: Request):
     register_payload["conversation_initiation_client_data"]["dynamic_variables"]["customer_name"] = ""
     register_payload["conversation_initiation_client_data"]["dynamic_variables"]["secret__nodemere_context"] = issue_internal_context(
         internal_tool_secret, business,
-        claims=inbound_payment_claims(from_number, first_present(payload, "CallSid")) if not activation_test_call else None,
+        claims=inbound_auth.inbound_claims(inbound_payment_claims(from_number, first_present(payload, "CallSid")) if not activation_test_call else None),
     )
     mark("dynamic_variables_finalized")
     if receptionist and receptionist.get("elevenlabs_voice_id"):
@@ -9082,9 +9147,9 @@ async def route_call_compat(request: Request, _internal: None = Depends(require_
         from . import main as payment_backend
         dynamic_variables["secret__nodemere_context"] = issue_internal_context(
             internal_tool_secret, business,
-            claims=compatible_inbound_claims(payment_backend, payload, call_payload, business, activation_test_call),
+            claims=inbound_auth.compatible_claims(payment_backend, payload, call_payload, business, activation_test_call),
         )
-    matched_person = lookup_person_record(
+    matched_person = None if inbound_auth.enabled() else lookup_person_record(
         phone_number=call_payload.get("from_number"),
         business_id=str(business.get("id")) if business and business.get("id") is not None else None,
         user_id=context.get("user_id") or (business or {}).get("user_id"),
@@ -9400,6 +9465,7 @@ def record_intercom_write_action(request: Request, tool_name: str, result: dict)
 
 
 from .outbound_payments import PaymentLookup, PaymentSend, handle_payment, outbound_payment_claims
+from . import inbound_auth
 from .inbound_payments import (InboundPaymentLink, NEUTRAL, compatible_inbound_claims,
                                handle_inbound_payment, inbound_payment_claims)
 
@@ -9434,6 +9500,9 @@ def outbound_send_payment_link(request: Request, payload: PaymentSend):
 def inbound_send_payment_link(request: Request, payload: InboundPaymentLink):
     from . import main as payment_backend
     try:
+        blocked, _ = inbound_auth.gate(payment_backend, request.state.internal_claims or {}, "inbound-send-payment-link", payload.model_dump())
+        if blocked is not None:
+            return blocked
         return handle_inbound_payment(payment_backend, request.state.internal_claims or {}, payload)
     except Exception:
         # Do not expose identity, billing state, recipient or provider secrets.
@@ -9535,12 +9604,16 @@ async def legacy_server_tool(
     _internal: None = Depends(require_internal_tool_authorization),
 ):
     payload = await parse_request_payload(request)
+    normalized_tool = (tool_name or "").strip().lower().replace("_", "-")
+    from . import main as auth_backend
+    blocked, payload = await asyncio.to_thread(
+        inbound_auth.gate, auth_backend, request.state.internal_claims or {}, normalized_tool, payload)
+    if blocked is not None:
+        return blocked
     context = resolve_business_context(payload)
     business = context.get("business")
     user_id = context.get("user_id")
     receptionist = context.get("receptionist")
-
-    normalized_tool = (tool_name or "").strip().lower().replace("_", "-")
     if not business or business.get("id") is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Business context is required for internal tools.")
 

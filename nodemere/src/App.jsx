@@ -17,6 +17,7 @@ import ResetPasswordPage from './pages/ResetPasswordPage';
 import AccountResetConfirmationPage from './pages/AccountResetConfirmationPage';
 import PrivacyPolicyPage from './pages/PrivacyPolicyPage';
 import DocumentUploadPage from './pages/DocumentUploadPage';
+import CallerVerificationPage from './pages/CallerVerificationPage';
 import VoiceClonePage from './pages/VoiceClonePage';
 import VoiceCatalogPage from './pages/VoiceCatalogPage';
 import SplashScreen from './components/SplashScreen';
@@ -132,6 +133,10 @@ function AppContent() {
   const isVisitors = location.pathname.startsWith('/visitors');
   const isConcepts = location.pathname === '/concepts';
   const isDesigns = location.pathname === '/designs';
+
+  if (location.pathname === '/verify' || location.pathname === '/verify/') {
+    return <CallerVerificationPage />;
+  }
 
   if (location.pathname === '/offer' || location.pathname === '/offer/') {
     return <OfferPage />;

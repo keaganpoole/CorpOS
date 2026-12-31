@@ -66,7 +66,7 @@ def status_response(row: dict, *, public_status: Optional[str] = None) -> dict:
 def create_request(
     supabase, *, base_url: str, path_prefix: str, request_type: str,
     business_id=None, person_id=None, phone=None, user_id=None, metadata: Optional[dict] = None,
-    link_key: str = "verification_url",
+    link_key: str = "verification_url", request_id: Optional[str] = None,
 ) -> dict:
     token = secrets.token_urlsafe(32)
     created_at = now_utc()
@@ -77,6 +77,8 @@ def create_request(
         "expires_at": expires_at.isoformat(), "metadata": metadata or {},
         "created_at": created_at.isoformat(), "updated_at": created_at.isoformat(),
     }
+    if request_id is not None:
+        row["id"] = request_id
     response = supabase.table(REQUEST_TABLE).insert(row).execute()
     saved = (response.data or [row])[0]
     url = f"{base_url.rstrip('/')}/{path_prefix.strip('/')}/{quote(token, safe='')}"
