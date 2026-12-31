@@ -6337,6 +6337,27 @@ def normalize_appointment_status(value, fallback: str = "pending") -> str:
     return fallback
 
 
+def validated_service_duration(value):
+    from .service_duration import normalize_service_duration
+    try:
+        return normalize_service_duration(value)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def scheduling_service(business_id, service_id):
+    service_id = uuid_or_none(service_id)
+    if not business_id or not service_id:
+        return None
+    return (supabase.table("services").select("*").eq("business_id", business_id)
+            .eq("id", service_id).limit(1).execute().data or [None])[0]
+
+
+def appointment_conflict_result():
+    return {"ok": False, "available": False, "status": "slot_unavailable",
+            "appointment": None, "reason": "That time is no longer available. Check another slot."}
+
+
 def normalize_appointment_duration(value, fallback: int = 30) -> int:
     try:
         parsed = int(value)
@@ -10492,6 +10513,26 @@ async def legacy_server_tool(
     if normalized_tool == "check-availability" and inbound_auth.active(claims):
         from . import inbound_booking
         requested = {"date": first_present(payload, "date", "appointment_date"), "time": first_present(payload, "time", "appointment_time"), "duration": first_present(payload, "duration", "appointment_duration")}
+        from .service_duration import configured_duration
+        service_id = first_present(payload, "service_id")
+        if service_id is None:
+            return {"ok": False, "available": False, "status": "service_required", "message": "Select a service from get_services before checking its actual appointment availability."}
+        if service_id is not None:
+            service = scheduling_service(business["id"], service_id)
+            if not service or service.get("is_active") is not True:
+                return {"ok": False, "available": False, "status": "unavailable", "message": "Service not found or inactive."}
+            old_duration = None
+            if payload.get("exclude_appointment_id"):
+                existing = (supabase.table("appointments").select("service_id,duration")
+                            .eq("id", payload["exclude_appointment_id"]).eq("business_id", business["id"])
+                            .limit(1).execute().data or [None])[0]
+                if existing and str(existing.get("service_id")) == str(service_id):
+                    old_duration = existing.get("duration")
+            duration = configured_duration(service, old_duration)
+            if duration is None:
+                return {"ok": False, "available": False, "status": "service_duration_unconfigured",
+                        "message": "This service has no configured appointment duration. Do not guess or promise a slot; offer staff help."}
+            requested["duration"] = duration
         if not inbound_booking.exact_fields(requested, require_time=False):
             return {"ok": False, "available": False, "status": "invalid_slot", "message": "Use an exact YYYY-MM-DD date, HH:MM time if requested, and a known service duration in minutes. No appointment was changed."}
         requested["duration"] = int(requested["duration"])
@@ -10550,6 +10591,12 @@ async def legacy_server_tool(
         )
         appointment_duration = normalize_appointment_duration(first_present(payload, "duration", "appointment_duration"))
         business_id = business.get("id") if business else None
+        if first_present(payload, "service_id") is not None:
+            service = scheduling_service(business_id, first_present(payload, "service_id"))
+            if not service or service.get("is_active") is not True:
+                return {"ok": False, "available": False, "reason": "Service not found or inactive"}
+            if service.get("duration_minutes") is not None:
+                appointment_duration = validated_service_duration(service["duration_minutes"])
         within_business_hours, business_reason = is_business_available_during_hours(
             business,
             appointment_date,
@@ -10882,15 +10929,26 @@ async def legacy_server_tool(
             )
         if first_present(merged_payload, "service_id", "service_name", "service") is not None and service_id is None:
             return {"ok": False, "appointment": None, "reason": "Service not found"}
+        from .service_duration import configured_duration
+        selected_service = scheduling_service(business["id"], service_id) if service_id else None
+        if selected_service and selected_service.get("duration_minutes") is not None:
+            appointment_duration = configured_duration(selected_service)
         if inbound_auth.active(claims):
             from . import inbound_booking
             slot = {"date": first_present(merged_payload, "date", "appointment_date"), "time": first_present(merged_payload, "time", "appointment_time"), "duration": first_present(merged_payload, "duration", "appointment_duration")}
             if not inbound_booking.exact_fields(slot) or not inbound_booking.future_slot(slot, datetime.now(get_business_timezone(business))) or not person_id or not service_id or not staff_id:
                 return {"ok": False, "status": "invalid_slot", "appointment": None, "reason": "Exact future date, time, duration, customer, service and staff are required."}
-            service = (supabase.table("services").select("name,is_active").eq("business_id", business["id"]).eq("id", service_id).limit(1).execute().data or [None])[0]
+            service = selected_service
             staff = (supabase.table("staff").select("full_name,staff_type,is_active,working_hours").eq("business_id", business["id"]).eq("id", staff_id).limit(1).execute().data or [None])[0]
             if not service or not service.get("is_active") or not inbound_booking.bookable_staff(staff) or not get_staff_schedule_for_date(staff.get("working_hours"), appointment_date):
                 return {"ok": False, "status": "unavailable", "appointment": None, "reason": "Service or staff is not available for booking."}
+            duration = configured_duration(service)
+            if duration is None:
+                return {"ok": False, "status": "service_duration_unconfigured", "appointment": None,
+                        "reason": "This service has no configured appointment duration. Offer staff help, not a guessed booking."}
+            if int(slot["duration"]) != duration:
+                return {"ok": False, "status": "duration_mismatch", "appointment": None, "duration_minutes": duration,
+                        "reason": "Use the configured service duration, recheck availability and reconfirm the appointment."}
             requested_status = first_present(merged_payload, "status")
             if requested_status is not None and str(requested_status).lower() not in {"pending","confirmed"}:
                 return {"ok": False, "status": "invalid_slot", "appointment": None, "reason": "New appointments must be pending or confirmed."}
@@ -10933,6 +10991,9 @@ async def legacy_server_tool(
             response = supabase.table("appointments").insert(appointment_row).execute()
         except Exception as exc:
             logging.warning('main.legacy_server_tool.create_appointment.event_8286')
+            from .service_duration import slot_conflict_error
+            if slot_conflict_error(exc):
+                return appointment_conflict_result()
             error_text = str(exc)
             if "user_id" in error_text:
                 reason = "Appointment owner could not be set"
@@ -11014,10 +11075,21 @@ async def legacy_server_tool(
                 return {"ok": False, "status": "invalid_slot", "appointment": None, "reason": "Exact future date, time, duration, service and staff are required."}
             if (first_present(payload, "service_id") is not None and "service_id" not in updates) or (first_present(payload, "staff_id") is not None and "staff_id" not in updates):
                 return {"ok": False, "status": "unavailable", "appointment": None, "reason": "Service or staff not found."}
-            service = (supabase.table("services").select("name,is_active").eq("business_id", business["id"]).eq("id", service_id).limit(1).execute().data or [None])[0]
+            service = scheduling_service(business["id"], service_id)
             staff = (supabase.table("staff").select("full_name,staff_type,is_active,working_hours").eq("business_id", business["id"]).eq("id", staff_id).limit(1).execute().data or [None])[0]
             if not service or not service.get("is_active") or not inbound_booking.bookable_staff(staff) or not get_staff_schedule_for_date(staff.get("working_hours"), slot["date"]):
                 return {"ok": False, "status": "unavailable", "appointment": None, "reason": "Service or staff not available for booking."}
+            from .service_duration import configured_duration
+            old_duration = existing.get("duration") if str(service_id) == str(existing.get("service_id")) else None
+            duration = configured_duration(service, old_duration)
+            if duration is None:
+                return {"ok": False, "status": "service_duration_unconfigured", "appointment": None,
+                        "reason": "This service has no configured appointment duration. Offer staff help."}
+            if int(slot["duration"]) != duration:
+                return {"ok": False, "status": "duration_mismatch", "appointment": None, "duration_minutes": duration,
+                        "reason": "Use the configured service duration, recheck availability and reconfirm."}
+            if "duration" in updates or duration != existing.get("duration"):
+                updates["duration"] = duration
             if not inbound_booking.confirmed_slot(payload, {**slot, "service_id": service_id, "staff_id": staff_id}, service.get("name"), staff.get("full_name"), reschedule=True, original=existing):
                 return {"ok": False, "status": "confirmation_required", "appointment": None, "reason": "State exact final service, staff member, full date including year and time as a question and wait for a separate affirmative response."}
         if schedule_fields_changed and str(candidate_status or "").strip().lower() not in {"cancelled", "completed", "missed"}:
@@ -11040,7 +11112,13 @@ async def legacy_server_tool(
         if not updates:
             return {"ok": True, "appointment": {"id": appointment_id, "action": "update_appointment", "skipped": True, "reason": "No valid appointment fields to update"}}
         updates["updated_at"] = datetime.now(timezone.utc).isoformat()
-        response = supabase.table("appointments").update(updates).eq("id", appointment_id).execute()
+        try:
+            response = supabase.table("appointments").update(updates).eq("id", appointment_id).eq("business_id", existing["business_id"]).execute()
+        except Exception as exc:
+            from .service_duration import slot_conflict_error
+            if slot_conflict_error(exc):
+                return appointment_conflict_result()
+            raise
         updated = response.data[0] if response.data else {**existing, **updates}
         updated = {"action": "update_appointment", "table": "appointments", **updated}
         emit_appointment_change_triggers(existing, updated, business_id=business.get("id") if business else None)
@@ -13962,13 +14040,15 @@ async def delete_sonar_staff(staff_id: UUID, current_user: dict = Depends(get_cu
 
 SERVICE_PROFILE_FIELDS = {
     "name", "description", "category", "unit", "price_type", "price_min", "price_max",
-    "is_active", "sort_order",
+    "is_active", "sort_order", "duration_minutes",
 }
 
 @app.post("/api/sonar/services", tags=["Sonar Services"])
 async def create_sonar_service(payload: dict, current_user: dict = Depends(get_current_user)):
     business = require_business_for_user(business_owner_id(current_user))
     insert_payload = {key: value for key, value in payload.items() if key in SERVICE_PROFILE_FIELDS}
+    if "duration_minutes" in insert_payload:
+        insert_payload["duration_minutes"] = validated_service_duration(insert_payload["duration_minutes"])
     insert_payload["business_id"] = business["id"]
     response = supabase.table("services").insert(insert_payload).execute()
     created = response.data[0] if response.data else insert_payload
@@ -13979,6 +14059,8 @@ async def create_sonar_service(payload: dict, current_user: dict = Depends(get_c
 async def update_sonar_service(service_id: UUID, payload: dict, current_user: dict = Depends(get_current_user)):
     business = require_business_for_user(business_owner_id(current_user))
     values = {key: value for key, value in payload.items() if key in SERVICE_PROFILE_FIELDS}
+    if "duration_minutes" in values:
+        values["duration_minutes"] = validated_service_duration(values["duration_minutes"])
     response = (
         supabase.table("services")
         .update(values)
@@ -14069,7 +14151,14 @@ async def create_sonar_appointment(payload: dict, current_user: dict = Depends(g
 
     appointment_date = normalize_appointment_date_value(first_present(payload, "date", "appointment_date"))
     appointment_time = normalize_appointment_time_value(first_present(payload, "time", "appointment_time"))
-    appointment_duration = normalize_appointment_duration(first_present(payload, "duration", "appointment_duration"))
+    raw_duration = first_present(payload, "duration", "appointment_duration")
+    service_id = safe_appointment_service_id(first_present(payload, "service_id"), business_id=business["id"])
+    if first_present(payload, "service_id") is not None and service_id is None:
+        raise HTTPException(status_code=400, detail="Service not found for this business")
+    service = scheduling_service(business["id"], service_id)
+    if raw_duration is None and service and service.get("duration_minutes") is not None:
+        raw_duration = service["duration_minutes"]
+    appointment_duration = normalize_appointment_duration(raw_duration)
     person_id = safe_appointment_person_id(first_present(payload, "person_id"), business_id=(business or {}).get("id"))
     requested_staff_id = first_present(payload, "staff_id")
     staff_id = safe_appointment_staff_id(requested_staff_id, business_id=business["id"], require_active=False)
@@ -14098,14 +14187,20 @@ async def create_sonar_appointment(payload: dict, current_user: dict = Depends(g
         "notes": first_present(payload, "notes"),
         "custom_fields": first_present(payload, "custom_fields") if isinstance(first_present(payload, "custom_fields"), dict) else {},
         "person_id": person_id,
-        "service_id": safe_appointment_service_id(first_present(payload, "service_id"), business_id=(business or {}).get("id")),
+        "service_id": service_id,
         "staff_id": staff_id,
         "business_id": business["id"],
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
     if first_present(payload, "source") is not None:
         appointment_row["source"] = first_present(payload, "source")
-    response = supabase.table("appointments").insert(appointment_row).execute()
+    try:
+        response = supabase.table("appointments").insert(appointment_row).execute()
+    except Exception as exc:
+        from .service_duration import slot_conflict_error
+        if slot_conflict_error(exc):
+            raise HTTPException(status_code=409, detail={"reason": "That time is no longer available.", "conflicts": []}) from exc
+        raise
     created = response.data[0] if response.data else appointment_row
     claim_nest_milestone(
         supabase,
@@ -14271,7 +14366,13 @@ async def update_sonar_appointment(appointment_id: str, payload: dict, current_u
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={"reason": schedule_reason, "conflicts": schedule_conflicts})
 
     updates["updated_at"] = datetime.now(timezone.utc).isoformat()
-    response = supabase.table("appointments").update(updates).eq("id", appointment_id).eq("business_id", business["id"]).execute()
+    try:
+        response = supabase.table("appointments").update(updates).eq("id", appointment_id).eq("business_id", business["id"]).execute()
+    except Exception as exc:
+        from .service_duration import slot_conflict_error
+        if slot_conflict_error(exc):
+            raise HTTPException(status_code=409, detail={"reason": "That time is no longer available.", "conflicts": []}) from exc
+        raise
     if response.data:
         updated = response.data[0]
     else:
@@ -18596,6 +18697,9 @@ async def complete_onboarding(
                 detail="Business name is required to start onboarding.",
             )
 
+        # Validate before writing any onboarding business or service data.
+        for service in onboarding_data.services or []:
+            validated_service_duration(service.get("duration_minutes"))
         normalized_business_hours = normalize_onboarding_schedule(onboarding_data.business_hours or {})
         existing_terms_response = (
             supabase_admin.table('users')
@@ -18771,6 +18875,7 @@ async def complete_onboarding(
                     "price_type": price_type,
                     "price_min": price_min,
                     "price_max": price_max,
+                    "duration_minutes": validated_service_duration(service.get("duration_minutes")),
                     "is_active": service.get("is_active") is not False,
                     "sort_order": index,
                 })

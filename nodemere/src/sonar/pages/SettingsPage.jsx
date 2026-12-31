@@ -326,6 +326,7 @@ const normalizeServicePayload = (service) => {
 
   normalized.price_min = normalizeNumeric(service?.price_min);
   normalized.price_max = normalizeNumeric(service?.price_max);
+  normalized.duration_minutes = normalizeNumeric(service?.duration_minutes);
 
   if (normalized.price_type === 'free' || normalized.price_type === 'quote') {
     normalized.price_min = null;
@@ -344,6 +345,7 @@ const createServiceFormState = (service) => ({
   price_type: service?.price_type || 'fixed',
   price_min: service?.price_min ?? '',
   price_max: service?.price_max ?? '',
+  duration_minutes: service?.duration_minutes ?? '',
   unit: service?.unit ?? '',
   category: service?.category ?? '',
   is_active: service?.is_active !== false,
@@ -2090,7 +2092,7 @@ const SettingsServiceInfoModal = ({ title, intro, points, footer, onClose, dense
   </ResponsiveDialog>
 );
 
-const SettingsServiceModal = ({ initialService, industry, onClose, onSave }) => {
+export const SettingsServiceModal = ({ initialService, industry, onClose, onSave }) => {
   const [serviceDetailsHelpOpen, setServiceDetailsHelpOpen] = useState(false);
   const [descriptionHelpOpen, setDescriptionHelpOpen] = useState(false);
   const [descriptionEditorOpen, setDescriptionEditorOpen] = useState(false);
@@ -2109,12 +2111,12 @@ const SettingsServiceModal = ({ initialService, industry, onClose, onSave }) => 
 
   return (
     <ResponsiveDialog initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="responsive-dialog settings-dialog fixed inset-0 z-[1200] flex items-center justify-center bg-black/75 px-4 py-6 backdrop-blur-xl">
-      <motion.section initial={{ opacity: 0, y: 18, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 18, scale: 0.98 }} className="w-full max-w-[720px] overflow-visible rounded-[30px] border border-white/[0.08] bg-[#070707] shadow-[0_28px_90px_rgba(0,0,0,0.62)]">
-        <div className="flex items-start justify-between gap-4 border-b border-white/[0.05] px-6 py-5">
+      <motion.section initial={{ opacity: 0, y: 18, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 18, scale: 0.98 }} className="flex max-h-[calc(100dvh-3rem)] w-full max-w-[720px] flex-col overflow-visible rounded-[30px] border border-white/[0.08] bg-[#070707] shadow-[0_28px_90px_rgba(0,0,0,0.62)]">
+        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-white/[0.05] px-6 py-5">
           <div><h2 className="text-xl font-semibold tracking-[-0.04em] text-white">{initialService ? 'Edit service' : 'Create service'}</h2><p className="mt-1 text-sm leading-6 text-zinc-500">Add a service customers can ask about or book.</p></div>
           <button type="button" onClick={onClose} className="p-0 text-zinc-600 transition hover:text-white" aria-label="Close service modal"><X className="h-5 w-5" /></button>
         </div>
-        <div className="custom-scrollbar max-h-[calc(100vh-170px)] overflow-y-auto px-6 py-7 sm:px-8">
+        <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto px-6 py-7 sm:px-8">
           <div className="space-y-6">
             <div className="border-b border-white/[0.05] pb-6">
               <div className="mb-1.5 flex items-baseline gap-1.5"><p className="text-[10px] font-bold uppercase leading-none tracking-[0.22em] text-zinc-600">Billing unit</p><button type="button" onClick={() => setServiceDetailsHelpOpen(true)} className="inline-flex h-3.5 w-3.5 shrink-0 translate-y-[1px] items-center justify-center text-zinc-600 transition hover:text-zinc-300" aria-label="Service details help"><Lightbulb className="h-3 w-3" /></button></div>
@@ -2126,12 +2128,15 @@ const SettingsServiceModal = ({ initialService, industry, onClose, onSave }) => 
                 <Field label={<span className="flex items-center gap-2"><span>Description</span><button type="button" onClick={() => setDescriptionHelpOpen(true)} className="flex h-5 w-5 shrink-0 items-center justify-center text-zinc-600 transition hover:text-zinc-300" aria-label="Service description help"><Lightbulb className="h-3.5 w-3.5" /></button><button type="button" onClick={toggleMagicDescription} className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition ${magicDescriptionEnabled ? 'bg-white/[0.05] text-white shadow-[0_0_6px_rgba(255,255,255,0.10)]' : 'text-zinc-600 hover:text-zinc-300'}`} aria-pressed={magicDescriptionEnabled} aria-label="Use suggested service description"><Wand2 className="h-3.5 w-3.5" /></button></span>}>
                   <div className="relative"><button type="button" onClick={() => setDescriptionEditorOpen(true)} className="absolute right-7 top-3 z-10 flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.06] bg-[#0b0b0b]/90 text-zinc-600 transition hover:border-white/[0.12] hover:text-zinc-300" aria-label="Enlarge service description"><Maximize2 className="h-3.5 w-3.5" /></button><textarea value={draft.description} onChange={(event) => setDraftValue('description', event.target.value)} placeholder="Describe what this service includes and what customers should expect." rows={5} className={`${settingsFieldClass} h-[168px] resize-none py-4 pr-16 leading-6`} /></div>
                 </Field>
-                <Field label="Price"><input type="text" inputMode="decimal" value={draft.price_min ?? ''} onChange={(event) => setDraftValue('price_min', String(event.target.value).replace(/[^\d.]/g, '').replace(/(\.\d{2}).*$/, '$1'))} placeholder="e.g., 49.99" className={settingsFieldClass} /></Field>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Field label="Price"><input type="text" inputMode="decimal" value={draft.price_min ?? ''} onChange={(event) => setDraftValue('price_min', String(event.target.value).replace(/[^\d.]/g, '').replace(/(\.\d{2}).*$/, '$1'))} placeholder="e.g., 49.99" className={settingsFieldClass} /></Field>
+                  <Field label="Duration (minutes)"><input type="number" min={1} max={1440} step={1} value={draft.duration_minutes ?? ''} onChange={(event) => setDraftValue('duration_minutes', event.target.value)} placeholder="e.g., 60" className={`${settingsFieldClass} [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`} aria-label="Service duration in minutes" /><p className="mt-1.5 text-xs text-zinc-500">Leave blank for services without a fixed duration.</p></Field>
+                </div>
               </div>
             </div>
           </div>
         </div>
-        <div className="flex items-center justify-end gap-3 border-t border-white/[0.05] px-6 py-5"><button type="button" onClick={onClose} className="h-11 rounded-full px-8 text-sm font-normal text-zinc-500 transition hover:text-white">Cancel</button><button type="button" onClick={() => onSave(draft)} disabled={!draft.name.trim()} className="flex h-11 min-w-[170px] items-center justify-center gap-2 rounded-full bg-white px-8 text-sm font-bold text-black transition hover:bg-zinc-200 disabled:cursor-not-allowed disabled:opacity-40"><Check className="h-4 w-4" /><span>Save service</span></button></div>
+        <div className="flex shrink-0 items-center justify-end gap-3 border-t border-white/[0.05] px-6 py-5"><button type="button" onClick={onClose} className="h-11 rounded-full px-8 text-sm font-normal text-zinc-500 transition hover:text-white">Cancel</button><button type="button" onClick={() => onSave(draft)} disabled={!draft.name.trim() || (draft.duration_minutes != null && draft.duration_minutes !== '' && (!Number.isInteger(Number(draft.duration_minutes)) || Number(draft.duration_minutes) < 1 || Number(draft.duration_minutes) > 1440))} className="flex h-11 min-w-[170px] items-center justify-center gap-2 rounded-full bg-white px-8 text-sm font-bold text-black transition hover:bg-zinc-200 disabled:cursor-not-allowed disabled:opacity-40"><Check className="h-4 w-4" /><span>Save service</span></button></div>
       </motion.section>
       <AnimatePresence>
         {descriptionEditorOpen ? <ResponsiveDialog className="responsive-dialog settings-dialog fixed inset-0 z-[1300] flex items-center justify-center bg-black/70 px-5 backdrop-blur-sm" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onMouseDown={() => setDescriptionEditorOpen(false)}><motion.div initial={{ opacity: 0, y: 16, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 16, scale: 0.98 }} transition={{ duration: 0.18 }} className="w-full max-w-[760px] overflow-hidden rounded-[30px] border border-white/[0.08] bg-[#070707] shadow-[0_28px_90px_rgba(0,0,0,0.62)]" onMouseDown={(event) => event.stopPropagation()}><div className="flex items-start justify-between gap-4 border-b border-white/[0.05] px-6 py-5"><div><p className="mb-2 text-[10px] font-bold uppercase tracking-[0.22em] text-zinc-600">Service description</p><h2 className="text-xl font-semibold tracking-[-0.04em] text-white">Edit full description</h2></div><button type="button" onClick={() => setDescriptionEditorOpen(false)} className="flex h-8 w-8 shrink-0 items-center justify-center text-zinc-600 transition hover:text-white" aria-label="Close description editor"><X className="h-4 w-4" /></button></div><div className="p-6"><textarea value={draft.description} onChange={(event) => setDraftValue('description', event.target.value)} placeholder="Describe what this service includes and what customers should expect." autoFocus className={`${settingsFieldClass} h-[420px] resize-none py-4 leading-6`} /></div><div className="flex items-center justify-end border-t border-white/[0.05] px-6 py-5"><button type="button" onClick={() => setDescriptionEditorOpen(false)} className="h-11 rounded-full bg-white px-8 text-sm font-bold text-black transition hover:bg-zinc-200">Done</button></div></motion.div></ResponsiveDialog> : null}
@@ -2228,6 +2233,7 @@ const ServicesManager = ({ businessId, ensureBusinessRecord, onBusinessLinked, i
           price_type: normalized.price_type,
           price_min: normalized.price_min,
           price_max: normalized.price_max,
+          duration_minutes: normalized.duration_minutes,
           is_active: normalized.is_active,
           business_id: resolvedBusinessId,
           sort_order: services.length + index,

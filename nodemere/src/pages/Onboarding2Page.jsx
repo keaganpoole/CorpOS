@@ -1173,6 +1173,7 @@ const blankService = () => ({
   price_type: 'fixed',
   price_min: '',
   price_max: '',
+  duration_minutes: '',
   unit: 'session',
   is_active: true,
 });
@@ -2011,7 +2012,7 @@ const InfoModal = ({ eyebrow = 'Tips', title, intro, points = [], footer, onClos
   </motion.div>
 );
 
-const ServiceModal = ({ initialService, industry, onClose, onSave }) => {
+export const ServiceModal = ({ initialService, industry, onClose, onSave }) => {
   const [serviceDetailsHelpOpen, setServiceDetailsHelpOpen] = useState(false);
   const [descriptionHelpOpen, setDescriptionHelpOpen] = useState(false);
   const [descriptionEditorOpen, setDescriptionEditorOpen] = useState(false);
@@ -2047,9 +2048,9 @@ const ServiceModal = ({ initialService, industry, onClose, onSave }) => {
         initial={{ opacity: 0, y: 18, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         exit={{ opacity: 0, y: 18, scale: 0.98 }}
-        className="onboarding-modal-panel onboarding-service-panel w-full max-w-[720px] overflow-visible rounded-[30px] border border-white/[0.08] bg-[#070707] shadow-[0_28px_90px_rgba(0,0,0,0.62)]"
+        className="onboarding-modal-panel onboarding-service-panel flex max-h-[calc(100dvh-3rem)] w-full max-w-[720px] flex-col overflow-visible rounded-[30px] border border-white/[0.08] bg-[#070707] shadow-[0_28px_90px_rgba(0,0,0,0.62)]"
       >
-        <div className="flex items-start justify-between gap-4 border-b border-white/[0.05] px-6 py-5">
+        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-white/[0.05] px-6 py-5">
           <div>
             <h2 className="text-xl font-semibold tracking-[-0.04em] text-white">
               {initialService ? 'Edit service' : 'Create service'}
@@ -2061,7 +2062,7 @@ const ServiceModal = ({ initialService, industry, onClose, onSave }) => {
           </button>
         </div>
 
-        <div className="onboarding-service-body custom-scrollbar max-h-[calc(100vh-170px)] overflow-y-auto px-6 py-7 sm:px-8">
+        <div className="onboarding-service-body custom-scrollbar min-h-0 flex-1 overflow-y-auto px-6 py-7 sm:px-8">
           <div className="space-y-6">
             <div className="border-b border-white/[0.05] pb-6">
               <div className="mb-1.5 flex items-baseline gap-1.5">
@@ -2151,23 +2152,29 @@ const ServiceModal = ({ initialService, industry, onClose, onSave }) => {
                   </div>
                 </Field>
 
-                <Field label="Price">
-                  <input type="text" inputMode="decimal" value={draft.price_min} onChange={(e) => setDraftValue('price_min', formatCurrencyInput(e.target.value))} placeholder="e.g., 49.99" className={fieldClass} />
-                </Field>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Field label="Price">
+                    <input type="text" inputMode="decimal" value={draft.price_min} onChange={(e) => setDraftValue('price_min', formatCurrencyInput(e.target.value))} placeholder="e.g., 49.99" className={fieldClass} />
+                  </Field>
+                  <Field label="Duration (minutes)">
+                    <input type="number" min={1} max={1440} step={1} value={draft.duration_minutes ?? ''} onChange={(e) => setDraftValue('duration_minutes', e.target.value)} placeholder="e.g., 60" className={`${fieldClass} [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`} aria-label="Service duration in minutes" />
+                    <p className="mt-1.5 text-xs text-zinc-500">Leave blank for services without a fixed duration.</p>
+                  </Field>
+                </div>
               </div>
             </div>
 
           </div>
         </div>
 
-        <div className="onboarding-service-footer flex items-center justify-end gap-3 border-t border-white/[0.05] px-6 py-5">
+        <div className="onboarding-service-footer flex shrink-0 items-center justify-end gap-3 border-t border-white/[0.05] px-6 py-5">
           <button type="button" onClick={onClose} className="h-11 rounded-full px-8 text-sm font-normal text-zinc-500 transition hover:text-white">
             Cancel
           </button>
           <button
             type="button"
             onClick={() => onSave(draft)}
-            disabled={!draft.name.trim()}
+            disabled={!draft.name.trim() || (draft.duration_minutes != null && draft.duration_minutes !== '' && (!Number.isInteger(Number(draft.duration_minutes)) || Number(draft.duration_minutes) < 1 || Number(draft.duration_minutes) > 1440))}
             className="flex h-11 min-w-[170px] items-center justify-center gap-2 rounded-full bg-white px-8 text-sm font-bold text-black transition hover:bg-zinc-200 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Check className="h-4 w-4" />
@@ -2552,6 +2559,7 @@ const Onboarding2Page = () => {
           price_type: service.price_type || 'fixed',
           price_min: Number.isFinite(priceMin) ? priceMin : null,
           price_max: Number.isFinite(priceMax) ? priceMax : null,
+          duration_minutes: service.duration_minutes == null || service.duration_minutes === '' ? null : Number(service.duration_minutes),
           is_active: service.is_active !== false,
         };
       })
