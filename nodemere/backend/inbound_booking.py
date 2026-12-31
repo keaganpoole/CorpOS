@@ -31,7 +31,7 @@ def future_slot(values, now):
     except (ValueError, KeyError, TypeError):
         return False
 
-def _matches_slot(q, slot, service_name, staff_name):
+def _matches_slot(q, slot, service_name, staff_name, *, require_service=True):
     try:
         d=date.fromisoformat(str(slot["date"]));time=datetime.strptime(str(slot["time"])[:5],"%H:%M").time()
         month=d.strftime("%B").casefold()
@@ -48,7 +48,8 @@ def _matches_slot(q, slot, service_name, staff_name):
         if not (special or re.search(tp,q) or (not re.search(r"\b[ap]\.?m\.?(?![a-z])",q) and re.search(iso,q))):return False
         def words(v):return " ".join(re.findall(r"\w+",str(v).casefold().replace("&"," and ")))
         text=words(q)
-        return bool(service_name and staff_name) and all(re.search(r"\b"+re.escape(words(v))+r"\b",text) for v in (service_name,staff_name))
+        names = (service_name, staff_name) if require_service else (staff_name,)
+        return all(v and re.search(r"\b"+re.escape(words(v))+r"\b",text) for v in names)
     except (ValueError, KeyError, TypeError):return False
 
 def _reply_consistent(a, slot, staff_name):
@@ -105,6 +106,20 @@ def confirmed_slot(payload, slot, service_name, staff_name, *, reschedule=False,
         # Only the final QUESTION can authorize a write, not earlier times.
         final_question=re.split(r"(?<=[.!])\s+(?=[a-z])",q)[-1]
         if "?" in final_question and "?" not in a and re.search(action,final_question) and re.match(positive,a) and not re.search(negative,a) and not re.search(r"\b(?:if|though|provided that|as long as)\b",a) and (_matches_slot(q,slot,service_name,staff_name) or _matches_slot(final_question,slot,service_name,staff_name)) and _reply_consistent(a,slot,staff_name):
+            return True
+        # A replacement offer can state the exact date, start time and staff
+        # in the sentence immediately before a booking question. Only accept
+        # this shorter question when the caller independently states EVERY
+        # exact slot field (including service and year) and explicitly says
+        # to book it. A bare yes, a question, or a changed detail is not enough.
+        if (not reschedule and "?" in final_question and "?" not in a
+                and re.search(r"\b(?:would you like me to book|shall i book|can i book|may i book|should i book)\b", final_question)
+                and re.match(positive, a) and re.search(r"\b(?:book|schedule)\b", a)
+                and not re.search(negative, a)
+                and not re.search(r"\b(?:if|though|provided that|as long as)\b", a)
+                and _matches_slot(q, slot, service_name, staff_name, require_service=False)
+                and _matches_slot(a, slot, service_name, staff_name)
+                and _reply_consistent(a, slot, staff_name)):
             return True
         # Natural reschedule confirmation may contrast the one existing
         # appointment with the intended new slot. Remove only the exact

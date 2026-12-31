@@ -34,6 +34,26 @@ class ExactBookingTests(unittest.TestCase):
         q="Yes, the Haircut takes sixty minutes and a 2 PM start ends at 3 PM. Would you like me to book the Haircut with Kaitlyn on January 6, 2027 at 2 PM?"
         self.assertTrue(b.confirmed_slot(self.payload(q,"Yes, please book that."),self.slot,"Haircut","Kaitlyn"))
         self.assertFalse(b.confirmed_slot(self.payload(q.replace("at 2 PM?","at 3 PM?"),"Yes, please book it."),self.slot,"Haircut","Kaitlyn"))
+    def test_replacement_offer_requires_caller_to_independently_state_exact_slot(self):
+        q = "There's a 2 PM opening with Kaitlyn for 60 minutes. Would you like me to book that on January 6, 2027?"
+        exact = "Yes please book the 2 PM Haircut with Kaitlyn on January 6, 2027."
+        self.assertTrue(b.confirmed_slot(self.payload(q,exact),self.slot,"Haircut","Kaitlyn"))
+        for a in (
+            "Yes, please.",
+            "Yes, book it on January 6 at 2 PM.",
+            "Yes, book the Haircut on January 6, 2027 at 2 PM.",
+            "Yes, please book the 2 PM Haircut with Kaitlyn on January 6, 2027. How long?",
+            "Yes, please book the 2 PM Haircut with Kaitlyn on January 6, 2027 if it fits.",
+            "Yes, please book the 3 PM Haircut with Kaitlyn on January 6, 2027.",
+            "Yes, please book the 2 PM Blowout with Kaitlyn on January 6, 2027.",
+            "Yes, please book the 2 PM Haircut with Alex on January 6, 2027.",
+            "Yes, please book the 2 PM Haircut with Kaitlyn on January 6, 2026.",
+        ):
+            with self.subTest(reply=a):
+                self.assertFalse(b.confirmed_slot(self.payload(q,a),self.slot,"Haircut","Kaitlyn"))
+        self.assertFalse(b.confirmed_slot(self.payload(q.replace("2 PM","3 PM"),exact),self.slot,"Haircut","Kaitlyn"))
+        self.assertFalse(b.confirmed_slot(self.payload(q.replace("Kaitlyn","Alex"),exact),self.slot,"Haircut","Kaitlyn"))
+        self.assertFalse(b.confirmed_slot(self.payload(q.replace("book that","check that"),exact),self.slot,"Haircut","Kaitlyn"))
     def test_duration_clarification_then_explicit_booking(self):
         def hist(reply="Yes, please book it. Haircut with Kaitlyn, January 6 at 2 PM.", follow="Does the whole haircut fit before then?",answer="The haircut is scheduled for 60 minutes and would finish by 3 PM. Would you like me to book it?"):
             return {"conversation_history":json.dumps({"entries":[{"role":"agent","message":"Can I book a Haircut with Kaitlyn on January 6, 2027 at 2 PM?"},{"role":"user","message":follow},{"role":"agent","message":answer},{"role":"user","message":reply}]})}
