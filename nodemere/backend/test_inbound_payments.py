@@ -103,6 +103,40 @@ class InboundPaymentTests(unittest.TestCase):
             self.assertEqual(self.send(history=history),payment.NEUTRAL)
         self.mail.assert_not_called()
 
+    def test_natural_payment_confirmation_accepts_same_email_but_not_a_new_instruction(self):
+        for text in (
+            "Yeah, go ahead and send it to that email. Let me know when it's sent.",
+            "Yes, please send it to that email.",
+            "Yes, please, that'd be great. Send it to that email.",
+            "Yes, please, go ahead and send it to that email.",
+            "Yeah, please send it to that email.",
+            "Yeah, go ahead and send it to that email, please.",
+        ):
+            with self.subTest(reply=text):
+                before=self.mail.call_count
+                self.send(history=self.history[:-1]+[{"role":"user","message":text}])
+                self.assertEqual(self.mail.call_count,before+1)
+        for text in (
+            "Yeah, that works. I can just do it when I get home, right?",
+            "Yes, but send it to another email.",
+            "Yes, if it doesn't charge me as soon as I open it.",
+            "Yes, what is my balance?",
+            "Yes, go ahead and send it to my new email.",
+            "No, please don't send it.",
+            "Yes, please send it. Change my email first.",
+        ):
+            with self.subTest(reply=text):
+                before=self.mail.call_count
+                self.send(history=self.history[:-1]+[{"role":"user","message":text}])
+                self.assertEqual(self.mail.call_count,before)
+        before=self.mail.call_count
+        for name in ("inbound_update_person","inbound-update-person","update_customer","inbound_send_payment_link"):
+            history=self.history[:1]+[{"role":"agent","tool_requests":[{"tool_name":name}]}]+self.history[1:]
+            self.send(history=history)
+        self.assertEqual(self.mail.call_count,before)
+        self.send(history=self.history[:1]+[{"role":"agent","message":"A payment link would go to the email on file. Can I ask what your email is?"},{"role":"user","message":"Yes"}])
+        self.assertEqual(self.mail.call_count,before)
+
     def test_wrong_payment_state_customer_metadata_url_or_multiple_neutral(self):
         for field,value in (("payment_status","paid"),("status","expired"),("livemode",False),
                             ("metadata",{"person_id":"13","user_id":"owner"}),("url","https://example.com/"),

@@ -78,8 +78,9 @@ def _confirmed(payload):
             return False
         for key in ("tool_requests", "tool_results"):
             for tool in entry.get(key) or []:
-                if isinstance(tool, dict) and tool.get("tool_name") in {
-                    "send_payment_link", "update_person", "create_person"
+                if isinstance(tool, dict) and str(tool.get("tool_name") or "").replace("-", "_") in {
+                    "send_payment_link", "inbound_send_payment_link", "inbound_update_person",
+                    "update_person", "update_customer", "update_record", "create_person", "create_record"
                 }:
                     return False
     turns = [(e.get("role"), e["message"].strip().casefold()) for e in history
@@ -88,9 +89,24 @@ def _confirmed(payload):
     if len(turns) < 2 or turns[-2][0] != "agent" or turns[-1][0] != "user":
         return False
     question, reply = turns[-2][1], turns[-1][1]
-    return ("payment link" in question and "email" in question and "?" in question
-            and re.fullmatch(r"(?:yes|yeah|yep|sure|okay|ok|absolutely|please do|go ahead|send it)"
-                             r"(?:[, ]+(?:please|thank you|thanks|go ahead|send it|that's fine))*[.! ]*", reply) is not None)
+    # Match the actual final consent question, not an earlier explanation
+    # followed by an unrelated question. Accept only an email on file.
+    q = re.split(r"(?<=[.!])\s+(?=[a-z])", question.replace("’", "'"))[-1]
+    a = reply.replace("’", "'").strip()
+    if ("?" not in q or "payment link" not in q or "email" not in q
+            or "on file" not in q
+            or not re.search(r"\b(?:would you like me to|do you want me to|can i|may i|shall i|should i|would you like to) (?:send|request)\b", q)
+            or "?" in a
+            or re.search(r"\b(?:no|not|never|don't|can't|cannot|won't|wait|hold off|maybe|if|unless|instead|different|another|but|though|actually|new)\b", a)):
+        return False
+    # Allow ordinary affirmative consent, including a polite explicit
+    # instruction referring to the same verified address, but not arbitrary
+    # trailing text, new instructions, a condition or a follow-up question.
+    a = re.sub(r"^(?:(?:uh+|um+|well)[,. !]+)+", "", a)
+    ack = r"(?:yes|yeah|yep|yup|sure|okay|ok|absolutely|of course|please do|go ahead|send it|that works|that's fine|that'd be great|that would be great)"
+    send = r"(?:go ahead and )?send (?:it|the (?:secure )?payment link)(?: to (?:that email(?: address)?|(?:the|my) email(?: address)? (?:already )?on file))?"
+    suffix = rf"(?:please|thank you|thanks|go ahead|that works|that's fine|that'd be great|that would be great|{send}|let me know when (?:it's sent|it is sent|you've sent it|you send it))"
+    return re.fullmatch(rf"{ack}(?:[, .!;]+{suffix})*[.! ]*", a) is not None
 
 
 def _same_email(value, email):
