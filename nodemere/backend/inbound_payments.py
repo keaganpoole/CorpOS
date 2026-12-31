@@ -97,7 +97,7 @@ def _confirmed(payload):
             or "on file" not in q
             or not re.search(r"\b(?:would you like me to|do you want me to|can i|may i|shall i|should i|would you like to) (?:send|request)\b", q)
             or "?" in a
-            or re.search(r"\b(?:no|not|never|don't|can't|cannot|won't|wait|hold off|maybe|if|unless|instead|different|another|but|though|actually|new)\b", a)):
+            or re.search(r"\b(?:no|not|never|don't|can't|cannot|won't|wait|hold off|maybe|if|unless|instead|different|another|but|actually|new)\b", a)):
         return False
     # Allow ordinary affirmative consent, including a polite explicit
     # instruction referring to the same verified address, but not arbitrary
@@ -105,7 +105,10 @@ def _confirmed(payload):
     a = re.sub(r"^(?:(?:uh+|um+|well)[,. !]+)+", "", a)
     ack = r"(?:yes|yeah|yep|yup|sure|okay|ok|absolutely|of course|please do|go ahead|send it|that works|that's fine|that'd be great|that would be great)"
     send = r"(?:go ahead and )?send (?:it|the (?:secure )?payment link)(?: to (?:that email(?: address)?|(?:the|my) email(?: address)? (?:already )?on file))?"
-    suffix = rf"(?:please|thank you|thanks|go ahead|that works|that's fine|that'd be great|that would be great|{send}|let me know when (?:it's sent|it is sent|you've sent it|you send it))"
+    # A clear yes may be followed by an ordinary statement that the caller
+    # will complete the payment later. It does not make the send conditional.
+    later = r"(?:i'll|i will) (?:deal with it|take care of it|pay it|check my email|check my inbox|open the link|complete the payment) (?:after we hang up|after this call|later|tonight when i get home|tonight|when i get home)(?:,? though)?"
+    suffix = rf"(?:please|thank you|thanks|go ahead|that works|that's fine|that'd be great|that would be great|{send}|{later}|let me know when (?:it's sent|it is sent|you've sent it|you send it))"
     return re.fullmatch(rf"{ack}(?:[, .!;]+{suffix})*[.! ]*", a) is not None
 
 

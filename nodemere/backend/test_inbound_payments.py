@@ -111,6 +111,8 @@ class InboundPaymentTests(unittest.TestCase):
             "Yes, please, go ahead and send it to that email.",
             "Yeah, please send it to that email.",
             "Yeah, go ahead and send it to that email, please.",
+            "Yeah, go ahead and send it. I'll deal with it after we hang up, though.",
+            "Yes, please send the payment link. I'll pay it tonight when I get home.",
         ):
             with self.subTest(reply=text):
                 before=self.mail.call_count
