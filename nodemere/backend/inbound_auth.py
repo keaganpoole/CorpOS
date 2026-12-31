@@ -481,7 +481,16 @@ def _consent_offer(claims, channel):
     }
 
 
-def _separate_consent_turn(claims, channel, payload):
+def _registration_offer(claims):
+    # A successful lookup of an unregistered calling number can prepare the
+    # registration-only SMS. It sends nothing and cannot authenticate an old
+    # customer or authorize email; a distinct consent reply is still needed.
+    return {"consent_stage": "awaiting_caller_reply", "channel": "sms",
+            "purpose": "new_customer_registration", "offer_id": _id(claims, "registration-sms"),
+            "message": "Nothing sent. Ask permission to text the calling number now, end the turn, and wait for a separate affirmative reply."}
+
+
+def _separate_consent_turn(claims, channel, payload, *, allow_registration_offer=False):
     """Check the provider-generated turn sequence, never the caller's wording.
 
     The server tool binds provider_turn_history to system__conversation_history;
@@ -515,12 +524,23 @@ def _separate_consent_turn(claims, channel, payload):
                 if not isinstance(results, list):
                     continue
                 for result in results:
-                    if not isinstance(result, dict) or result.get("tool_name") != "request_caller_verification":
+                    if not isinstance(result, dict):
+                        continue
+                    tool_name = result.get("tool_name")
+                    if tool_name != "request_caller_verification" and not (allow_registration_offer and tool_name == "lookup_customer"):
                         continue
                     value = result.get("result_value")
                     try:
                         value = json.loads(value) if isinstance(value, str) else value
                     except (TypeError, ValueError):
+                        continue
+                    if tool_name == "lookup_customer":
+                        marker = value.get("registration_verification_offer") if isinstance(value, dict) and value.get("found") is False else None
+                        if isinstance(marker, dict) and marker.get("consent_stage") == "awaiting_caller_reply":
+                            offered = (channel == "sms" and marker.get("channel") == "sms" and
+                                       marker.get("purpose") == "new_customer_registration" and
+                                       marker.get("offer_id") == _id(claims, "registration-sms"))
+                            asked = replied = False
                         continue
                     if isinstance(value, dict) and value.get("consent_stage") == "awaiting_caller_reply":
                         # A more recent offer (including a changed channel)
@@ -556,8 +576,14 @@ def start(api, claims, payload):
     # Fail closed on old/omitted phases, false confirmations, same-turn
     # calls, and unavailable provider history. No request or provider send is
     # created until a distinct permission exchange has occurred.
-    if (payload.get("phase") != "send" or not confirmed(payload)
-            or not _separate_consent_turn(claims, channel, payload)):
+    if payload.get("phase") != "send" or not confirmed(payload):
+        return _consent_offer(claims, channel)
+    # Registration may already have a provider-owned preparation result from
+    # lookup_customer. Other actions and channels still need explicit prepare.
+    explicitly_prepared = _separate_consent_turn(claims, channel, payload)
+    registration_prepared = (not explicitly_prepared and channel == "sms" and
+                             _separate_consent_turn(claims, channel, payload, allow_registration_offer=True))
+    if not explicitly_prepared and not registration_prepared:
         return _consent_offer(claims, channel)
     try:
         business = _context(api, claims)
@@ -577,6 +603,11 @@ def start(api, claims, payload):
         if not unique:
             return _sms_fallback() if channel == "sms" else unavailable()
         registration = not person
+        # Never reuse the lookup preparation once a matching account exists,
+        # or when its registration policy has changed. Email always needs its
+        # own separate explicit preparation result.
+        if registration_prepared and (not registration or not caller_policy(api, business)["verify_new_registrations"]):
+            return _consent_offer(claims, channel)
         if registration:
             # Only the signed calling number, never a caller-provided number
             # or email. A new customer has no trusted email on file yet.
@@ -726,9 +757,13 @@ def gate(api, claims, tool, payload):
                 if (_first(api, payload, *PERSON_KEYS, *EMAIL_KEYS, *NAME_KEYS) or
                         (_first(api, payload, *PHONE_KEYS) and _phone(_first(api, payload, *PHONE_KEYS)) != _phone(claims["inbound_payment_phone"]))):
                     return required(), payload
-                return {"ok": True, "found": False, "customer": None, "person": None,
-                        "matches": [], "count": 0, "caller_verification": policy,
-                        "registration_phone_verified": _registration_verified(api, claims, business)}, payload
+                registration_verified = _registration_verified(api, claims, business)
+                result = {"ok": True, "found": False, "customer": None, "person": None,
+                          "matches": [], "count": 0, "caller_verification": policy,
+                          "registration_phone_verified": registration_verified}
+                if policy["verify_new_registrations"] and not registration_verified:
+                    result["registration_verification_offer"] = _registration_offer(claims)
+                return result, payload
             view = {"id": own["id"]}
             return {"ok": True, "found": True, "person": view, "customer": view, "matches": [view],
                     "count": 1, "status": "authentication_required", "new_booking_only": not policy["verify_new_bookings"],

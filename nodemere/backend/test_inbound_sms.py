@@ -107,6 +107,34 @@ class InboundSMSVerificationTests(unittest.TestCase):
         self.assertFalse(auth.bind_new_registration(self.api,self.claims,self.t.business,created))
         self.assertEqual(self.api.requests.post.call_count,2) # one send and one code check
 
+    def test_registration_lookup_prepares_only_sms_and_still_requires_separate_caller_reply(self):
+        self.t.db.data["people"]=[self.t.other]
+        self.set_policy(registrations=True)
+        lookup=self.gate("lookup-customer",{"phone":self.t.person["phone"]})
+        self.assertEqual(lookup["registration_verification_offer"]["purpose"],"new_customer_registration")
+        hist={"x-elevenlabs-history":True,"entries":[{"role":"user","message":"I'd like to register."},
+              {"role":"tool","tool_results":[{"tool_name":"lookup_customer","result_value":json.dumps(lookup)}]}]}
+        def payload(entries,channel="sms",confirmed=True):
+            return {"phase":"send","confirmed":confirmed,"channel":channel,"provider_turn_history":json.dumps({**hist,"entries":entries})}
+        agent={"role":"agent","message":"Can I text the number you're calling from?"};reply={"role":"user","message":"Sure, that's fine."}
+        for entries in (hist["entries"],hist["entries"]+[agent]):
+            self.assertEqual(auth.start(self.api,self.claims,payload(entries))["status"],"consent_required")
+        approved=hist["entries"]+[agent,reply]
+        self.assertEqual(auth.start(self.api,self.claims,payload(approved,confirmed=False))["status"],"consent_required")
+        self.assertEqual(auth.start(self.api,self.claims,payload(approved,channel="email"))["status"],"consent_required")
+        other={**self.claims,"inbound_payment_call":"CA"+"c"*32}
+        self.assertEqual(auth.start(self.api,other,payload(approved))["status"],"consent_required")
+        self.set_policy(registrations=False)
+        self.assertEqual(auth.start(self.api,self.claims,payload(approved))["status"],"consent_required")
+        self.set_policy(registrations=True)
+        self.t.db.data["people"].append(self.t.person)
+        self.assertEqual(auth.start(self.api,self.claims,payload(approved))["status"],"consent_required")
+        self.t.db.data["people"].pop()
+        self.api.requests.post.assert_not_called()
+        self.assertEqual(auth.start(self.api,self.claims,payload(approved))["status"],"pending")
+        self.api.requests.post.assert_called_once()
+        self.assertIsNone(self.t.db.data["requests"][0]["person_id"])
+
     def test_new_registration_real_create_handler_binds_before_booking(self):
         import asyncio
         from contextlib import ExitStack
