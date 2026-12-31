@@ -84,6 +84,9 @@ class InboundVerificationTests(unittest.TestCase):
         def body(*turns):
             return {"conversation_history":json.dumps({"entries":[{"role":r,"message":m} for r,m in turns]})}
         offer=("agent","I can't access invoice details. I can try connecting you with staff if you'd like.")
+        question=("agent","Would you like me to try connecting you with someone at the salon for help?")
+        self.assertIsNone(self.gate("transfer-call",body(question,("user","Yeah, please. I have to leave soon and can't finish this today, so I need someone at the salon to help.")))[0])
+        self.assertIsNotNone(self.gate("transfer-call",body(question,("user","I have to leave soon and can't finish this today, so I need someone at the salon to help.")))[0])
         for answer in (
             "Hmm, ok. Yeah, can you connect me with staff then? Maybe they can help.",
             "Yeah, I'd rather not do the email thing. Okay, connect me to someone then.",

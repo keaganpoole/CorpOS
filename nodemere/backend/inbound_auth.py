@@ -424,6 +424,19 @@ def _transfer_consented(payload):
         if re.search(refused_transfer, reply) or re.search(withdrawn_transfer, reply):
             return False
         prior_offer = len(turns) >= 2 and turns[-2][0] == "agent" and re.search(r"\b(?:connect(?:ing)?|transfer(?:ring)?|put) you\b",turns[-2][1])
+        # After a specific transfer question, "Yeah, please. I have to leave
+        # and can't finish this today, so I need someone at the salon to
+        # help" is an affirmative plus a reason for the handoff. Do not
+        # confuse inability to finish email verification with refusal to
+        # transfer. A bare staff question without a preceding yes still fails.
+        if prior_offer and "?" in turns[-2][1] and "?" not in reply:
+            first,*tail = re.split(r"[.!;]+", reply, maxsplit=1)
+            reason = tail[0].strip() if tail else ""
+            if (re.fullmatch(r"(?:yes|yeah|yep|yup|sure|okay|ok|absolutely|of course|go ahead|please do)(?:[, ]+(?:please|thanks|thank you|go ahead))*", first.strip())
+                    and re.search(r"\b(?:can't|cannot) (?:finish|complete|access|get into) (?:this|it|verification|my email|the email|the link)\b", reason)
+                    and re.search(r"\b(?:need|want|would like) (?:someone (?:at|from|on) (?:the salon|staff|the team)|a (?:person|human|staff member)|staff)(?: to help)?\b", reason)
+                    and not re.search(r"\b(?:wait|hold off|maybe|not sure|instead|if|unless|don't|never|no)\b", reason)):
+                return True
         for clause in re.split(r"[.!?;]+|,\s+(?=(?:so\s+)?(?:yeah|yes|ok|okay)[, ]+please\s+(?:connect|transfer)\s+me)", reply):
             # Ignore uncertainty about whether staff can help when the actual
             # request to connect is a separate, explicit clause. Do not accept
