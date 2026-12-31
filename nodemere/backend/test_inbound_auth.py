@@ -90,6 +90,20 @@ class InboundVerificationTests(unittest.TestCase):
         self.assertEqual(self.start()["status"],"pending")
         self.api.send_secure_link_email.assert_called_once()
         self.assertEqual(len(self.db.data["requests"]),1)
+    def test_natural_consent_from_actual_simulated_turns(self):
+        for reply in (
+            "Yeah, that's fine. I can still get into my old email, so go ahead and send it.",
+            "Yeah, sure, that works. Go ahead and send it.",
+            "Uh, ok, sure. Go ahead and send it.",
+        ):
+            body=self.consent(); history=json.loads(body["conversation_history"])
+            history["entries"][-1]["message"]=reply; body["conversation_history"]=json.dumps(history)
+            self.assertTrue(auth._consented(body),reply)
+        for reply in ("No thanks", "Yes, but send it to my new email", "I didn't say go ahead", "My friend said go ahead"):
+            body=self.consent(); history=json.loads(body["conversation_history"])
+            history["entries"][-1]["message"]=reply; body["conversation_history"]=json.dumps(history)
+            self.assertFalse(auth._consented(body),reply)
+
     def test_verified_scope_and_own_lookup(self):
         self.verify()
         result,_=self.gate("lookup-customer",{"phone":self.person["phone"]})

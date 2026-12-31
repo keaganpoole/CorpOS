@@ -178,12 +178,15 @@ def _consented(payload):
         question, reply = turns[-2][1], turns[-1][1]
         if not ("verification link" in question and "email" in question and "?" in question):
             return False
-        # The provider supplies the actual conversation history, not an
-        # LLM-generated account of consent. Fail closed on equivocal answers.
-        return re.fullmatch(
-            r"(?:yes|yeah|yep|yup|sure|okay|ok|absolutely|of course|please do|go ahead|send it|you can|i can|sure thing|that would be great|that'd be great|that’s fine|that's fine)"
-            r"(?:[, .!]+(?:please|thanks|thank you|go ahead|send it|that's fine|that's okay|i can|you can|that works|i have access|that would be great|that's great))*[.! ]*",
-            reply) is not None
+        # Accept natural explicit agreement, but never a request to redirect
+        # or an ambiguous/negative reply. Ask again rather than assume consent.
+        reply = reply.replace("\u2019", "'")
+        reply = re.sub(r"^(?:(?:uh+|um+|hmm+|well)[, .!]+)+", "", reply)
+        if re.search(r"\b(?:no|not|never|don\'t|can\'t|cannot|won\'t|didn\'t|shouldn\'t|but|instead|borrowed|friend|someone else|different email|new email|other email)\b", reply):
+            return False
+        positive = re.match(r"^(?:yes|yeah|yep|yup|sure|okay|ok|absolutely|of course)\b", reply)
+        explicit = re.search(r"\b(?:please do|go ahead|send it|send the link|you can send|that would be great|that'd be great)\b", reply)
+        return bool(positive or explicit)
     except (ValueError, TypeError, KeyError):
         return False
 
