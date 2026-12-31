@@ -412,22 +412,27 @@ def _separate_consent_turn(claims, channel, payload):
     message. The model still judges the meaning of that reply. No dialogue,
     keypad values, or raw history are retained or logged here.
     """
+    def withheld(reason):
+        # A category only, never transcript content or arguments. This helps
+        # distinguish an integration shape mismatch from absent caller turns.
+        logging.info("Inbound verification consent withheld: %s", reason)
+        return False
+
     history = payload.get("provider_turn_history")
     try:
-        if not isinstance(history, str):
-            return False
-        history = json.loads(history)
+        if isinstance(history, str):
+            history = json.loads(history)
         if not isinstance(history, dict) or history.get("x-elevenlabs-history") is not True:
-            return False
+            return withheld("provider_history_missing")
         entries = history.get("entries")
         if not isinstance(entries, list):
-            return False
+            return withheld("provider_entries_missing")
         offered = asked = replied = False
         for entry in entries:
             if not isinstance(entry, dict):
                 continue
             role = entry.get("role")
-            if role == "tool":
+            if role in {"tool", "agent"} and "tool_results" in entry:
                 results = entry.get("tool_results")
                 if not isinstance(results, list):
                     continue
@@ -442,7 +447,10 @@ def _separate_consent_turn(claims, channel, payload):
                     if isinstance(value, dict) and value.get("consent_stage") == "awaiting_caller_reply":
                         # A more recent offer (including a changed channel)
                         # supersedes all earlier permission opportunities.
-                        offered = (value.get("status") == "consent_required"
+                        # The provider may remove fields assigned to dynamic
+                        # variables from its visible tool result (here status).
+                        # The dedicated marker and call-bound offer are intact.
+                        offered = (value.get("status", "consent_required") == "consent_required"
                                    and value.get("channel") == channel
                                    and bool(claims)
                                    and value.get("offer_id") == _id(claims, channel))
@@ -452,9 +460,15 @@ def _separate_consent_turn(claims, channel, payload):
                     asked = True
                 elif role == "user" and asked:
                     replied = True
-        return offered and asked and replied
+        if not offered:
+            return withheld("no_matching_offer_result")
+        if not asked:
+            return withheld("no_agent_turn_after_offer")
+        if not replied:
+            return withheld("no_caller_turn_after_offer")
+        return True
     except (TypeError, ValueError, KeyError, AttributeError):
-        return False
+        return withheld("invalid_provider_history")
 
 
 def start(api, claims, payload):

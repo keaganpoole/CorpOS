@@ -124,6 +124,18 @@ class InboundSMSVerificationTests(unittest.TestCase):
         self.assertEqual(auth.start(self.api,self.claims,self.t.consent("sms",reply="Mhm, go for it."))["status"],"pending")
         self.api.requests.post.assert_called_once()
 
+    def test_provider_dynamic_assignment_can_remove_status_from_offer_result(self):
+        # The live ElevenLabs tool response removes its assigned status field;
+        # the tool-owned stage marker, channel and call-bound offer remain.
+        payload=self.t.consent("sms")
+        history=json.loads(payload["provider_turn_history"])
+        result=history["entries"][1]["tool_results"][0]
+        offer=json.loads(result["result_value"])
+        offer.pop("status")
+        result["result_value"]=json.dumps(offer)
+        self.assertEqual(auth.start(self.api,self.claims,{**payload,"provider_turn_history":json.dumps(history)})["status"],"pending")
+        self.api.requests.post.assert_called_once()
+
     def test_email_requires_separate_offer_then_reply_and_no_send_on_old_schema(self):
         for old in ({"confirmed":True},{"confirmed":True,"channel":"email"},{"phase":"send","confirmed":True,"channel":"email"}):
             self.assertEqual(auth.start(self.api,self.claims,old)["status"],"consent_required")
