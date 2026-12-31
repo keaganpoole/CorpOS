@@ -114,6 +114,11 @@ class InboundPaymentTests(unittest.TestCase):
             "Yeah, go ahead and send it. I'll deal with it after we hang up, though.",
             "Yes, please send the payment link. I'll pay it tonight when I get home.",
             "Ok, yes, please send the payment link to my email on file.",
+            "Yes, I already said yes. Please just request it now, and tell me if the request was received.",
+            "Yeah, that works. Send it to the one on file.",
+            "Yeah, go ahead and request it. I just need the existing one for that missed payment.",
+            "Yeah, please send it. I just want the one from the reminder email.",
+            "Yes, please send it to that email. I'm good with that.",
         ):
             with self.subTest(reply=text):
                 before=self.mail.call_count
@@ -139,6 +144,24 @@ class InboundPaymentTests(unittest.TestCase):
         self.assertEqual(self.mail.call_count,before)
         self.send(history=self.history[:1]+[{"role":"agent","message":"A payment link would go to the email on file. Can I ask what your email is?"},{"role":"user","message":"Yes"}])
         self.assertEqual(self.mail.call_count,before)
+
+    def test_same_link_confirmation_after_process_question(self):
+        history=self.history[:1]+[
+            {"role":"agent","message":"Would you like me to send a secure payment link to the email already on file?"},
+            {"role":"user","message":"Yeah, please send it. Then I just click it and pay, right?"},
+            {"role":"agent","message":"Yes, you can complete payment through the secure link. Would you like me to send it to the email already on file?"},
+            {"role":"user","message":"Yes, please send it to that email. I'm good with that."},
+        ]
+        self.send(history=history)
+        self.mail.assert_called_once()
+        for earlier in (
+            "Send it to a new email instead?",
+            "Can you send it to another address?",
+            "Can you confirm my address?",
+        ):
+            wrong=history[:2]+[{"role":"user","message":earlier}]+history[3:]
+            self.send(history=wrong)
+        self.mail.assert_called_once()
 
     def test_wrong_payment_state_customer_metadata_url_or_multiple_neutral(self):
         for field,value in (("payment_status","paid"),("status","expired"),("livemode",False),

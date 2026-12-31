@@ -88,6 +88,7 @@ class InboundVerificationTests(unittest.TestCase):
             "Hmm, ok. Yeah, can you connect me with staff then? Maybe they can help.",
             "Yeah, I'd rather not do the email thing. Okay, connect me to someone then.",
             "Ok, fine. If staff have to handle it, then yeah, please connect me.",
+            "Hmm, ok. I don't want it sent to the old email, so yeah, please connect me with staff.",
         ):
             with self.subTest(answer=answer):
                 self.assertIsNone(self.gate("transfer-call",body(offer,("user",answer)))[0])

@@ -424,7 +424,7 @@ def _transfer_consented(payload):
         if re.search(refused_transfer, reply) or re.search(withdrawn_transfer, reply):
             return False
         prior_offer = len(turns) >= 2 and turns[-2][0] == "agent" and re.search(r"\b(?:connect(?:ing)?|transfer(?:ring)?|put) you\b",turns[-2][1])
-        for clause in re.split(r"[.!?;]+", reply):
+        for clause in re.split(r"[.!?;]+|,\s+(?=(?:so\s+)?(?:yeah|yes|ok|okay)[, ]+please\s+(?:connect|transfer)\s+me)", reply):
             # Ignore uncertainty about whether staff can help when the actual
             # request to connect is a separate, explicit clause. Do not accept
             # if the transfer request itself is hesitant, negated or conditional.

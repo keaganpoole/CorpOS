@@ -91,24 +91,44 @@ def _confirmed(payload):
     question, reply = turns[-2][1], turns[-1][1]
     # Match the actual final consent question, not an earlier explanation
     # followed by an unrelated question. Accept only an email on file.
-    q = re.split(r"(?<=[.!])\s+(?=[a-z])", question.replace("’", "'"))[-1]
+    def final_question(text):
+        return re.split(r"(?<=[.!])\s+(?=[a-z])", text.replace("’", "'"))[-1]
+
+    def asks_for_link(text, *, allow_pronoun=False):
+        q = final_question(text)
+        return bool("?" in q and "email" in q and "on file" in q
+                    and ("payment link" in q or (allow_pronoun and re.search(r"\b(?:send|request) it\b", q)))
+                    and re.search(r"\b(?:would you like me to|do you want me to|can i|may i|shall i|should i|would you like to) (?:send|request)\b", q))
+
+    direct_question = asks_for_link(question)
+    # A caller can ask a brief process question after a complete link offer.
+    # Permit the agent to say "send it" on the very next confirmation only
+    # if that previous offer and intervening question are clearly about the
+    # same payment link, with no destination change.
+    contextual_question = False
+    if not direct_question and len(turns) >= 4 and asks_for_link(question, allow_pronoun=True):
+        r0, q0 = turns[-4]
+        r1, u1 = turns[-3]
+        contextual_question = (r0 == "agent" and r1 == "user" and asks_for_link(q0)
+                               and "?" in u1 and re.search(r"\b(?:click|open|link|pay|payment|complete)\b", u1)
+                               and not re.search(r"\b(?:different|another|new|instead|don't|can't|wait|hold off)\b", u1))
     a = reply.replace("’", "'").strip()
-    if ("?" not in q or "payment link" not in q or "email" not in q
-            or "on file" not in q
-            or not re.search(r"\b(?:would you like me to|do you want me to|can i|may i|shall i|should i|would you like to) (?:send|request)\b", q)
+    # An informational request for the neutral acknowledgement is not an
+    # unresolved condition about sending a link.
+    a = a.replace("tell me if the request was received", "tell me whether the request was received")
+    if (not (direct_question or contextual_question)
             or "?" in a
             or re.search(r"\b(?:no|not|never|don't|can't|cannot|won't|wait|hold off|maybe|if|unless|instead|different|another|but|actually|new)\b", a)):
         return False
-    # Allow ordinary affirmative consent, including a polite explicit
-    # instruction referring to the same verified address, but not arbitrary
-    # trailing text, new instructions, a condition or a follow-up question.
+    # Allow ordinary affirmative consent and limited benign follow-up
+    # statements about timing or the request acknowledgement. Never allow
+    # arbitrary instructions, a different address, or another condition.
     a = re.sub(r"^(?:(?:uh+|um+|well)[,. !]+)+", "", a)
     ack = r"(?:yes|yeah|yep|yup|sure|okay|ok|absolutely|of course|please do|go ahead|send it|that works|that's fine|that'd be great|that would be great)"
-    send = r"(?:go ahead and )?send (?:it|the (?:secure )?payment link)(?: to (?:that email(?: address)?|(?:the|my) email(?: address)? (?:already )?on file))?"
-    # A clear yes may be followed by an ordinary statement that the caller
-    # will complete the payment later. It does not make the send conditional.
+    send = r"(?:go ahead and )?(?:just )?(?:send|request) (?:it|the (?:existing )?(?:secure )?payment link)(?: now)?(?: to (?:that email(?: address)?|the one on file|(?:the|my) email(?: address)? (?:already )?on file))?"
     later = r"(?:i'll|i will) (?:deal with it|take care of it|pay it|check my email|check my inbox|open the link|complete the payment) (?:after we hang up|after this call|later|tonight when i get home|tonight|when i get home)(?:,? though)?"
-    suffix = rf"(?:yes|yeah|yep|yup|sure|okay|ok|please|thank you|thanks|go ahead|that works|that's fine|that'd be great|that would be great|{send}|{later}|let me know when (?:it's sent|it is sent|you've sent it|you send it))"
+    purpose = r"i just (?:need|want) the (?:existing one|existing payment link|one from the reminder email)(?: for (?:that|the) missed payment)?"
+    suffix = rf"(?:yes|yeah|yep|yup|sure|okay|ok|please|thank you|thanks|go ahead|that works|that's fine|that'd be great|that would be great|i already said yes|i'm good with that|{send}|{later}|{purpose}|let me know when (?:it's sent|it is sent|you've sent it|you send it)|(?:and )?tell me whether the request was received)"
     return re.fullmatch(rf"{ack}(?:[, .!;]+{suffix})*[.! ]*", a) is not None
 
 
