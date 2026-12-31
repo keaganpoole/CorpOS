@@ -11,7 +11,7 @@ import {
   PAYMENT_STATUS_OPTIONS,
   CALL_ROUTE_OPTIONS,
 } from './leadSchema';
-import { supabase } from './supabase';
+import { api } from './api';
 import { readTransient, writeTransient } from '../../lib/browserPrivacy';
 import { getCurrentBusinessId, getCustomValue, isCustomFieldKey } from './customFields';
 
@@ -127,47 +127,17 @@ const loadLegacyFieldConfig = () => {
 
 export const loadFieldConfig = () => ({ ...DEFAULT_FIELD_CONFIG });
 
-export const fetchBusinessFieldConfig = async (businessId) => {
-  const resolvedBusinessId = businessId || await getCurrentBusinessId();
-  const { data, error } = await supabase
-    .from('businesses')
-    .select(`id, ${PEOPLE_FIELD_CONFIG_COLUMN}`)
-    .eq('id', resolvedBusinessId)
-    .single();
-
-  if (error) {
-    const message = String(error.message || '');
-    if (message.includes(PEOPLE_FIELD_CONFIG_COLUMN)) {
-      return {
-        businessId: resolvedBusinessId,
-        config: { ...DEFAULT_FIELD_CONFIG },
-        rawConfig: {},
-      };
-    }
-    throw error;
-  }
-
-  return {
-    businessId: data.id,
-    config: { ...DEFAULT_FIELD_CONFIG, ...(data?.[PEOPLE_FIELD_CONFIG_COLUMN] || {}) },
-    rawConfig: data?.[PEOPLE_FIELD_CONFIG_COLUMN] || {},
-  };
+export const fetchBusinessFieldConfig = async (businessId, snapshot = null) => {
+  const result = snapshot || await api.getPeopleColumns();
+  if (businessId != null && String(result.business_id) !== String(businessId)) throw new Error('Business context changed');
+  return { businessId: result.business_id, rawConfig: result.config || {}, config: { ...DEFAULT_FIELD_CONFIG, ...(result.config || {}) } };
 };
 
 export const saveFieldConfig = async (businessId, config) => {
-  const resolvedBusinessId = businessId || await getCurrentBusinessId();
-  const payload = { [PEOPLE_FIELD_CONFIG_COLUMN]: config };
-  const { error } = await supabase
-    .from('businesses')
-    .update(payload)
-    .eq('id', resolvedBusinessId);
-
-  if (error) {
-    const message = String(error.message || '');
-    if (message.includes(PEOPLE_FIELD_CONFIG_COLUMN)) return config;
-    throw error;
-  }
-  return config;
+  if (!businessId) throw new Error('Business not ready');
+  const result = await api.changePeopleColumns({ action: 'config', business_id: businessId, config });
+  if (!result.config) throw new Error('Column configuration was not saved');
+  return result.config;
 };
 
 export const migrateLegacyFieldConfig = async (businessId, rawRemoteConfig) => {

@@ -1761,7 +1761,7 @@ const TasklistWidget = ({ tasklistState = null, onOpenIntro = null, onHide = nul
   );
 };
 
-const AccountDropdown = ({ profile, usage, isOpen, onToggle, onClose, onOpenSettings, onUpgrade }) => {
+const AccountDropdown = ({ profile, usage, business, isOpen, onToggle, onClose, onOpenSettings, onUpgrade }) => {
   const menuRef = useRef(null);
   const buttonRef = useRef(null);
   const panelRef = useRef(null);
@@ -1788,7 +1788,8 @@ const AccountDropdown = ({ profile, usage, isOpen, onToggle, onClose, onOpenSett
     .filter(Boolean)
     .map((part) => `${part.slice(0, 1).toUpperCase()}${part.slice(1).toLowerCase()}`)
     .join(' ') || 'Free';
-  const displayPlan = usage?.is_demo ? 'Unlimited demo access' : `${planName} plan`;
+  const displayPlan = /\bplan$/i.test(planName) ? planName : `${planName} Plan`;
+  const businessName = String(business?.name || '').trim() || (business ? 'Business name not set' : 'Business name unavailable');
   const formatMinutes = (value) => {
     const safeValue = Number.isFinite(value) ? value : 0;
     return safeValue >= 100 ? safeValue.toLocaleString(undefined, { maximumFractionDigits: 0 }) : safeValue.toLocaleString(undefined, { maximumFractionDigits: 1 });
@@ -1906,6 +1907,7 @@ const AccountDropdown = ({ profile, usage, isOpen, onToggle, onClose, onOpenSett
           >
             <div className="relative border-b border-white/[0.06] px-4 py-4">
               <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/20 to-transparent" />
+              <div className="mb-4 truncate text-[13px] font-medium leading-tight text-zinc-300" title={businessName}>{businessName}</div>
               <div className="mb-5 flex items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-2">
                   <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-white/[0.08] bg-white/[0.035] text-zinc-300">
@@ -2002,13 +2004,10 @@ const AccountDropdown = ({ profile, usage, isOpen, onToggle, onClose, onOpenSett
             </div>
 
             <div className="border-b border-white/[0.06] bg-white/[0.025] px-4 py-4">
-              <div className="text-[11px] font-medium uppercase leading-none tracking-[0.18em] text-zinc-600">Current plan</div>
-              <div className="mt-4">
-                <div className="min-w-0">
-                  <div className="truncate text-[18px] font-semibold leading-none tracking-tight text-zinc-100">{planName}</div>
-                  <div className="mt-2 truncate text-[12px] font-medium leading-none text-zinc-500">{displayPlan}</div>
-                </div>
-              </div>
+              <div className="truncate text-[15px] font-semibold leading-none tracking-tight text-zinc-100">{displayPlan}</div>
+              {usage?.is_demo && (
+                <div className="mt-2 truncate text-[12px] font-medium leading-none text-zinc-500">Unlimited demo access</div>
+              )}
             </div>
 
             <button
@@ -2342,24 +2341,24 @@ const SonarDashboard = () => {
   }, [userId]);
 
   useEffect(() => {
-    if (!isPhone || !userId) return;
+    setMobileBusiness(null);
+    if (!userId) return;
     let active = true;
     api.getBusinessProfile().then((data) => { if (active) setMobileBusiness(data); }).catch(() => {});
-    return () => { active = false; };
-  }, [isPhone, userId]);
-
-  useEffect(() => {
-    if (!isPhone) return undefined;
     const refreshMobileBusiness = (event) => {
+      if (!active) return;
       if (event.detail?.business) {
         setMobileBusiness(event.detail.business);
         return;
       }
-      api.getBusinessProfile().then((data) => setMobileBusiness(data)).catch(() => {});
+      api.getBusinessProfile().then((data) => { if (active) setMobileBusiness(data); }).catch(() => {});
     };
     window.addEventListener('sonar:business-profile-updated', refreshMobileBusiness);
-    return () => window.removeEventListener('sonar:business-profile-updated', refreshMobileBusiness);
-  }, [isPhone]);
+    return () => {
+      active = false;
+      window.removeEventListener('sonar:business-profile-updated', refreshMobileBusiness);
+    };
+  }, [userId, workforce?.tenant?.business_id]);
 
   useEffect(() => {
     if (!staffBusinessId) return undefined;
@@ -2973,7 +2972,7 @@ const SonarDashboard = () => {
       case 'live-monitoring':
         return <BusinessIntelligenceReport />;
       case 'settings':
-        return <SettingsPage mobileUsage={businessUsage} onMobileUpgrade={() => { if (!restrictDemo()) window.location.href = '/pricing'; }} />;
+        return <SettingsPage key={`${userId}:${workforce?.tenant?.business_id || "pending"}`} mobileUsage={businessUsage} onMobileUpgrade={() => { if (!restrictDemo()) window.location.href = '/pricing'; }} />;
       case 'calendar':
         return <CalendarPage onToolbarMetaChange={setCalendarToolbarMeta} />;
       case 'tasks':
@@ -3081,6 +3080,7 @@ const SonarDashboard = () => {
             <AccountDropdown
               profile={profile}
               usage={businessUsage}
+              business={mobileBusiness}
               isOpen={accountMenuOpen}
               onToggle={() => setAccountMenuOpen((open) => !open)}
               onClose={() => setAccountMenuOpen(false)}

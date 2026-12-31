@@ -50,17 +50,10 @@ export const getCurrentBusinessId = async () => {
   return businessIdRequest;
 };
 
-export const fetchCustomFields = async (businessId) => {
-  const { data, error } = await supabase
-    .from('people_schema')
-    .select('*')
-    .eq('business_id', businessId)
-    .eq('is_active', true)
-    .order('position', { ascending: true })
-    .order('created_at', { ascending: true });
-
-  if (error) throw error;
-
+export const fetchCustomFields = async (businessId, snapshot = null) => {
+  const result = snapshot || await api.getPeopleColumns();
+  if (String(result.business_id) !== String(businessId)) throw new Error('Business context changed');
+  const data = result.fields;
   return (data || []).map((field) => ({
     key: field.field_key,
     label: field.label,
@@ -103,21 +96,11 @@ export const createCustomField = async (type, existingFields = [], businessId) =
     docs: '240px',
   }[type] || '160px';
 
-  const { data, error } = await supabase
-    .from('people_schema')
-    .insert({
-      business_id: businessId,
-      field_key: fieldKey,
-      label,
-      field_type: type,
-      position,
-      is_active: true,
-      config: { tableWidth, description: '', options: [] },
-    })
-    .select()
-    .single();
-
-  if (error) throw error;
+  const { field: data } = await api.changePeopleColumns({
+    action: 'create', business_id: businessId, key: fieldKey,
+    updates: { label, field_type: type, position, config: { tableWidth, description: '', options: [] } },
+  });
+  if (!data || data.field_key !== fieldKey) throw new Error('Column was not saved');
 
   return {
     key: data.field_key,
@@ -142,100 +125,20 @@ export const updateCustomField = async (fieldKey, businessId, updates = {}) => {
   if (updates.config != null) dbUpdates.config = updates.config;
   if (updates.is_active != null) dbUpdates.is_active = updates.is_active;
 
-  const { data, error } = await supabase
-    .from('people_schema')
-    .update(dbUpdates)
-    .eq('business_id', businessId)
-    .eq('field_key', fieldKey)
-    .select()
-    .single();
-
-  if (error) throw error;
+  const { field: data } = await api.changePeopleColumns({ action: 'update', business_id: businessId, key: fieldKey, updates: dbUpdates });
+  if (!data || data.field_key !== fieldKey) throw new Error('Column was not saved');
   return data;
 };
 
-export const updateCustomFieldPositions = async (businessId, orderedFieldKeys = []) => {
-  await Promise.all(
-    orderedFieldKeys.map((fieldKey, index) => updateCustomField(fieldKey, businessId, { position: index }))
-  );
+export const updateCustomFieldPositions = async (businessId, orderedFieldKeys = [], columnOrder = null) => {
+  return api.changePeopleColumns({ action: 'order', business_id: businessId, keys: orderedFieldKeys, column_order: columnOrder });
 };
 
 export const deleteCustomField = async (fieldKey, businessId) => {
   if (!fieldKey || !businessId) throw new Error('fieldKey and businessId are required');
-
-  const { error: schemaError } = await supabase
-    .from('people_schema')
-    .delete()
-    .eq('business_id', businessId)
-    .eq('field_key', fieldKey);
-
-  if (schemaError) throw schemaError;
-
-  const peopleRows = await api.getPeople(500);
-
-  const updates = (peopleRows || [])
-    .filter((row) => row?.custom_fields && Object.prototype.hasOwnProperty.call(row.custom_fields, fieldKey))
-    .map((row) => {
-      const nextCustomFields = { ...(row.custom_fields || {}) };
-      delete nextCustomFields[fieldKey];
-      return api.updatePerson(row.id, { custom_fields: nextCustomFields });
-    });
-
-  if (updates.length) {
-    await Promise.all(updates);
-  }
-};
-
-export const syncCustomFieldOptionValues = async (fieldKey, businessId, previousOptions = [], nextOptions = [], fieldType) => {
-  if (!fieldKey || !businessId) throw new Error('fieldKey and businessId are required');
-  if (!['select', 'multi_select'].includes(fieldType)) return;
-
-  const renameMap = new Map();
-  previousOptions.forEach((previousOption, index) => {
-    const nextOption = nextOptions[index];
-    if (previousOption && nextOption && previousOption !== nextOption) {
-      renameMap.set(previousOption, nextOption);
-    }
-  });
-
-  const allowedOptions = new Set(nextOptions.filter(Boolean));
-
-  const peopleRows = await api.getPeople(500);
-
-  const updates = (peopleRows || []).flatMap((row) => {
-    const currentValue = row?.custom_fields?.[fieldKey];
-    if (currentValue == null) return [];
-
-    let nextValue = currentValue;
-
-    if (fieldType === 'select') {
-      nextValue = renameMap.get(currentValue) || currentValue;
-      if (!allowedOptions.has(nextValue)) nextValue = null;
-    }
-
-    if (fieldType === 'multi_select') {
-      const currentArray = Array.isArray(currentValue) ? currentValue : [];
-      const remapped = currentArray
-        .map((item) => renameMap.get(item) || item)
-        .filter((item) => allowedOptions.has(item));
-      nextValue = remapped.length ? remapped : null;
-    }
-
-    if (JSON.stringify(nextValue) === JSON.stringify(currentValue)) return [];
-
-    const nextCustomFields = { ...(row.custom_fields || {}) };
-    if (nextValue == null || (Array.isArray(nextValue) && nextValue.length === 0)) {
-      delete nextCustomFields[fieldKey];
-    } else {
-      nextCustomFields[fieldKey] = nextValue;
-    }
-
-    return [api.updatePerson(row.id, { custom_fields: nextCustomFields })];
-  });
-
-  if (updates.length) {
-    await Promise.all(updates);
-  }
+  const result = await api.changePeopleColumns({ action: 'delete', business_id: businessId, key: fieldKey });
+  if (!Array.isArray(result.fields) || result.fields.some(field => field.field_key === fieldKey)) throw new Error('Column deletion was not confirmed');
+  return result;
 };
 
 export const getCustomValue = (rowCustomFields, fieldKey) => rowCustomFields?.[fieldKey];

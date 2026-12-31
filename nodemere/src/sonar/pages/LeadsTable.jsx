@@ -22,8 +22,8 @@ import {
   saveFieldConfig, loadColorbarRules, saveColorbarRules, evaluateColorbar,
 } from '../lib/fieldConfig';
 import {
-  CUSTOM_FIELD_TYPES, SPECIAL_FIELD_TYPES, createCustomField, fetchCustomFields, getCurrentBusinessId, getCustomValue,
-  isCustomFieldKey, setCustomFieldValue, updateCustomField, updateCustomFieldPositions, deleteCustomField, syncCustomFieldOptionValues,
+  CUSTOM_FIELD_TYPES, SPECIAL_FIELD_TYPES, createCustomField, fetchCustomFields, getCustomValue,
+  isCustomFieldKey, setCustomFieldValue, updateCustomField, updateCustomFieldPositions, deleteCustomField,
 } from '../lib/customFields';
 import { api } from '../lib/api';
 import FieldSettingsModal from './FieldSettingsModal';
@@ -55,6 +55,7 @@ const FIELD_TYPE_ICONS = {
 
 const LOCKED_SYSTEM_COLUMNS = new Set(['do_not_call']);
 const ZONE_META_KEY = '__zones';
+const COLUMN_ORDER_META_KEY = '__column_order';
 const EMPTY_DEFAULT_ZONES = [];
 const ZONE_SWATCHES = ['var(--brandGradientStart)', '#3b82f6', '#6366f1', '#8b5cf6', '#d946ef', '#f43f5e', '#f97316', '#f59e0b', '#10b981', '#14b8a6'];
 const isZoneEligibleColumn = (col) => Boolean(col?.label) && col.id !== 'select' && col.id !== 'avatar';
@@ -1518,21 +1519,35 @@ const LeadsTable = ({
     let active = true;
     const load = async () => {
       try {
-        const nextBusinessId = await getCurrentBusinessId();
+        let snapshot;
+        try { snapshot = await api.getPeopleColumns(); }
+        catch (err) {
+          if (!active || (err?.status && ![408, 429, 500, 502, 503, 504].includes(err.status))) throw err;
+          snapshot = await api.getPeopleColumns();
+        }
+        if (!snapshot?.business_id || !Array.isArray(snapshot.fields)) throw new Error('People columns did not load');
+        const nextBusinessId = snapshot.business_id;
         const [{ rawConfig }, nextCustomFields] = await Promise.all([
-          fetchBusinessFieldConfig(nextBusinessId),
-          fetchCustomFields(nextBusinessId),
+          fetchBusinessFieldConfig(nextBusinessId, snapshot),
+          fetchCustomFields(nextBusinessId, snapshot),
         ]);
-        const nextFieldConfig = await migrateLegacyFieldConfig(nextBusinessId, rawConfig);
+        let nextFieldConfig;
+        try { nextFieldConfig = await migrateLegacyFieldConfig(nextBusinessId, rawConfig); }
+        catch (err) {
+          nextFieldConfig = { ...DEFAULT_FIELD_CONFIG, ...rawConfig };
+          if (active) toast.error('Saved columns loaded, but previous display preferences could not be migrated.');
+        }
         if (demoDefaultZones.length && !Object.prototype.hasOwnProperty.call(rawConfig || {}, ZONE_META_KEY)) {
           nextFieldConfig[ZONE_META_KEY] = demoDefaultZones;
         }
         if (!active) return;
         setBusinessId(nextBusinessId);
+        if (Array.isArray(nextFieldConfig[COLUMN_ORDER_META_KEY])) columnOrderRef.current = nextFieldConfig[COLUMN_ORDER_META_KEY];
         setFieldConfig(nextFieldConfig);
         setCustomFields(nextCustomFields);
       } catch (err) {
-        console.error("LeadsTable.jsx:event_1217");
+        if (active) toast.error('People columns could not be loaded. Refresh to retry. Saved columns are unchanged.');
+        console.warn('People column load failed', { status: err?.status || null, name: err?.name || null });
       }
     };
     load();
@@ -1616,69 +1631,61 @@ const LeadsTable = ({
   }, [columns, measureHeaderMetrics]);
 
   const persistFieldConfig = async (next) => {
-    setFieldConfig(next);
-    if (demoMode || !businessId) return;
     try {
-      await saveFieldConfig(businessId, next);
+      if (!demoMode) await saveFieldConfig(businessId, next);
+      setFieldConfig(next);
+      return true;
     } catch (err) {
-      console.error("LeadsTable.jsx:event_1301");
+      toast.error('Column configuration could not be saved. Please retry.');
+      return false;
     }
   };
 
-  const handleFieldSave = (key, config) => {
+  const handleFieldSave = async (key, config) => {
     const next = { ...fieldConfig, [key]: { ...fieldConfig[key], ...config } };
-    persistFieldConfig(next);
-    if (isCustomFieldKey(key)) {
-      const nextFields = customFields.map((field) => (
-        field.key === key ? { ...field, label: config.name || field.label, description: config.description ?? field.description ?? '', options: config.options ?? field.options ?? [] } : field
-      ));
-      setCustomFields(nextFields);
-      setColumns((prev) => prev.map((col) => (
-        col.id === key ? { ...col, label: config.name || col.label } : col
-      )));
-      if (!demoMode && businessId) {
+    try {
+      if (isCustomFieldKey(key)) {
         const fieldMeta = customFields.find((field) => field.key === key);
-        const previousOptions = Array.isArray(fieldMeta?.options) ? fieldMeta.options : [];
-        const nextOptions = Array.isArray(config.options) ? config.options : previousOptions;
-        updateCustomField(key, businessId, {
+        if (!demoMode) await updateCustomField(key, businessId, {
           label: config.name || key,
-          config: {
-            ...(fieldMeta?.config || {}),
-            tableWidth: fieldMeta?.tableWidth,
-            description: config.description ?? fieldMeta?.description ?? '',
-            options: config.options ?? fieldMeta?.options ?? [],
-          },
-        }).then(() => syncCustomFieldOptionValues(key, businessId, previousOptions, nextOptions, fieldMeta?.type))
-        .catch((err) => {
-          console.error("LeadsTable.jsx:event_1330");
+          config: { ...(fieldMeta?.config || {}), tableWidth: fieldMeta?.tableWidth,
+            description: config.description ?? fieldMeta?.description ?? '', options: config.options ?? fieldMeta?.options ?? [] },
         });
+        setCustomFields(fields => fields.map(field => field.key === key ? { ...field, label: config.name || field.label,
+          description: config.description ?? field.description ?? '', options: config.options ?? field.options ?? [] } : field));
       }
+      if (!await persistFieldConfig(next)) return false;
+      setSettingsField(null);
+      return true;
+    } catch (err) {
+      toast.error('Column could not be saved. Please retry.');
+      return false;
     }
-    setSettingsField(null);
   };
 
-  const handleFieldHide = (key) => {
-    if (LOCKED_SYSTEM_COLUMNS.has(key)) return;
-    const next = {
-      ...fieldConfig,
-      [key]: { ...fieldConfig[key], hidden: true },
-    };
-    if (isCustomFieldKey(key)) {
-      const { [key]: _, ...remainingFieldConfig } = next;
-      persistFieldConfig(remainingFieldConfig);
-      setColumns((prev) => prev.filter((col) => col.id !== key));
-      setCustomFields((prev) => prev.filter((field) => field.key !== key));
-      if (!demoMode && businessId) {
-        deleteCustomField(key, businessId).catch((err) => {
-          console.error("LeadsTable.jsx:event_1349");
-        });
+  const handleFieldHide = async (key) => {
+    if (LOCKED_SYSTEM_COLUMNS.has(key)) return false;
+    const next = { ...fieldConfig, [key]: { ...fieldConfig[key], hidden: true } };
+    try {
+      if (isCustomFieldKey(key)) {
+        const { [key]: _, ...remainingFieldConfig } = next;
+        if (!demoMode) {
+          const result = await deleteCustomField(key, businessId);
+          setFieldConfig({ ...DEFAULT_FIELD_CONFIG, ...(result.config || {}) });
+        } else setFieldConfig(remainingFieldConfig);
+        columnOrderRef.current = columnOrderRef.current.filter(id => id !== key);
+        setColumns(prev => prev.filter(col => col.id !== key));
+        setCustomFields(prev => prev.filter(field => field.key !== key));
+      } else {
+        if (!await persistFieldConfig(next)) return false;
+        setColumns(prev => prev.filter(col => col.id !== key));
       }
-    } else {
-      persistFieldConfig(next);
-      setColumns((prev) => prev.filter((col) => col.id !== key));
+      setSettingsField(null);
+      return true;
+    } catch (err) {
+      toast.error('Column could not be deleted. Please retry.');
+      return false;
     }
-
-    setSettingsField(null);
   };
   const handleColorbarRulesChange = (rules) => {
     const nextRules = sanitizeColorbarRuleList(rules);
@@ -1688,7 +1695,8 @@ const LeadsTable = ({
   const autoSave = useCallback((leadId, field, value) => onUpdateLead(leadId, { [field]: value }), [onUpdateLead]);
 
   const handleCreateColumn = async (type) => {
-    if (!businessId) return;
+    if (!businessId) { toast.error("Business columns are still loading."); return; }
+    try {
     if (type === 'docs' && customFields.some((field) => field.type === 'docs')) return;
     const countForType = customFields.filter((field) => field.type === type).length + 1;
     const tableWidth = {
@@ -1728,16 +1736,9 @@ const LeadsTable = ({
         custom: true,
       },
     ]);
-    setFieldConfig((prev) => {
-      const icon = { boolean: 'shield', text: 'file-text', number: 'activity', date: 'clock', select: 'tag', multi_select: 'layers', docs: 'file-text' }[type] || 'tag';
-      const next = { ...prev, [nextField.key]: { name: nextField.label, icon } };
-      if (!demoMode && businessId) {
-        saveFieldConfig(businessId, next).catch((err) => {
-          console.error("LeadsTable.jsx:event_1412");
-        });
-      }
-      return next;
-    });
+    const icon = { boolean: 'shield', text: 'file-text', number: 'activity', date: 'clock', select: 'tag', multi_select: 'layers', docs: 'file-text' }[type] || 'tag';
+    const next = { ...fieldConfig, [nextField.key]: { name: nextField.label, icon } };
+    await persistFieldConfig(next);
     setShowColumnOptions(false);
     if (type !== 'docs') setSettingsField(nextField.key);
     requestAnimationFrame(() => {
@@ -1747,6 +1748,7 @@ const LeadsTable = ({
         scroller.scrollTo({ left: scroller.scrollWidth, behavior: 'smooth' });
       });
     });
+    } catch (err) { toast.error('Column could not be created. Please retry.'); }
   };
 
   const updateColumnOptionsPosition = useCallback(() => {
@@ -1843,39 +1845,35 @@ const LeadsTable = ({
     setDragIndex(null); setDragOverIndex(null);
   };
 
-  const moveVisibleColumn = useCallback((fromIndex, toIndex) => {
+  const moveVisibleColumn = useCallback(async (fromIndex, toIndex) => {
     if (!Number.isInteger(fromIndex) || !Number.isInteger(toIndex) || fromIndex === toIndex) return;
-    setColumns((prev) => {
-      const next = [...prev];
-      const [moved] = next.splice(fromIndex, 1);
-      if (!moved) return prev;
-      next.splice(toIndex, 0, moved);
-      const previousVisibleIds = new Set(prev.map((column) => column.id));
-      let visibleIndex = 0;
-      const reorderedAll = columnOrderRef.current.map((id) => (
-        previousVisibleIds.has(id) ? next[visibleIndex++]?.id ?? id : id
-      ));
-      while (visibleIndex < next.length) reorderedAll.push(next[visibleIndex++].id);
+    const next = [...columns];
+    const [moved] = next.splice(fromIndex, 1);
+    if (!moved) return;
+    next.splice(toIndex, 0, moved);
+    const previousVisibleIds = new Set(columns.map(column => column.id));
+    let visibleIndex = 0;
+    const reorderedAll = columnOrderRef.current.map(id => previousVisibleIds.has(id) ? next[visibleIndex++]?.id ?? id : id);
+    while (visibleIndex < next.length) reorderedAll.push(next[visibleIndex++].id);
+    const nextConfig = { ...fieldConfig, [COLUMN_ORDER_META_KEY]: reorderedAll };
+    try {
+      if (!demoMode) await updateCustomFieldPositions(businessId, reorderedAll.filter(isCustomFieldKey), reorderedAll);
       columnOrderRef.current = reorderedAll;
-      if (!demoMode && businessId) {
-        const orderedCustomKeys = next.filter((col) => col.custom).map((col) => col.id);
-        updateCustomFieldPositions(businessId, orderedCustomKeys).catch((err) => {
-          console.error("LeadsTable.jsx:event_1532");
-        });
-        setCustomFields((fields) => fields.map((field) => ({
-          ...field,
-          position: orderedCustomKeys.indexOf(field.key),
-        })));
-      }
-      return next;
-    });
-  }, [businessId, demoMode]);
+      setFieldConfig(nextConfig);
+      setColumns(next);
+    } catch (err) { toast.error('Column order could not be saved. Please retry.'); }
+  }, [businessId, demoMode, columns, fieldConfig]);
 
-  const resetColumnOrder = useCallback(() => {
+  const resetColumnOrder = useCallback(async () => {
     const allColumns = buildColumns(customFields, {});
-    columnOrderRef.current = allColumns.map((column) => column.id);
-    setColumns(buildColumns(customFields, fieldConfig));
-  }, [customFields, fieldConfig]);
+    const order = allColumns.map(column => column.id);
+    try {
+      if (!demoMode) await updateCustomFieldPositions(businessId, order.filter(isCustomFieldKey), order);
+      columnOrderRef.current = order;
+      setFieldConfig(prev => ({ ...prev, [COLUMN_ORDER_META_KEY]: order }));
+      setColumns(buildColumns(customFields, fieldConfig));
+    } catch (err) { toast.error('Column order could not be saved. Please retry.'); }
+  }, [businessId, demoMode, customFields, fieldConfig]);
 
   const setColumnHidden = useCallback((key, hidden) => {
     if (LOCKED_SYSTEM_COLUMNS.has(key)) return;

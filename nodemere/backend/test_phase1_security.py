@@ -349,6 +349,20 @@ class TenantSecurityTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(main.list_sonar_appointments(current_user=USER), [])
         self.assertEqual(self.db.calls, [])
 
+    async def test_services_use_verified_tenant_when_profile_hydration_unavailable(self):
+        with tenant_scope(Tenant(OWNER, 1, OWNER, aal='aal2')), patch.object(main, "load_business_by_user_id", return_value=None) as profile:
+            self.assertEqual([r["business_id"] for r in await main.list_sonar_services(USER)], [1])
+            profile.assert_not_called()
+            with self.assertRaises(HTTPException) as error:
+                await main.list_sonar_services(SimpleNamespace(id=OTHER))
+            self.assertEqual(error.exception.status_code, 403)
+
+    async def test_service_catalog_failure_is_not_empty_success(self):
+        with tenant_scope(Tenant(OWNER, 1, OWNER, aal='aal2')), patch.object(self.db, 'table', side_effect=RuntimeError('temporary')):
+            with self.assertRaises(HTTPException) as error:
+                await main.list_sonar_services(USER)
+            self.assertEqual(error.exception.status_code, 503)
+
     async def test_missing_business_cannot_write_or_trigger(self):
         with patch.object(main, "load_business_by_user_id", return_value=None):
             for call in (

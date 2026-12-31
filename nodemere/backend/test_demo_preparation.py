@@ -155,7 +155,7 @@ def test_fiction_requires_permission_and_remains_separate():
         dict(area="about", field="experience", value="Family business")]))
     assert len(catalog["staff"]) == 3 and len(catalog["offerings"]) == 9
     assert "cancellation policy" in catalog["fictional_fields"]
-    assert [r["origins"] for r in catalog["evidence"] if r["area"] == "about"] == [["fictional"], ["user-provided"]]
+    assert [r["origins"] for r in catalog["evidence"] if r["area"] == "about" and not r.get("origin_area")] == [["fictional"], ["user-provided"]]
     assert "Since 1930" in catalog["profile"]["about_us"]
     subsequent = build_catalog(r, Review(allow_fiction=True, answers=[dict(
         area="policies", field="cancellation", confirmed=True, value=catalog["profile"]["policies"] + " Thank you.")]),

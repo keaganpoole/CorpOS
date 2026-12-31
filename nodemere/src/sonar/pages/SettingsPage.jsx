@@ -2143,9 +2143,11 @@ const SettingsServiceModal = ({ initialService, industry, onClose, onSave }) => 
 };
 
 // ─── Services Manager ──────────────────────────────────────────────────────
-const ServicesManager = ({ businessId, ensureBusinessRecord, onBusinessLinked, industry }) => {
+const ServicesManager = ({ businessId, ensureBusinessRecord, onBusinessLinked, industry, enabled = true, canWrite = true }) => {
   const [services, setServices] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [editingId, setEditingId] = useState(null);
   const [addForm, setAddForm] = useState(null);
   const [importModalOpen, setImportModalOpen] = useState(false);
@@ -2153,34 +2155,31 @@ const ServicesManager = ({ businessId, ensureBusinessRecord, onBusinessLinked, i
   const [importError, setImportError] = useState('');
   const [importing, setImporting] = useState(false);
 
-  // Load from Supabase on mount
+  // Catalog reads never save a business profile. Wait for its verified ID.
   useEffect(() => {
-    loadServices();
-  }, []);
-
-  const loadServices = async () => {
+    if (!enabled || !businessId) return;
+    let cancelled = false;
     setLoading(true);
-    try {
-      let resolvedBusinessId = businessId;
-      if (!resolvedBusinessId) {
-        const business = await ensureBusinessRecord({ createIfMissing: false });
-        resolvedBusinessId = business?.id || null;
-        if (business?.id) onBusinessLinked?.(business.id);
+    setLoadError(false);
+    const load = async () => {
+      try {
+        let data;
+        try { data = await api.getServicesForSettings(); }
+        catch (err) {
+          if (cancelled || (err?.status && ![408, 429, 500, 502, 503, 504].includes(err.status))) throw err;
+          data = await api.getServicesForSettings();
+        }
+        if (!Array.isArray(data)) throw new Error('Invalid service list');
+        if (!cancelled) setServices(data);
+      } catch (err) {
+        if (!cancelled) setLoadError(true);
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-
-      if (!resolvedBusinessId) {
-        setServices([]);
-        return;
-      }
-
-      const data = await api.getServices();
-      setServices(data || []);
-    } catch (err) {
-      console.error("SettingsPage.jsx:event_1822");
-    } finally {
-      setLoading(false);
-    }
-  };
+    };
+    void load();
+    return () => { cancelled = true; };
+  }, [businessId, enabled, retry]);
 
   const addService = async (svc) => {
     try {
@@ -2310,14 +2309,14 @@ const ServicesManager = ({ businessId, ensureBusinessRecord, onBusinessLinked, i
       {/* Header */}
       <div className="flex items-center justify-between gap-4 px-5 py-4 border-b border-white/[0.03]">
         <p className="text-[12px] font-medium text-zinc-600">
-          {services.length} service{services.length === 1 ? '' : 's'} configured
+          {loading ? 'Loading services' : loadError && services.length === 0 ? 'Services unavailable' : `${services.length} service${services.length === 1 ? '' : 's'} configured`}
         </p>
         <div className="flex items-center gap-4">
-          <button type="button" onClick={() => { setImportError(''); setImportText(''); setImportModalOpen(true); }} className="flex h-10 items-center justify-center gap-1.5 px-2 text-[11px] font-bold text-zinc-500 transition hover:text-white">
+          <button type="button" disabled={!canWrite || loading} onClick={() => { setImportError(''); setImportText(''); setImportModalOpen(true); }} className="flex h-10 items-center justify-center gap-1.5 px-2 text-[11px] font-bold text-zinc-500 transition hover:text-white">
             <Upload className="h-3.5 w-3.5" />
             <span>Import</span>
           </button>
-          <button type="button" onClick={() => setAddForm({ name: '', description: '', price_type: 'fixed', price_min: '', price_max: '', unit: 'session', category: 'General', is_active: true })}
+          <button type="button" disabled={!canWrite || loading} onClick={() => setAddForm({ name: '', description: '', price_type: 'fixed', price_min: '', price_max: '', unit: 'session', category: 'General', is_active: true })}
             className="flex h-10 items-center justify-center rounded-full bg-white px-6 text-sm font-bold text-black transition hover:bg-zinc-200">
             <span>Create service</span>
           </button>
@@ -2344,11 +2343,12 @@ const ServicesManager = ({ businessId, ensureBusinessRecord, onBusinessLinked, i
 
       {/* Service list */}
       <div className="p-5 space-y-6">
+        {loadError && <div role="alert" className="flex items-center justify-between gap-3 text-xs text-amber-300"><span>Could not load services. Existing records have not been changed.</span><button type="button" className="settings-neutral-button rounded-xl px-3 py-2 text-white" onClick={() => setRetry(n => n + 1)}>Retry</button></div>}
         {loading ? (
           <div className="flex items-center justify-center py-12">
             <span className="text-[10px] text-zinc-700 uppercase tracking-[0.3em] animate-pulse">Loading services</span>
           </div>
-        ) : services.length === 0 ? (
+        ) : loadError && services.length === 0 ? null : services.length === 0 ? (
           <div className="flex min-h-[160px] flex-col items-center justify-center rounded-[24px] border border-dashed border-white/[0.08] bg-black/20 p-7 text-center">
             <h3 className="text-lg font-semibold tracking-[-0.03em] text-white">Add your first service</h3>
             <p className="mt-2 max-w-md text-sm leading-6 text-zinc-600">Add the services your business offers and the details your receptionist should know. You can always add or update services later.</p>
@@ -2362,15 +2362,15 @@ const ServicesManager = ({ businessId, ensureBusinessRecord, onBusinessLinked, i
             </div>
             <div className="custom-scrollbar max-h-[360px] divide-y divide-white/[0.035] overflow-y-auto">
               {services.map((service) => (
-                <div key={service.id} className="settings-service-row grid cursor-pointer grid-cols-[minmax(0,1fr)_130px_72px] items-center gap-5 px-5 py-2.5 transition hover:bg-white/[0.018] max-sm:grid-cols-[minmax(0,1fr)_64px] max-sm:gap-3" onClick={() => setAddForm(service)}>
+                <div key={service.id} className="settings-service-row grid cursor-pointer grid-cols-[minmax(0,1fr)_130px_72px] items-center gap-5 px-5 py-2.5 transition hover:bg-white/[0.018] max-sm:grid-cols-[minmax(0,1fr)_64px] max-sm:gap-3" onClick={() => canWrite && setAddForm(service)}>
                   <div className="flex min-w-0 items-center gap-3 leading-none">
                     <span className="flex shrink-0 items-center truncate text-sm font-medium leading-none text-zinc-100">{service.name || 'Untitled service'}</span>
                     {service.description ? <span className="flex min-w-0 items-center truncate text-[11px] leading-none text-zinc-700">{service.description}</span> : null}
                   </div>
                   <div className="truncate text-xs text-zinc-500 max-sm:hidden">{formatOnboardingServicePrice(service)}</div>
                   <div className="flex items-center justify-end gap-1">
-                    <button type="button" onClick={(event) => { event.stopPropagation(); setAddForm(service); }} className="flex h-8 w-8 items-center justify-center rounded-md text-zinc-700 transition hover:text-zinc-300" aria-label="Edit service"><Pencil className="h-3.5 w-3.5" /></button>
-                    <button type="button" onClick={(event) => { event.stopPropagation(); deleteService(service.id); }} className="flex h-8 w-8 items-center justify-center rounded-md text-zinc-800 transition hover:text-rose-400" aria-label="Remove service"><Trash2 className="h-3.5 w-3.5" /></button>
+                    <button type="button" onClick={(event) => { event.stopPropagation(); setAddForm(service); }} className="flex h-8 w-8 items-center justify-center rounded-md text-zinc-700 transition hover:text-zinc-300" disabled={!canWrite} aria-label="Edit service"><Pencil className="h-3.5 w-3.5" /></button>
+                    <button type="button" onClick={(event) => { event.stopPropagation(); deleteService(service.id); }} className="flex h-8 w-8 items-center justify-center rounded-md text-zinc-800 transition hover:text-rose-400" disabled={!canWrite} aria-label="Remove service"><Trash2 className="h-3.5 w-3.5" /></button>
                   </div>
                 </div>
               ))}
@@ -3778,7 +3778,7 @@ const DemoContactSettings = ({ generation }) => {
       const result = await api.getDemoOutboundDestination();
       if (!result?.enabled || result.generation !== generation) {
         setDetails(null);
-        setError('Contact details are available to the rep who prepared this demo.');
+        setError('Contact details are available to the authorized demo owner or preparing rep.');
         return;
       }
       setDetails(result);
@@ -3906,8 +3906,8 @@ const DemoContactSettings = ({ generation }) => {
                 Random
               </button>
             </div>
-            {randomized ? <input id={`demo-contact-${field.key}`} readOnly value={field.randomLabel} className={fieldClass} />
-              : <input id={`demo-contact-${field.key}`} type={field.type} name={field.key} disabled={saving}
+            {randomized ? <input key={`${field.key}-random`} id={`demo-contact-${field.key}`} readOnly value={field.randomLabel} className={fieldClass} />
+              : <input key={`${field.key}-manual`} id={`demo-contact-${field.key}`} type={field.type} name={field.key} disabled={saving}
                 inputMode={field.type === 'tel' ? 'tel' : undefined}
                 onChange={field.type === 'tel' ? maskDemoPhone : undefined}
                 required={field.required || (details.random_fields || []).includes(field.key)} placeholder={field.placeholder}
@@ -3924,6 +3924,17 @@ const DemoContactSettings = ({ generation }) => {
     </form>
   );
 };
+
+const snapshotSettings = (value) => JSON.stringify({ ...value, id: undefined, _business_id: undefined });
+const businessSettingsPayload = (value) => ({
+  name: value.business_name || '',
+  industry: { ...(value.industry_details || {}), industry: value.industry || null },
+  phone: value.business_phone || '', email: value.business_email || '', avatar: value.business_avatar || '',
+  address: value.business_street || '', city: value.business_city || '', state: value.business_state || '', zip: value.business_zip || '',
+  business_hours: JSON.stringify(isStructuredBusinessHours(value.business_hours) ? value.business_hours : createStructuredBusinessHours(value.business_hours)),
+  business_timezone: value.business_timezone || 'America/New_York',
+  about_us: value.knowledge_base?.about || '', policies: value.knowledge_base?.policies || '', faq: value.knowledge_base?.faq || '',
+});
 
 const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
   const { session: authSession, profile, refreshProfile, workforce } = useAuth();
@@ -3945,9 +3956,17 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
   useEffect(() => { if (isPhone) mobileSectionRef.current?.scrollTo({ top: 0 }); }, [activeSection, isPhone]);
   const [savedSnapshot, setSavedSnapshot] = useState(null);
   const [pendingMobileNavigation, setPendingMobileNavigation] = useState(null);
-  const settingsSnapshot = JSON.stringify({ ...settings, id: undefined, _business_id: undefined });
-  const mobileDirty = isPhone && savedSnapshot !== null && settingsSnapshot !== savedSnapshot;
-  useEffect(() => { if (!loading && savedSnapshot === null) setSavedSnapshot(settingsSnapshot); }, [loading, savedSnapshot, settingsSnapshot]);
+  const settingsSnapshot = snapshotSettings(settings);
+  const loaded = savedSnapshot !== null;
+  const dirty = loaded && settingsSnapshot !== savedSnapshot;
+  const mobileDirty = isPhone && dirty;
+  const latestSettingsRef = useRef({ settingsSnapshot, savedSnapshot, saving });
+  latestSettingsRef.current = { settingsSnapshot, savedSnapshot, saving };
+  const profileRef = useRef(null);
+  const loadRequestRef = useRef(null);
+  const loadVersionRef = useRef(0);
+  const tenantId = workforce?.tenant?.business_id;
+  const settingsOwnerId = workforce?.tenant?.owner_id;
   useEffect(() => {
     const select = (event) => {
       const section = event?.detail || sessionStorage.getItem('sonar-settings-section');
@@ -3972,112 +3991,59 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
   const outboundLateHoursAccepted = hasAcceptedOutboundLateHoursTerms(profile);
 
   useEffect(() => {
-    loadSettings();
-  }, []);
-
-  useEffect(() => {
+    if (!tenantId || !settingsOwnerId || !authSession?.user?.id) return;
+    if (!['OWNER', 'MANAGER'].includes(workforce?.tenant?.role)) { setLoading(false); return; }
+    void loadSettings();
     const refreshImportedSettings = () => {
-      if (savedSnapshot !== null && savedSnapshot === settingsSnapshot) loadSettings();
+      const latest = latestSettingsRef.current;
+      if (latest.savedSnapshot !== null && latest.savedSnapshot === latest.settingsSnapshot && !latest.saving) void loadSettings();
     };
     window.addEventListener('nodemere:demo-imported', refreshImportedSettings);
-    return () => window.removeEventListener('nodemere:demo-imported', refreshImportedSettings);
-  }, [savedSnapshot, settingsSnapshot]);
+    return () => {
+      window.removeEventListener('nodemere:demo-imported', refreshImportedSettings);
+      loadVersionRef.current += 1;
+      loadRequestRef.current = null;
+    };
+  }, [tenantId, settingsOwnerId, authSession?.user?.id, workforce?.tenant?.role]);
 
   const syncBusinessId = (businessId) => {
     if (!businessId) return;
     setSettings(prev => ({ ...prev, _business_id: businessId }));
   };
 
-  const ensureBusinessRecord = async ({ createIfMissing = true } = {}) => {
-    const { data: authData, error: authError } = await supabase.auth.getUser();
-    if (authError) throw authError;
-    const userId = authData?.user?.id;
-    if (!userId) throw new Error('User not found');
-
-    const businessPayload = {
-      name: settings.business_name || '',
-      industry: {
-        ...(settings.industry_details || {}),
-        industry: settings.industry || null,
-      },
-      phone: settings.business_phone || '',
-      email: settings.business_email || '',
-      avatar: settings.business_avatar || '',
-      address: settings.business_street || '',
-      city: settings.business_city || '',
-      state: settings.business_state || '',
-      zip: settings.business_zip || '',
-      business_hours: JSON.stringify(
-        isStructuredBusinessHours(settings.business_hours)
-          ? settings.business_hours
-          : createStructuredBusinessHours(settings.business_hours)
-      ),
-      about_us: settings.knowledge_base?.about || '',
-      policies: settings.knowledge_base?.policies || '',
-      faq: settings.knowledge_base?.faq || '',
-      user_id: userId,
-    };
-
-    const normalizedBusinessId =
-      settings._business_id === null || settings._business_id === undefined || settings._business_id === ''
-        ? null
-        : Number(settings._business_id);
-
-    if (normalizedBusinessId !== null && Number.isNaN(normalizedBusinessId)) {
-      throw new Error(`Invalid business id: ${settings._business_id}`);
-    }
-
-    if (normalizedBusinessId !== null) {
-      const data = await api.updateBusinessProfile(businessPayload);
-      syncBusinessId(data?.id ?? normalizedBusinessId);
-      return data || { id: normalizedBusinessId };
-    }
-
-    let existingBusiness = null;
-    try {
-      existingBusiness = await api.getBusinessProfile();
-    } catch (error) {
-      if (!createIfMissing) return null;
-    }
-
-    if (existingBusiness?.id) {
-      const data = await api.updateBusinessProfile(businessPayload);
-      syncBusinessId(data?.id ?? existingBusiness.id);
-      return data || existingBusiness;
-    }
-
-    if (!createIfMissing) return null;
-
-    const data = await api.updateBusinessProfile(businessPayload);
-    syncBusinessId(data?.id ?? null);
-    return data || null;
+  const ensureBusinessRecord = async () => {
+    if (!loaded || !tenantId || String(settings._business_id) !== String(tenantId)) throw new Error('Business settings are not ready.');
+    const payload = businessSettingsPayload(settings);
+    const baseline = businessSettingsPayload(JSON.parse(savedSnapshot));
+    const changes = Object.fromEntries(Object.entries(payload).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(baseline[key])));
+    if (!Object.keys(changes).length) return profileRef.current;
+    const data = await api.updateBusinessProfile(changes);
+    if (!data?.id || String(data.id) !== String(tenantId)) throw new Error('Business settings could not be verified.');
+    profileRef.current = data;
+    syncBusinessId(data.id);
+    return data;
   };
 
   const loadSettings = async () => {
-    setLoading(true);
+    if (!tenantId || !settingsOwnerId || !authSession?.user?.id || loadRequestRef.current) return;
+    const initial = latestSettingsRef.current;
+    if (initial.saving || (initial.savedSnapshot !== null && initial.settingsSnapshot !== initial.savedSnapshot)) return;
+    const request = ++loadVersionRef.current;
+    loadRequestRef.current = request;
+    if (initial.savedSnapshot === null) setLoading(true);
     setLoadError(false);
-    setSavedSnapshot(null);
     try {
-      const { data: authData, error: authError } = await supabase.auth.getUser();
-      if (authError) throw authError;
-      const userId = authData?.user?.id;
-      if (!userId) throw new Error('User not found');
-      const settingsOwnerId = workforce?.tenant?.owner_id || userId;
-
-      // Sensitive business profile fields are server-decrypted after tenant authorization.
-      const bizData = await api.getBusinessProfile();
-      if (!bizData?.id) throw new Error('Business profile did not load');
-
-      // Load app config from account_settings
-      const { data: settingsData, error: settingsErr } = await supabase
-        .from('account_settings')
-        .select('*')
-        .eq('user_id', settingsOwnerId)
-        .limit(1)
-        .maybeSingle();
-
-      if (settingsErr && settingsErr.code !== 'PGRST116') throw settingsErr;
-
+      // A single authenticated read avoids waiting on a second browser-side Supabase request.
+      let result;
+      try { result = await api.getBusinessProfileForSettings(); }
+      catch (err) {
+        if (request !== loadVersionRef.current || (err?.status && ![404, 408, 502, 503, 504].includes(err.status))) throw err;
+        result = await api.getBusinessProfileForSettings();
+      }
+      const { business: bizData, account_settings: settingsData } = result || {};
+      if (!bizData?.id || String(bizData.id) !== String(tenantId)) throw new Error('Business profile did not load');
+      const latest = latestSettingsRef.current;
+      if (request !== loadVersionRef.current || latest.saving || (initial.savedSnapshot !== null && latest.settingsSnapshot !== initial.settingsSnapshot)) return;
       const biz = bizData || {};
       const storedIndustry = typeof biz.industry === 'string' ? biz.industry : biz.industry?.industry || '';
       const config = settingsData ? (() => {
@@ -4085,8 +4051,10 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
         return parsed;
       })() : {};
 
-      setSettings({
+      const nextSettings = {
         ...defaultSettings,
+        // App config must never override the canonical business profile.
+        ...config,
         // Business fields from businesses table
         _business_id: biz.id || null,
         business_name: biz.name || '',
@@ -4108,9 +4076,7 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
           })();
           return isStructuredBusinessHours(parsed) ? parsed : createStructuredBusinessHours(parsed);
         })(),
-        business_timezone: config.business_timezone || 'America/New_York',
-        // App config from account_settings
-        ...config,
+        business_timezone: biz.business_timezone || 'America/New_York',
         preferences: {
           ...defaultSettings.preferences,
           ...(config.preferences || {}),
@@ -4131,26 +4097,30 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
           policies: biz.policies ?? '',
           faq: biz.faq ?? '',
         },
-      });
+      };
+      profileRef.current = biz;
+      setSettings(nextSettings);
+      setSavedSnapshot(snapshotSettings(nextSettings));
     } catch (err) {
-      console.error("SettingsPage.jsx:event_3423");
+      if (request !== loadVersionRef.current) return;
+      console.warn("Settings load failed", { status: err?.status || null, code: err?.code || null });
       setLoadError(true);
     } finally {
-      setLoading(false);
+      if (request === loadVersionRef.current) {
+        loadRequestRef.current = null;
+        setLoading(false);
+      }
     }
   };
 
   const handleSave = async () => {
+    if (!loaded || saving || !tenantId) return;
     setSaving(true);
     setError(null);
     try {
-      const { data: authData, error: authError } = await supabase.auth.getUser();
-      if (authError) throw authError;
-      const userId = authData?.user?.id;
-      if (!userId) throw new Error('User not found');
-      const settingsOwnerId = workforce?.tenant?.owner_id || userId;
-
-      const business = await ensureBusinessRecord({ createIfMissing: true });
+      const userId = authSession?.user?.id;
+      if (!userId || !settingsOwnerId) throw new Error('User not found');
+      const business = await ensureBusinessRecord();
       const normalizedBusinessId = business?.id ?? null;
 
       // Save app config to account_settings (excluding business fields and services)
@@ -4458,7 +4428,8 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
               </p>
             </div>
             <ServicesManager
-              businessId={settings._business_id}
+              businessId={tenantId}
+              canWrite={loaded && String(settings._business_id) === String(tenantId)}
               ensureBusinessRecord={ensureBusinessRecord}
               onBusinessLinked={syncBusinessId}
               industry={settings.industry}
@@ -4616,32 +4587,15 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
     }
   };
 
-  if (loading && activeSectionConfig.id !== 'demo-contacts') {
-    return (
-      <div className="dashboard-mobile-viewport-loader h-full flex items-center justify-center bg-[#020202]">
-        <CubePreloader size={22} />
-      </div>
-    );
-  }
-
-  if (loadError && activeSectionConfig.id !== 'demo-contacts') {
-    return (
-      <div className="settings-page-scope flex h-full flex-col items-center justify-center gap-4 bg-[#020202] px-6 text-center text-zinc-300" role="alert">
-        <p>Business settings could not be loaded. Please try again.</p>
-        <button type="button" className="settings-neutral-button rounded-xl px-5 py-2.5 text-sm text-white" onClick={loadSettings}>Retry</button>
-      </div>
-    );
-  }
-
   return (
     <div className="settings-page-scope h-full flex flex-col bg-[#020202] text-zinc-400 font-sans selection:bg-indigo-500/20 overflow-hidden">
 
       {/* ─── Header ─────────────────────────────────────────────────────── */}
       <header className="shrink-0 flex items-center justify-end px-8 pb-2 pt-8">
         {isPhone && <label className="settings-mobile-section"><span className="sr-only">Settings section</span><select aria-label="Settings section" value={activeSection} onChange={(event) => setActiveSection(event.target.value)}>{settingsSections.map((section) => <option value={section.id} key={section.id}>{section.title}</option>)}</select></label>}
-        {!isPhone && activeSectionConfig.id !== 'demo-contacts' && <button
+        {!isPhone && !['demo-contacts', 'security', 'account'].includes(activeSectionConfig.id) && <button
           onClick={handleSave}
-          disabled={saving}
+          disabled={saving || !loaded}
           className="settings-neutral-button relative flex min-w-[72px] items-center justify-center px-5 py-2.5 rounded-xl text-[11px] font-bold uppercase tracking-wider transition-all active:scale-95"
         >
           <AnimatePresence mode="wait" initial={false}>
@@ -4739,7 +4693,7 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
                   <button
                     type="button"
                     onClick={() => businessAvatarInputRef.current?.click()}
-                    disabled={businessAvatarUploading || saving}
+                    disabled={businessAvatarUploading || saving || !loaded}
                     className="group/avatar relative flex h-12 w-12 items-center justify-center overflow-hidden rounded-full border border-white/[0.07] bg-white/[0.025] transition hover:border-white/15 disabled:cursor-not-allowed disabled:opacity-40"
                     aria-label="Upload business avatar"
                   >
@@ -4770,7 +4724,19 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
                 </div>
               )}
             </div>
-            {renderSectionContent()}
+            {['demo-contacts', 'security', 'account'].includes(activeSectionConfig.id) || (activeSectionConfig.id === 'services' && tenantId && ['OWNER', 'MANAGER'].includes(workforce?.tenant?.role)) || loaded ? (
+              <>
+                {loadError && loaded && activeSectionConfig.id !== 'demo-contacts' && <p role="status" className="mb-4 text-xs text-amber-300">Could not refresh settings. Your current values and unsaved edits are preserved.</p>}
+                {renderSectionContent()}
+              </>
+            ) : loading ? (
+              <div className="flex min-h-[180px] items-center justify-center"><CubePreloader size={22} /></div>
+            ) : (
+              <div className="flex min-h-[180px] flex-col items-center justify-center gap-3 text-sm text-zinc-300" role="alert">
+                <p>Business settings could not be loaded. Please try again.</p>
+                <button type="button" className="settings-neutral-button rounded-xl px-5 py-2.5 text-sm text-white" onClick={loadSettings}>Retry</button>
+              </div>
+            )}
           </section>
         </div>
       </div>
@@ -4864,6 +4830,7 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
             </div>
 
             <ServicesManager
+              enabled={false}
               businessId={settings._business_id}
               ensureBusinessRecord={ensureBusinessRecord}
               onBusinessLinked={syncBusinessId}

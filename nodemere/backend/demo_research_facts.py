@@ -27,7 +27,7 @@ FIELDS = {
                    "inbound_hours", "outbound_hours", "escalation_hours"},
     "services": {"name", "category", "description", "price", "duration", "unit", "requirements", "booking_guidance"},
     "staff": {"name", "role", "specialties", "bio", "services", "guidance", "working_hours", "escalation_hours"},
-    "about": {"history", "specialties", "operations", "experience"},
+    "about": {"history", "founding", "identity", "ownership", "mission", "specialties", "services_overview", "customer_types", "service_area", "operations", "credentials", "experience", "accessibility", "languages", "additional_context"},
     "policies": {"cancellation", "rescheduling", "deposit", "refund", "lateness", "no_show", "payment",
                  "consultation", "restrictions", "emergency", "repeat_cancellation", "other"},
     "faqs": {"answer"},

@@ -166,10 +166,17 @@ def prepared_demo_people(store, user):
     if not user.is_demo or user.demo_generation is None:
         return None, []
     try:
-        job = transition(store, user, "check")
-    except PreparationStopped:
-        return None, []
-    if job.get("stage") != "prepared":
+        job = StampedQuery(store.rpc("nodemere_prepared_demo_contacts", dict(actor_id=user.actor_id,
+            workspace=user.business_id, epoch=user.demo_generation))).execute().data
+    except Exception as exc:
+        if getattr(exc, "code", None) not in {"PGRST202", "42883"}:
+            raise HTTPException(503, "Demo contact details could not be verified.") from None
+        # Preserve the original preparing-rep path before the migration is deployed.
+        try:
+            job = transition(store, user, "check")
+        except PreparationStopped:
+            return None, []
+    if not job or job.get("stage") != "prepared":
         return None, []
     business = (store.table("businesses").select("id,is_demo,demo_generation,demo_state")
                 .eq("id", user.business_id).limit(1).execute().data or [])

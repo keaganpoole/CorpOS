@@ -3771,7 +3771,7 @@ async def require_authenticated_api_request(request: Request, call_next):
         if not onboarding:
             permission = demo.payment_permission(tenant, path, request.method) or route_permission(path, request.method)
             require_permission(tenant, permission)
-        if tenant: begin_audit_request(request, supabase_admin, tenant)
+        if tenant: await asyncio.to_thread(begin_audit_request, request, supabase_admin, tenant)
     except HTTPException as exc:
         if onboarding:
             logging.warning("onboarding.authorization.denied user_id=%s status=%s detail=%s", request.state.__dict__.get('authenticated_user_id'), exc.status_code, exc.detail)
@@ -4629,7 +4629,7 @@ def load_people_schema_rows(business_id: Optional[str]) -> list[dict]:
         return []
 
 
-def load_people_schema_types(business_id: Optional[str]) -> dict:
+def load_people_schema_types(business_id: Optional[str], *, strict: bool = False) -> dict:
     if not business_id:
         return {}
     try:
@@ -4645,6 +4645,7 @@ def load_people_schema_types(business_id: Optional[str]) -> dict:
         return {row.get("field_key"): row.get("field_type") for row in rows if row.get("field_key")}
     except Exception as exc:
         logging.warning('main.load_people_schema_types.event_3773')
+        if strict: raise HTTPException(503, 'People fields could not be verified') from exc
         return {}
 
 
@@ -4671,21 +4672,25 @@ def coerce_people_custom_field_value(value, field_type: Optional[str]):
 
 def normalize_people_payload_custom_fields(payload: dict, business_id: Optional[str], existing_custom_fields: Optional[dict] = None) -> dict:
     normalized = {**(payload or {})}
-    custom_field_types = load_people_schema_types(business_id)
+    incoming = normalized.get("custom_fields") if isinstance(normalized.get("custom_fields"), dict) else {}
+    has_custom_input = bool(incoming) or any(key != "custom_fields" and str(key).startswith("custom_") for key in normalized)
+    custom_field_types = load_people_schema_types(business_id, strict=True) if has_custom_input else {}
     merged_custom_fields = {
         **({key: value for key, value in existing_custom_fields.items() if key != "custom_fields"} if isinstance(existing_custom_fields, dict) else {}),
-        **({key: value for key, value in normalized["custom_fields"].items() if key != "custom_fields"} if isinstance(normalized.get("custom_fields"), dict) else {}),
+        **{key: value for key, value in incoming.items() if key in custom_field_types},
     }
 
     for key in list(normalized.keys()):
         if key == "custom_fields" or not str(key).startswith("custom_"):
             continue
-        merged_custom_fields[key] = coerce_people_custom_field_value(normalized.pop(key), custom_field_types.get(key))
+        value = normalized.pop(key)
+        if key in custom_field_types:
+            merged_custom_fields[key] = coerce_people_custom_field_value(value, custom_field_types[key])
 
     if merged_custom_fields:
         normalized["custom_fields"] = merged_custom_fields
-    elif "custom_fields" in normalized and not isinstance(normalized.get("custom_fields"), dict):
-        normalized.pop("custom_fields", None)
+    elif "custom_fields" in normalized:
+        normalized["custom_fields"] = {}
 
     return normalized
 
@@ -12675,14 +12680,28 @@ async def people_webhook(payload: dict, current_user: dict = Depends(get_current
     return {"ok": True}
 
 @app.get("/api/sonar/business/profile", tags=["Sonar Business"])
-def get_sonar_business_profile(current_user: dict = Depends(get_current_user)):
-    business = load_business_by_user_id(business_owner_id(current_user))
+def get_sonar_business_profile(current_user: dict = Depends(get_current_user), include_settings: bool = False):
+    owner = business_owner_id(current_user)
+    business = load_business_by_user_id(owner)
     if not business:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business not found")
-    return serialize_business_profile_row(business)
+    profile = serialize_business_profile_row(business)
+    if not include_settings:
+        return profile
+    # Use the same authenticated tenant for both reads; no browser-side owner lookup.
+    from .permissions import require_permission
+    require_permission(current_tenant.get(), "operations.manage")
+    records = (supabase.table("account_settings").select("*").eq("business_id", business["id"])
+               .eq("user_id", owner).limit(1).execute().data or [])
+    return {"business": profile, "account_settings": records[0] if records else None}
 
 @app.put("/api/sonar/business/profile", tags=["Sonar Business"])
 async def update_sonar_business_profile(payload: dict, current_user: dict = Depends(get_current_user)):
+    from starlette.concurrency import run_in_threadpool
+    return await run_in_threadpool(_update_sonar_business_profile, payload, current_user)
+
+
+def _update_sonar_business_profile(payload: dict, current_user: dict):
     business = load_business_by_user_id(business_owner_id(current_user))
 
     allowed_fields = {
@@ -12785,6 +12804,24 @@ async def upload_staff_avatar(file: UploadFile = File(...), current_user=Depends
     storage.upload(path,content,{'content-type':'image/png','upsert':'false'})
     url=storage.get_public_url(path)
     return {'url':url if isinstance(url,str) else url.get('publicUrl')}
+
+
+@app.get("/api/sonar/people/columns", tags=["Sonar People"])
+def read_people_columns(current_user: dict = Depends(get_current_user)):
+    from .people_columns import snapshot
+    tenant = current_tenant.get()
+    require_permission(tenant, "operations.read")
+    if str(current_user.id) != str(tenant.actor_id): raise HTTPException(403,"Conflicting business context")
+    return snapshot(supabase, tenant.business_id)
+
+
+@app.put("/api/sonar/people/columns", tags=["Sonar People"])
+def change_people_columns(payload: dict, current_user: dict = Depends(get_current_user)):
+    from .people_columns import mutate
+    tenant = current_tenant.get()
+    require_permission(tenant, "operations.manage")
+    if str(current_user.id) != str(tenant.actor_id): raise HTTPException(403,"Conflicting business context")
+    return mutate(supabase, supabase.raw, tenant.business_id, payload)
 
 
 @app.post("/api/sonar/people/page", tags=["Sonar People"])
@@ -13655,12 +13692,30 @@ async def delete_sonar_person(person_id: str, current_user: dict = Depends(get_c
 
 @app.get("/api/sonar/services", tags=["Sonar Services"])
 async def list_sonar_services(current_user: dict = Depends(get_current_user)):
-    business = load_business_by_user_id(business_owner_id(current_user))
-    if not business:
-        return []
-    query = supabase.table("services").select("*").eq("business_id", business["id"])
-    response = query.order("category").order("sort_order").execute()
-    return response.data or []
+    from starlette.concurrency import run_in_threadpool
+    owner = business_owner_id(current_user)
+    tenant = current_tenant.get()
+    def read_services():
+        # The authenticated request already resolved its tenant. A temporary
+        # failure hydrating the encrypted profile must not masquerade as zero services.
+        if tenant:
+            if str(current_user.id) != str(tenant.actor_id):
+                raise HTTPException(403, "Conflicting business context")
+            business_id = tenant.business_id
+        else:
+            business = load_business_by_user_id(owner)
+            if not business:
+                return []
+            business_id = business["id"]
+        try:
+            query = supabase.table("services").select("*").eq("business_id", business_id)
+            return query.order("category").order("sort_order").execute().data or []
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logging.warning("Service catalog read failed: %s", type(exc).__name__)
+            raise HTTPException(503, "Services could not be loaded. Please retry.") from exc
+    return await run_in_threadpool(read_services)
 
 
 @app.get("/api/sonar/staff", tags=["Sonar Staff"])

@@ -169,6 +169,7 @@ categories into priced services. A category is an attribute of an actual service
 Never create a variant that repeats its service name. For exterior contractors,
 separate actual project types from products, materials and gallery descriptions.
 Do not treat old announcements as current policies.
+Collect comprehensive source-backed business-brief facts: origin/story, identity and ownership, what the company does, customer types, service area, operating model, licenses and credentials, accessibility, languages and other useful context. Capture concrete requirements, booking guidance and customer-facing service details for later FAQ generation even if the site has no FAQ page. Do not repeat the same fact under several categories. Record distinct policies separately; do not merge unrelated rules into one long value.
 Use the weekday as entity for weekly hours. Use the published question as entity
 for FAQ answers. Extract explicit facts instead of inventing answers. For operations
 separate business, staff, inbound, outbound and escalation schedules. For policies
@@ -215,7 +216,7 @@ class OpenRouterExtractor:
                     target.get("_verified_source_branch_anchor")),
                 "inventory": inventory, "source_text": text,
                 "focus": focus}
-        key = cache_key("extract-openrouter-v1", {"workspace": RESEARCH_WORKSPACE, "preset": self.preset, "data": data})
+        key = cache_key("extract-openrouter-v2", {"workspace": RESEARCH_WORKSPACE, "preset": self.preset, "data": data})
 
         def run():
             guard()

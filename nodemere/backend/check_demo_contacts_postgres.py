@@ -110,6 +110,31 @@ def exercise(cur, scalar, rejected, act, owner, rep, viewer, connect):
     unchanged.append(dict(id=new_id, binding=binding, revision=0, phone="ndmenc:v1:new-phone", email="ndmenc:v1:new-email", needs_update=True))
     assert scalar("select nodemere_update_demo_all_contacts(%s,1,2,%s,%s,%s,%s,%s)",
                   (rep, prep, Json(unchanged), third, third, Json(staff_unchanged))) == 1
+    # Model the installed handoff schema without broadening existing preparation privileges.
+    cur.execute("alter table businesses add column prospect_demo boolean not null default false")
+    cur.execute("alter table business_memberships add column if not exists locker_demo_owner boolean default false")
+    cur.execute("insert into business_memberships(user_id,business_id,role,status,locker_demo_owner) values (%s,1,'OWNER','active',true)", (owner,))
+    cur.execute((root.parent / "supabase/migrations/20261231003500_locker_owner_demo_contacts.sql").read_text())
+    for actor in (owner, rep):
+        assert scalar("select nodemere_prepared_demo_contacts(%s,1,2)", (actor,))["id"] == prep
+    assert scalar("select nodemere_prepared_demo_contacts(%s,1,2)", (viewer,)) is None
+    assert scalar("select nodemere_prepared_demo_contacts(%s,1,3)", (owner,)) is None
+    assert scalar("select nodemere_prepared_demo_contacts(%s,2,2)", (owner,)) is None
+    for role in ("anon", "authenticated"):
+        rejected(role, f"select nodemere_prepared_demo_contacts('{owner}',1,2)")
+    unchanged[-1]["needs_update"] = False
+    fourth = Json({"_nodemere_envelope": {"test": "owner"}})
+    assert scalar("select nodemere_update_demo_all_contacts(%s,1,2,%s,%s,%s,%s,%s)",
+                  (owner, prep, Json(unchanged), fourth, third, Json(staff_unchanged))) == 0
+    assert scalar("select nodemere_demo_contact_route(1,2)")["contact_details"] == fourth.adapted
+    assert scalar("select actor from nodemere_private.demo_preparations where id=%s", (prep,)) == rep
+    cur.execute("update businesses set prospect_demo=true where id=1")
+    assert scalar("select nodemere_prepared_demo_contacts(%s,1,2)", (owner,)) is None
+    assert scalar("select nodemere_prepared_demo_contacts(%s,1,2)", (rep,))["id"] == prep
+    cur.execute("update businesses set prospect_demo=false where id=1")
+    cur.execute("update business_memberships set locker_demo_owner=false where business_id=1 and user_id=%s", (owner,))
+    assert scalar("select nodemere_prepared_demo_contacts(%s,1,2)", (owner,)) is None
+    print("PASS: owner access and save, original rep preserved, prospect and unauthorized callers denied")
     print("PASS: stale generation, duplicate IDs, revision conflict, rollback, confirmation, replay and second save")
 
 

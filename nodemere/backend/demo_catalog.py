@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .demo_salon_rules import assign_escalations, call_defaults, display, display_role
+from .demo_knowledge import render_knowledge
 from .demo_research_facts import DAYS, FIELDS, SuppliedFact, duration_value, folded, hours_key, price_value, weekdays
 
 
@@ -148,9 +149,6 @@ def build_catalog(report, review, previous_fiction=()):
     def area(key):
         return [r for r in evidence if r["area"] == key]
 
-    def text(key):
-        return "\n".join(f'{r["entity"] or r["field"].replace("_", " ")}: {r["value"]}' for r in area(key))
-
     identity = {r["field"]: r["value"] for r in area("identity")}
     if not identity.get("name"):
         raise ValueError("Confirm the business name.")
@@ -165,14 +163,14 @@ def build_catalog(report, review, previous_fiction=()):
                                                identity.get("subindustry") or identity.get("industry") or "Salon"),
                                  appointment_settings={}),
                    business_timezone=identity.get("timezone") or fallback("timezone", "America/New_York", "identity", "timezone"),
-                   about_us=text("about"), policies=text("policies"), faq=text("faqs"))
+                   about_us="", policies="", faq="")
     try:
         ZoneInfo(profile["business_timezone"])
     except (ValueError, ZoneInfoNotFoundError):
         raise ValueError("Supply an IANA timezone such as America/Chicago.") from None
+    fallback_policy = None
     if not any(r["field"] == "cancellation" for r in area("policies")):
-        policy = fallback("cancellation policy", "Please call at least 24 hours before cancelling.", "policies", "cancellation")
-        profile["policies"] = (profile["policies"] + "\n" + policy).strip()
+        fallback_policy = fallback("cancellation policy", "Please call at least 24 hours before cancelling.", "policies", "cancellation")
     hours, closed = {}, []
     channels = {"inbound": {}, "outbound": {}}
     for row in area("operations"):
@@ -191,8 +189,7 @@ def build_catalog(report, review, previous_fiction=()):
                 closed.extend(date.fromisoformat(d).isoformat() for d in dates)
             else:
                 warnings.append(f"Review calendar exception manually: {val}")
-        else:
-            profile["policies"] += f"\n{key.replace('_', ' ')}: {val}"
+        # Other operations rules are formatted individually in the Policies tab.
     for day in DAYS:
         if day not in hours:
             hours[day] = window(fallback(f"{day} hours", "Closed" if day == "Sunday" else "09:00-18:00",
@@ -302,6 +299,11 @@ def build_catalog(report, review, previous_fiction=()):
     owner = assign_escalations(staff)
     if not owner:
         warnings.append("Choose one available escalation contact by supplying their staff escalation hours.")
+    missing_brief = render_knowledge(evidence, profile, fallback_policy)
+    if missing_brief:
+        warnings.append("Business brief: no reviewed evidence for " + ", ".join(missing_brief) + ".")
+    if not profile["faq"]:
+        warnings.append("No distinct evidence-backed FAQs available. Ask for useful caller questions before adding unverified answers.")
     fictional.extend(f'{r["area"]} {r["entity"]} {r["field"]}' for r in evidence if "fictional" in r["origins"])
     preset_fields = ["industry", *(k + "_hours" for k, v in channels.items() if not v)]
     return dict(template="exterior-v1" if exterior else "salon-v3",

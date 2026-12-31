@@ -323,6 +323,7 @@ const FieldSettingsModal = ({
   const [activeColorOption, setActiveColorOption] = useState('');
   const [activeTab, setActiveTab] = useState('name');
   const [saved, setSaved] = useState(false);
+  const [pending, setPending] = useState(false);
   const isCustomField = typeof fieldKey === 'string' && fieldKey.startsWith('custom_');
   const isDocsField = fieldMeta?.type === 'docs';
   const isOptionsField = fieldMeta?.type === 'select' || fieldMeta?.type === 'multi_select';
@@ -360,7 +361,10 @@ const FieldSettingsModal = ({
     return () => document.removeEventListener('mousedown', handlePointerDown);
   }, [activeColorOption]);
 
-  const handleSave = () => {
+  const handleSave = async () => {
+    if (pending) return;
+    setPending(true);
+    try {
     const nextOptions = isOptionsField
       ? optionDrafts
         .map((draft) => normalizeOptionValue(draft.name.trim()))
@@ -374,7 +378,7 @@ const FieldSettingsModal = ({
       )
       : optionColors;
 
-    onSave({
+    const result = await onSave({
       name,
       icon,
       description,
@@ -384,8 +388,10 @@ const FieldSettingsModal = ({
         options: nextOptions,
       } : {}),
     });
+    if (result === false) return;
     setSaved(true);
     setTimeout(() => setSaved(false), 1500);
+    } finally { setPending(false); }
   };
 
   const handleReset = () => {
@@ -447,8 +453,9 @@ const FieldSettingsModal = ({
           <div className="flex items-center gap-2">
             {onHide && (
               <button
-                onClick={() => onHide(fieldKey)}
-                title="Hide column"
+                disabled={pending}
+                onClick={async () => { if (pending) return; setPending(true); try { await onHide(fieldKey); } finally { setPending(false); } }}
+                title={isCustomField ? "Delete column and its values" : "Hide column"}
                 className="p-1 text-rose-500/70 transition-colors hover:text-rose-400"
               >
                 <Trash2 size={14} />
@@ -703,11 +710,12 @@ const FieldSettingsModal = ({
           <div className="flex-1" />
           <button
             onClick={handleSave}
+            disabled={pending}
             className={`rounded-xl px-5 py-2.5 text-[11px] font-semibold tracking-[-0.02em] transition-all active:scale-95 ${
               saved ? 'border border-emerald-500/30 bg-emerald-500/20 text-emerald-400' : 'bg-white text-black hover:bg-zinc-200'
             }`}
           >
-            {saved ? <><Check size={11} className="mr-1 inline" /> Saved</> : 'Save'}
+            {pending ? 'Saving...' : saved ? <><Check size={11} className="mr-1 inline" /> Saved</> : 'Save'}
           </button>
         </div>
       </motion.div>

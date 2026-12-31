@@ -141,7 +141,10 @@ async def finish_request(request, response, db):
     status = response.status_code
     read = request.method in {'GET','HEAD'} or request.url.path in {'/api/sonar/people/read','/api/sonar/appointments/read','/api/sonar/appointments/page','/api/sonar/people/page'}
     try:
-        append(db, **event, action='api.read' if read else 'api.write',
+        # Do not block unrelated authorized requests on synchronous audit I/O.
+        # Await completion exactly as before: a failed read still fails closed.
+        import asyncio
+        await asyncio.to_thread(append, db, **event, action='api.read' if read else 'api.write',
                resource=resource, record_ids=ids, status_code=status,
                outcome='succeeded' if status<400 else 'denied' if status in {401,403,404} else 'failed')
     except HTTPException:
