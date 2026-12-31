@@ -71,7 +71,7 @@ def _reply_consistent(a, slot, staff_name):
         return True
     except (TypeError,ValueError,KeyError):return False
 
-def confirmed_slot(payload, slot, service_name, staff_name, *, reschedule=False):
+def confirmed_slot(payload, slot, service_name, staff_name, *, reschedule=False, original=None):
     """Exact readback plus a separate genuine yes. Permit a single strictly
     informational duration clarification between exact offer and explicit
     acceptance, not a changed service/date/staff or ambiguous approval."""
@@ -88,6 +88,23 @@ def confirmed_slot(payload, slot, service_name, staff_name, *, reschedule=False)
         action=r"\b(?:book|booking|schedule|reschedule|move|change|confirm|correct|right|sound good|work for you)\w*\b"
         if "?" in q and "?" not in a and re.search(action,q) and re.match(positive,a) and not re.search(negative,a) and not re.search(r"\b(?:if|though|provided that|as long as)\b",a) and _matches_slot(q,slot,service_name,staff_name) and _reply_consistent(a,slot,staff_name):
             return True
+        # Natural reschedule confirmation may contrast the one existing
+        # appointment with the intended new slot. Remove only the exact
+        # original date/time belonging to the already verified record, and
+        # require the caller to explicitly identify the NEW date/time.
+        if reschedule and original and "?" in q and "?" not in a and re.match(positive,a) and not re.search(negative,a) and re.search(r"\b(?:move|reschedule|change)\b",q) and re.search(r"\b(?:move|reschedule|change)\b",a):
+            old=date.fromisoformat(str(original["date"]));new=date.fromisoformat(str(slot["date"]))
+            if old!=new:
+                oldt=datetime.strptime(str(original["time"])[:5],"%H:%M").time()
+                olddate=rf"(?:\b{old.strftime('%B').casefold()}\s+0?{old.day}(?:st|nd|rd|th)?\s*,?\s+{old.year}\b|(?<!\d){old.isoformat()}(?!\d))"
+                oldhr=oldt.hour%12 or 12;oldsuf="a" if oldt.hour<12 else "p";oldmn=rf":{oldt.minute:02d}" if oldt.minute else r"(?::00)?"
+                oldtime=rf"(?<!\d){oldhr}{oldmn}\s*{oldsuf}\.?m\.?(?![a-z0-9])"
+                if oldt.hour==12 and not oldt.minute:oldtime=rf"(?:{oldtime}|\bnoon\b)"
+                if oldt.hour==0 and not oldt.minute:oldtime=rf"(?:{oldtime}|\bmidnight\b)"
+                reduced,n=re.subn(olddate+rf"(?:\s+at\s+{oldtime})?","the original appointment",q)
+                targetdate=rf"(?:\b{new.strftime('%B').casefold()}\s+0?{new.day}(?:st|nd|rd|th)?(?:\s*,?\s+{new.year})?\b|(?<!\d){new.isoformat()}(?!\d))"
+                if n==1 and _matches_slot(reduced,slot,service_name,staff_name) and re.search(targetdate,a) and re.search(r"(?<!\d)\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?|\b(?:noon|midnight)\b",a) and _reply_consistent(a,slot,staff_name):
+                    return True
         if len(turns)<4 or reschedule:return False
         (r0,q0),(r1,u1)=turns[-4:-2]
         # Only an unchanged exact BOOKING offer followed by a duration question

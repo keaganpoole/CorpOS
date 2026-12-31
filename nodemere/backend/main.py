@@ -10891,6 +10891,9 @@ async def legacy_server_tool(
             staff = (supabase.table("staff").select("full_name,staff_type,is_active,working_hours").eq("business_id", business["id"]).eq("id", staff_id).limit(1).execute().data or [None])[0]
             if not service or not service.get("is_active") or not staff or not staff.get("is_active") or staff.get("staff_type")=="transfer_contact" or not get_staff_schedule_for_date(staff.get("working_hours"), appointment_date):
                 return {"ok": False, "status": "unavailable", "appointment": None, "reason": "Service or staff is not available for booking."}
+            requested_status = first_present(merged_payload, "status")
+            if requested_status is not None and str(requested_status).lower() not in {"pending","confirmed"}:
+                return {"ok": False, "status": "invalid_slot", "appointment": None, "reason": "New appointments must be pending or confirmed."}
             if not inbound_booking.confirmed_slot(payload, slot, service.get("name"), staff.get("full_name")):
                 return {"ok": False, "status": "confirmation_required", "appointment": None, "reason": "State the exact service, staff member, full date including year and time as a question, then wait for a separate affirmative response."}
         schedule_valid, schedule_reason, schedule_conflicts = validate_appointment_schedule(
@@ -11015,7 +11018,7 @@ async def legacy_server_tool(
             staff = (supabase.table("staff").select("full_name,staff_type,is_active,working_hours").eq("business_id", business["id"]).eq("id", staff_id).limit(1).execute().data or [None])[0]
             if not service or not service.get("is_active") or not staff or not staff.get("is_active") or staff.get("staff_type")=="transfer_contact" or not get_staff_schedule_for_date(staff.get("working_hours"), slot["date"]):
                 return {"ok": False, "status": "unavailable", "appointment": None, "reason": "Service or staff not available for booking."}
-            if not inbound_booking.confirmed_slot(payload, slot, service.get("name"), staff.get("full_name"), reschedule=True):
+            if not inbound_booking.confirmed_slot(payload, slot, service.get("name"), staff.get("full_name"), reschedule=True, original=existing):
                 return {"ok": False, "status": "confirmation_required", "appointment": None, "reason": "State exact final service, staff member, full date including year and time as a question and wait for a separate affirmative response."}
         if schedule_fields_changed and str(candidate_status or "").strip().lower() not in {"cancelled", "completed", "missed"}:
             appointment_business = business or load_business_by_id(existing.get("business_id"))
