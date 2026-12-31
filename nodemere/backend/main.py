@@ -9605,11 +9605,13 @@ async def legacy_server_tool(
 ):
     payload = await parse_request_payload(request)
     normalized_tool = (tool_name or "").strip().lower().replace("_", "-")
-    from . import main as auth_backend
-    blocked, payload = await asyncio.to_thread(
-        inbound_auth.gate, auth_backend, request.state.internal_claims or {}, normalized_tool, payload)
-    if blocked is not None:
-        return blocked
+    claims = getattr(getattr(request, "state", None), "internal_claims", None) or {}
+    if inbound_auth.active(claims):
+        from . import main as auth_backend
+        blocked, payload = await asyncio.to_thread(
+            inbound_auth.gate, auth_backend, claims, normalized_tool, payload)
+        if blocked is not None:
+            return blocked
     context = resolve_business_context(payload)
     business = context.get("business")
     user_id = context.get("user_id")
