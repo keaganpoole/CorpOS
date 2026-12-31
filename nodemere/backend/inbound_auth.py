@@ -387,16 +387,86 @@ def confirmed(payload):
     """
     return payload.get("confirmed") is True
 
+def _consent_offer(claims, channel):
+    """Return a call/channel-bound, non-delivering preparation result.
+
+    This marker is supplied in the provider's own tool-result history, not
+    a token or turn number that the language model is asked to invent.
+    """
+    if not claims or not claims.get("business_id") or not claims.get("inbound_payment_call"):
+        return unavailable()
+    return {
+        "ok": False, "success": False, "status": "consent_required",
+        "consent_stage": "awaiting_caller_reply", "channel": channel,
+        "offer_id": _id(claims, channel),
+        "message": "Nothing was sent. Ask permission for this verification channel, END the speaking turn, and wait for the caller's separate clear reply. Only then call phase=send, confirmed=true. This preparation does not count as a delivery attempt.",
+    }
+
+
+def _separate_consent_turn(claims, channel, payload):
+    """Check the provider-generated turn sequence, never the caller's wording.
+
+    The server tool binds provider_turn_history to system__conversation_history;
+    the model cannot supply its own transcript as a tool argument. A genuine
+    preparation result must precede an agent message and a later caller
+    message. The model still judges the meaning of that reply. No dialogue,
+    keypad values, or raw history are retained or logged here.
+    """
+    history = payload.get("provider_turn_history")
+    try:
+        if not isinstance(history, str):
+            return False
+        history = json.loads(history)
+        if not isinstance(history, dict) or history.get("x-elevenlabs-history") is not True:
+            return False
+        entries = history.get("entries")
+        if not isinstance(entries, list):
+            return False
+        offered = asked = replied = False
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            role = entry.get("role")
+            if role == "tool":
+                results = entry.get("tool_results")
+                if not isinstance(results, list):
+                    continue
+                for result in results:
+                    if not isinstance(result, dict) or result.get("tool_name") != "request_caller_verification":
+                        continue
+                    value = result.get("result_value")
+                    try:
+                        value = json.loads(value) if isinstance(value, str) else value
+                    except (TypeError, ValueError):
+                        continue
+                    if isinstance(value, dict) and value.get("consent_stage") == "awaiting_caller_reply":
+                        # A more recent offer (including a changed channel)
+                        # supersedes all earlier permission opportunities.
+                        offered = (value.get("status") == "consent_required"
+                                   and value.get("channel") == channel
+                                   and bool(claims)
+                                   and value.get("offer_id") == _id(claims, channel))
+                        asked = replied = False
+            elif offered and isinstance(entry.get("message"), str) and entry["message"].strip():
+                if role == "agent":
+                    asked = True
+                elif role == "user" and asked:
+                    replied = True
+        return offered and asked and replied
+    except (TypeError, ValueError, KeyError, AttributeError):
+        return False
+
+
 def start(api, claims, payload):
-    # Older tool versions omit channel; preserve email delivery explicitly
-    # until the updated receptionist selects SMS. Never silently switch
-    # channels without separate permission.
     channel = payload.get("channel", "email")
     if channel not in {"email", "sms"}:
         return unavailable()
-    if not confirmed(payload):
-        return {"ok": False, "success": False, "status": "consent_required",
-                "message": "Ask permission for the chosen verification channel and wait for clear agreement before sending."}
+    # Fail closed on old/omitted phases, false confirmations, same-turn
+    # calls, and unavailable provider history. No request or provider send is
+    # created until a distinct permission exchange has occurred.
+    if (payload.get("phase") != "send" or not confirmed(payload)
+            or not _separate_consent_turn(claims, channel, payload)):
+        return _consent_offer(claims, channel)
     try:
         business = _context(api, claims)
         if not business:

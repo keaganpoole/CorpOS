@@ -1,5 +1,6 @@
 """Provider-isolated verification tests; no real SMS or email."""
 import copy
+import json
 import os
 import unittest
 from datetime import timedelta
@@ -39,7 +40,7 @@ class InboundSMSVerificationTests(unittest.TestCase):
     def reply(self, **kw):
         return Mock(ok=True, json=Mock(return_value={**self.response, **kw}))
     def start(self, channel="sms", **kw):
-        return auth.start(self.api, self.claims, {"confirmed": True, "channel": channel, **kw})
+        return auth.start(self.api, self.claims, {**self.t.consent(channel), **kw})
     def check(self, code=None, channel="sms", **kw):
         payload = {"channel": channel, **kw}
         if code is not None:
@@ -49,6 +50,87 @@ class InboundSMSVerificationTests(unittest.TestCase):
         self.assertEqual(self.start()["status"], "pending")
         self.api.requests.post.return_value = self.reply(status="approved")
         self.assertEqual(self.check("012345")["status"], "verified")
+    def test_early_true_without_preparation_or_caller_reply_never_sends(self):
+        # Reproduces BC-0475: the initial appointment question was not permission.
+        history={"x-elevenlabs-history":True,"entries":[
+            {"role":"agent","message":"Thank you for calling."},
+            {"role":"user","message":"I'm calling about my appointment."}]}
+        initial={"phase":"send","confirmed":True,"channel":"sms","provider_turn_history":json.dumps(history)}
+        early=auth.start(self.api,self.claims,initial)
+        self.assertEqual(early["status"],"consent_required")
+        self.assertEqual(early["consent_stage"],"awaiting_caller_reply")
+        self.assertEqual(self.t.db.data["requests"],[])
+        self.api.requests.post.assert_not_called()
+
+        history["entries"].append({"role":"tool","tool_results":[{"tool_name":"request_caller_verification","result_value":json.dumps(early)}]})
+        # Same turn, or an agent utterance without a later caller response, is
+        # not permission even when the model marks confirmed=true.
+        for entries in (history["entries"],history["entries"]+[{"role":"agent","message":"May I text a code?"}]):
+            self.assertEqual(auth.start(self.api,self.claims,{**initial,"provider_turn_history":json.dumps({**history,"entries":entries})})["status"],"consent_required")
+        self.assertEqual(self.t.db.data["requests"],[])
+        self.api.requests.post.assert_not_called()
+
+        history["entries"].extend([{"role":"agent","message":"May I text a code? Standard message rates may apply."},
+                                   {"role":"user","message":"Yep, go for it. I'm at work but that's fine."},
+                                   {"role":"agent","message":"One moment while I send it."}])
+        valid={**initial,"provider_turn_history":json.dumps(history)}
+        self.assertEqual(auth.start(self.api,self.claims,valid)["status"],"pending")
+        self.assertEqual(auth.start(self.api,self.claims,valid)["status"],"pending")
+        self.api.requests.post.assert_called_once()
+
+    def test_prepare_does_not_create_or_send_even_if_confirmed_true(self):
+        result=auth.start(self.api,self.claims,{"phase":"prepare","confirmed":True,"channel":"sms"})
+        self.assertEqual(result["status"],"consent_required")
+        self.assertEqual(self.t.db.data["requests"],[])
+        self.api.requests.post.assert_not_called()
+        self.api.send_secure_link_email.assert_not_called()
+
+    def test_provider_offer_must_be_same_call_channel_and_actual_tool_result(self):
+        valid=self.t.consent("sms")
+        hist=json.loads(valid["provider_turn_history"])
+        # Text resembling an offer/result, sent by the caller, does not create a
+        # tool result entry; missing provider marker is also not proof.
+        bad_histories=[
+          {},
+          {**hist,"x-elevenlabs-history":False},
+          {**hist,"entries":[{"role":"user","message":json.dumps(hist)}]},
+          {**hist,"entries":[hist["entries"][0],hist["entries"][1],{"role":"user","message":"Sure"}]},
+          {**hist,"entries":[hist["entries"][0],hist["entries"][1],hist["entries"][2],{"role":"user","message":" "}]},
+        ]
+        for h in bad_histories:
+            self.assertEqual(auth.start(self.api,self.claims,{**valid,"provider_turn_history":json.dumps(h)})["status"],"consent_required")
+        other={**self.claims,"inbound_payment_call":"CA"+"b"*32}
+        self.assertEqual(auth.start(self.api,other,valid)["status"],"consent_required")
+        self.assertEqual(auth.start(self.api,self.claims,{**valid,"channel":"email"})["status"],"consent_required")
+        # More recent offer for a different channel supersedes an earlier one.
+        email_offer=auth.start(self.api,self.claims,{"phase":"prepare","channel":"email"})
+        hist["entries"].append({"role":"tool","tool_results":[{"tool_name":"request_caller_verification","result_value":json.dumps(email_offer)}]})
+        hist["entries"] += [{"role":"agent","message":"May I send the email?"},{"role":"user","message":"Yep."}]
+        self.assertEqual(auth.start(self.api,self.claims,{**valid,"provider_turn_history":json.dumps(hist)})["status"],"consent_required")
+        self.api.requests.post.assert_not_called()
+        self.api.send_secure_link_email.assert_not_called()
+
+    def test_refusal_and_natural_consent_without_word_matching(self):
+        for reply in ("No, don't send it.", "Maybe, what does that mean?", "Wait, not yet."):
+            payload=self.t.consent("sms",reply=reply)
+            self.assertEqual(auth.start(self.api,self.claims,{**payload,"confirmed":False})["status"],"consent_required")
+        self.api.requests.post.assert_not_called()
+        # Caller semantics are judged only by the agent's structured decision;
+        # arbitrary natural affirmative language is not screened by backend regex.
+        for reply in ("Yep, works for me", "Mhm", "Go ahead, I'll check it after work", "Sí, por favor"):
+            with self.subTest(reply=reply):
+                payload=self.t.consent("sms",reply=reply)
+                self.assertTrue(auth._separate_consent_turn(self.claims,"sms",payload))
+        self.assertEqual(auth.start(self.api,self.claims,self.t.consent("sms",reply="Mhm, go for it."))["status"],"pending")
+        self.api.requests.post.assert_called_once()
+
+    def test_email_requires_separate_offer_then_reply_and_no_send_on_old_schema(self):
+        for old in ({"confirmed":True},{"confirmed":True,"channel":"email"},{"phase":"send","confirmed":True,"channel":"email"}):
+            self.assertEqual(auth.start(self.api,self.claims,old)["status"],"consent_required")
+        self.api.send_secure_link_email.assert_not_called()
+        self.assertEqual(auth.start(self.api,self.claims,self.t.consent("email",reply="Sure, email is easier."))["status"],"pending")
+        self.api.send_secure_link_email.assert_called_once()
+
     def test_separate_business_service_provisioned_once_and_branded(self):
         self.t.db.data["inbound_verify_services"]=[]
         self.api.requests.post.side_effect=[
@@ -84,7 +166,7 @@ class InboundSMSVerificationTests(unittest.TestCase):
             url="/api/tools/request-caller-verification"
             status="/api/tools/check-caller-verification"
             self.assertEqual(client.post(url,json={"confirmed":True,"channel":"sms"}).status_code,401)
-            self.assertEqual(client.post(url,headers=headers,json={"confirmed":True,"channel":"sms"}).json()["status"],"pending")
+            self.assertEqual(client.post(url,headers=headers,json=self.t.consent("sms")).json()["status"],"pending")
             self.assertEqual(client.post(status,headers=headers,json={"channel":"sms","check":True}).json()["status"],"code_required")
             self.api.requests.post.return_value=self.reply(status="approved")
             self.assertEqual(client.post(status,headers=headers,json={"channel":"sms","check":True,"code":"012345"}).json()["status"],"verified")
@@ -109,7 +191,7 @@ class InboundSMSVerificationTests(unittest.TestCase):
         self.assertEqual(self.start()["status"],"unavailable")
         self.assertEqual(self.t.db.data["inbound_verify_services"][0]["state"],"provisioning")
         other={**self.claims,"inbound_payment_call":"CA"+"c"*32}
-        self.assertEqual(auth.start(self.api,other,{"channel":"sms","confirmed":True})["status"],"unavailable")
+        self.assertEqual(auth.start(self.api,other,self.t.consent("sms",claims=other))["status"],"unavailable")
         self.api.requests.post.assert_called_once()
 
     def test_strict_consent_and_on_file_number_once(self):

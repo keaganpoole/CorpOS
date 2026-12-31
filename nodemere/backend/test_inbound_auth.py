@@ -52,10 +52,15 @@ class InboundVerificationTests(unittest.TestCase):
             _system_resend_configuration=lambda:None,send_secure_link_email=Mock(return_value={"success":True}),
             first_present=lambda p,*keys:next((p.get(k) for k in keys if p.get(k) not in (None,"")),None))
         self.claims={"sub":"owner","business_id":"21",**auth.inbound_claims(auth.inbound_payment_claims(self.person["phone"],"CA"+"a"*32))}
-    def consent(self):
-        return {"confirmed": True, "conversation_history": json.dumps({"entries": [
-            {"role":"agent","message":"Can I send a verification link to the email we have on file?"},
-            {"role":"user","message":"Yes, please."}]})}
+    def consent(self, channel="email", claims=None, reply="Yes, please."):
+        claims = claims or self.claims
+        offer = auth.start(self.api, claims, {"phase":"prepare","confirmed":False,"channel":channel})
+        history = {"x-elevenlabs-history": True, "entries": [
+            {"role":"user","message":"I need help with my account."},
+            {"role":"tool","tool_results":[{"tool_name":"request_caller_verification","result_value":json.dumps(offer)}]},
+            {"role":"agent","message":"May I send verification using that method?"},
+            {"role":"user","message":reply}]}
+        return {"phase":"send","channel":channel,"confirmed":True,"provider_turn_history":json.dumps(history)}
     def start(self, **kw):
         return auth.start(self.api,self.claims,{**self.consent(),**kw})
     def verify(self):
