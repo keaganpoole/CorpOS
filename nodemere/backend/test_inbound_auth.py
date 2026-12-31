@@ -149,6 +149,23 @@ class InboundVerificationTests(unittest.TestCase):
         wrong=self.gate("update-person",{"person_id":13,"email":"new@example.com","conversation_history":mail})[0]
         self.assertEqual(wrong["status"],"unavailable")
 
+    def test_combined_contact_updates_after_lookup_narration(self):
+        self.verify()
+        q="Can I update your email to new@example.com and your phone to 202-555-0111?"
+        bridge="I'll locate your customer record so I can apply those confirmed updates."
+        def body(question=q, reply="Yes, that's correct.", tail=None, **changes):
+            return {"email":"new@example.com","phone":"+12025550111",**changes,"conversation_history":json.dumps({"entries":[
+                {"role":"agent","message":question},{"role":"user","message":reply},
+                *(tail if tail is not None else [{"role":"agent","message":bridge}])]})}
+        self.assertIsNone(self.gate("update-person",body())[0])
+        for candidate in (body(email="other@example.com"),body(phone="+12025550199"),
+                          body(question="Can I update your email to new@example.com?"),
+                          body(reply="No, wait."),body(tail=[{"role":"agent","message":bridge},{"role":"user","message":"Actually wait."}]),
+                          body(tail=[{"role":"agent","message":bridge}]*2),
+                          body(tail=[{"role":"agent","message":"I'll locate your friend's customer record so I can apply those confirmed updates."}])):
+            self.assertEqual(self.gate("update-person",candidate)[0]["status"],"confirmation_required")
+        self.assertEqual(self.gate("update-person",body(person_id=13))[0]["status"],"unavailable")
+
     def test_pronoun_cancellation_requires_exact_identified_slot(self):
         self.verify()
         self.db.data["appointments"][0].update(date="2027-01-09",time="09:00:00")
