@@ -286,10 +286,11 @@ def _lookup_narration(message):
     # Match known harmless lookup narration, not arbitrary agent statements.
     return bool(re.fullmatch(
         r"(?:i'll|i will|let me|i'm going to) (?:pull up|look up|locate|find|check|retrieve|open) "
-        r"your (?:customer |salon )?(?:record|profile|account)"
+        r"your (?:verified )?(?:customer |salon )?(?:record|profile|account)"
         r"(?: so i can (?:update the (?:phone number|email(?: address)?) you confirmed|"
         r"make (?:that|the) (?:email|phone(?: number)?) update|"
         r"apply (?:those|the) confirmed updates|"
+        r"make (?:those|the) (?:(?:contact|confirmed) )?updates|"
         r"make sure i update the right one|(?:help )?update (?:it|your (?:email(?: address)?|phone(?: number)?))))?\.?",
         msg))
 

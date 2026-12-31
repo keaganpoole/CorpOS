@@ -202,6 +202,7 @@ class InboundVerificationTests(unittest.TestCase):
                 {"role":"agent","message":question},{"role":"user","message":reply},
                 *(tail if tail is not None else [{"role":"agent","message":bridge}])]})}
         self.assertIsNone(self.gate("update-person",body())[0])
+        self.assertIsNone(self.gate("update-person",body(tail=[{"role":"agent","message":"I'll pull up your verified account so I can make those contact updates."}]))[0])
         for candidate in (body(email="other@example.com"),body(phone="+12025550199"),
                           body(question="Can I update your email to new@example.com?"),
                           body(reply="No, wait."),body(tail=[{"role":"agent","message":bridge},{"role":"user","message":"Actually wait."}]),
