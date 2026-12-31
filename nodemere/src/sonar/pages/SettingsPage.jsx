@@ -278,6 +278,10 @@ const defaultSettings = {
     general: {
       show_setup_guide: true,
     },
+    calls: {
+      verify_new_bookings: false,
+      verify_new_registrations: false,
+    },
     nest: DEFAULT_NEST_PREFERENCES,
   },
   knowledge_base: {
@@ -743,6 +747,35 @@ function PreferenceText({ icon: Icon, title, description }) {
   );
 }
 
+export function CallerAuthenticationPreferences({ compact, calls, onChange }) {
+  return (
+    <div>
+      <div className="settings-preference-heading mb-2">
+        <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-zinc-600">Caller Authentication</p>
+        <p className="mt-1 text-[12px] leading-5 text-zinc-500">Payment links, private records, and changes to existing appointments or profiles always require verification.</p>
+      </div>
+      <div className="space-y-2">
+        <PreferenceToggleCard
+          compact={compact}
+          icon={CalendarCheck}
+          title="Verify New Bookings"
+          description="Require callers to verify before booking a new appointment."
+          value={calls?.verify_new_bookings === true}
+          onChange={(value) => onChange('verify_new_bookings', value)}
+        />
+        <PreferenceToggleCard
+          compact={compact}
+          icon={Users}
+          title="Verify New Customer Registration"
+          description="Require a text verification code before creating a new customer record."
+          value={calls?.verify_new_registrations === true}
+          onChange={(value) => onChange('verify_new_registrations', value)}
+        />
+      </div>
+    </div>
+  );
+}
+
 function PreferenceToggleCard({ compact, className = '', icon: Icon, title, description, value, onChange }) {
   if (compact) {
     return (
@@ -764,7 +797,7 @@ function PreferenceToggleCard({ compact, className = '', icon: Icon, title, desc
           </div>
           <p className="mt-2 max-w-2xl text-[12px] leading-5 text-zinc-500">{description}</p>
         </div>
-        <Toggle value={value} onChange={onChange} />
+        <Toggle value={value} onChange={onChange} label={title} />
       </div>
     </div>
   );
@@ -4154,6 +4187,7 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
           .update(scopedAppConfig)
           .eq('id', _id)
           .eq('user_id', settingsOwnerId)
+          .eq('business_id', normalizedBusinessId)
           .select('*')
           .single();
         if (error) throw error;
@@ -4163,8 +4197,9 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
             .from('account_settings')
             .select('id')
             .eq('user_id', settingsOwnerId)
-          .limit(1)
-          .maybeSingle();
+            .eq('business_id', normalizedBusinessId)
+            .limit(1)
+            .maybeSingle();
         if (existingSettingsError && existingSettingsError.code !== 'PGRST116') throw existingSettingsError;
 
         if (existingSettings?.id) {
@@ -4173,6 +4208,7 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
             .update(scopedAppConfig)
             .eq('id', existingSettings.id)
             .eq('user_id', settingsOwnerId)
+            .eq('business_id', normalizedBusinessId)
             .select('*')
             .single();
           if (error) throw error;
@@ -4473,6 +4509,12 @@ const SettingsPage = ({ mobileUsage, onMobileUpgrade }) => {
                   onChange={(value) => updatePreference('general', 'show_setup_guide', value)}
                 />
               </div>
+
+              <CallerAuthenticationPreferences
+                compact={isPhone}
+                calls={settings.preferences?.calls}
+                onChange={(key, value) => updatePreference('calls', key, value)}
+              />
 
               <div>
                 <div className="settings-preference-heading mb-2">
