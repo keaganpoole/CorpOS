@@ -57,6 +57,48 @@ class InboundSMSVerificationTests(unittest.TestCase):
     def gate(self, tool, body=None, claims=None):
         return auth.gate(self.api, claims or self.claims, tool, body or {})[0]
 
+    def test_name_corrections_use_exact_fields_in_actual_update_handler(self):
+        import asyncio
+        from contextlib import ExitStack
+        from types import SimpleNamespace
+        from backend import main
+        before=copy.deepcopy(self.t.person)
+        req=SimpleNamespace(state=SimpleNamespace(internal_claims=self.claims))
+        body={"person_id":12,"name":"Bennett","confirmed":True}
+        async def parsed(_): return body
+        with ExitStack() as st:
+            for key,val in {"supabase":self.t.db,"supabase_admin":self.t.db,"load_business_by_id":self.api.load_business_by_id,
+                        "resolve_business_context":lambda *_:{"business":self.t.business,"user_id":"owner","receptionist":None},
+                        "parse_request_payload":parsed,"gate_intercom_write":lambda *_:None,
+                        "load_people_schema_rows":lambda *_:[], "schedule_backend_scenario_execution":Mock(),"record_intercom_write_action":Mock(),
+                        "get_twilio_auth_tuple":self.api.get_twilio_auth_tuple,"twilio_account_sid":self.api.twilio_account_sid,"requests":self.api.requests}.items():
+                st.enter_context(patch.object(main,key,val))
+            def update(): return asyncio.run(main.legacy_server_tool("update_person",req))
+            self.assertEqual(update()["status"],"authentication_required")
+            self.approve()
+            self.assertEqual(update()["status"],"explicit_name_fields_required")
+            self.assertEqual(self.t.db.data["people"][0],before)
+            # Explicit last name is the exact historical correction; first name
+            # must stay unchanged. Verify compound names and first-name changes.
+            body={"person_id":12,"last_name":"Bennett","confirmed":True}
+            result=update();self.assertTrue(result["updated"]);self.assertEqual(result["person"]["first_name"],before["first_name"]);self.assertEqual(result["person"]["last_name"],"Bennett")
+            body={"person_id":12,"last_name":"de la Cruz","confirmed":True}
+            result=update();self.assertEqual(result["person"]["first_name"],before["first_name"]);self.assertEqual(result["person"]["last_name"],"de la Cruz")
+            body={"person_id":12,"first_name":"Alexandra","confirmed":True}
+            result=update();self.assertEqual(result["person"]["first_name"],"Alexandra");self.assertEqual(result["person"]["last_name"],"de la Cruz")
+            body={"person_id":12,"first_name":"Avery Lee","last_name":"Smith-Jones","confirmed":True}
+            result=update();self.assertEqual(result["person"]["first_name"],"Avery Lee");self.assertEqual(result["person"]["last_name"],"Smith-Jones")
+            saved=copy.deepcopy(self.t.db.data["people"][0]);other=copy.deepcopy(self.t.db.data["people"][1]);
+            for invalid in ({"first_name":""},{"last_name":"   "},{"name":"Bennett","last_name":"Bennett"},{"custom_fields_json":json.dumps({"name":"Bennett"})}):
+                body={"person_id":12,"confirmed":True,**invalid};self.assertEqual(update()["status"],"explicit_name_fields_required");self.assertEqual(self.t.db.data["people"][0],saved)
+            body={"person_id":12,"last_name":"Not Confirmed","confirmed":False}
+            self.assertEqual(update()["status"],"confirmation_required");self.assertEqual(self.t.db.data["people"][0],saved)
+            body={"person_id":13,"last_name":"Wrong Customer","confirmed":True}
+            self.assertEqual(update()["status"],"unavailable");self.assertEqual(self.t.db.data["people"][1],other)
+            # Legacy unambiguous full names still work for in-flight requests.
+            body={"person_id":12,"name":"Alex Example","confirmed":True}
+            result=update();self.assertEqual(result["person"]["first_name"],"Alex");self.assertEqual(result["person"]["last_name"],"Example")
+            self.assertEqual(result["person"]["phone"],before["phone"]);self.assertEqual(result["person"]["email"],before["email"])
     def test_new_booking_settings_independent_of_mandatory_authentication(self):
         for bookings in (False, True):
             for registrations in (False, True):

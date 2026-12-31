@@ -839,6 +839,16 @@ def gate(api, claims, tool, payload):
                 return {"ok": False, "success": False, "status": "no_changes", "message": "No changes supplied. Do not use an update tool to look up records. No change was made."}, payload
             if not confirmed(payload):
                 return _confirmation_required(), payload
+            # Inbound now supplies exact first_name and/or last_name fields.
+            # Preserve the legacy full-name input for existing callers, but a
+            # single token is ambiguous and must never silently become a first name.
+            aliases = [values[key] for key in NAME_KEYS if key in values and values[key] not in (None, "")]
+            explicit = [values[key] for key in ("first_name", "last_name") if key in values]
+            if (any(not isinstance(value, str) or not value.strip() for value in explicit) or
+                    (aliases and (explicit or any(not isinstance(value, str) or len(value.split()) < 2 for value in aliases)
+                                  or len(set(aliases)) > 1))):
+                return {"ok": False, "success": False, "status": "explicit_name_fields_required",
+                        "message": "No change was made. Use first_name for an exact first name change, last_name for an exact surname change, or both for a full name change. Omit unchanged fields. Confirm the exact fields and values before retrying."}, payload
             # SMS possession is insufficient to change an authentication or
             # recovery channel. Demand verification at the existing email,
             # even if this call has already passed SMS verification.
