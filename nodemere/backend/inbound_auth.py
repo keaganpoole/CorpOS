@@ -173,6 +173,16 @@ def _consented(payload):
         turns = [(item.get("role"), item["message"].strip().casefold()) for item in history
                  if isinstance(item, dict) and item.get("role") in {"agent", "user"}
                  and isinstance(item.get("message"), str) and item["message"].strip()]
+        # A single spoken acknowledgement of the exact permitted send may
+        # precede the tool invocation. Never skip a new question, user turn,
+        # other destination, or another action.
+        if turns and turns[-1][0] == "agent" and re.fullmatch(
+            r"(?:(?:sure|okay|ok|of course|all right)[,.! ]+)?(?:i'll|i will|let me) "
+            r"send (?:the|a) verification link(?: to the email (?:we have )?on file)?(?: now)?[.!]?"
+            r"(?: let me know once (?:you've|you have) confirmed it[.!]?)?",
+            turns[-1][1].replace("\u2019", "'")
+        ):
+            turns = turns[:-1]
         if len(turns) < 2 or turns[-2][0] != "agent" or turns[-1][0] != "user":
             return False
         question, reply = turns[-2][1], turns[-1][1]

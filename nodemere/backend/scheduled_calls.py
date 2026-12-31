@@ -78,6 +78,16 @@ def business_clock_variables(business, *, now=None):
     }
 
 
+def inbound_calendar_variables(business, *, now=None):
+    """Clock for incoming calls, with an explicit unknown fallback."""
+    if business.get("business_timezone"):
+        try:
+            return business_clock_variables(business, now=now)
+        except HTTPException:
+            pass
+    return {"business_local_now": "", "business_timezone": ""}
+
+
 def resolve_intercom_schedule(payload, zone, *, now=None):
     scheduled_at = payload.get("scheduled_at")
     relative_minutes = payload.get("scheduled_in_minutes")

@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from fastapi import HTTPException
 
-from backend.scheduled_calls import ScheduledCalls, at_local_time, business_clock_variables, next_occurrence, outcome, resolve_intercom_schedule
+from backend.scheduled_calls import ScheduledCalls, at_local_time, business_clock_variables, inbound_calendar_variables, next_occurrence, outcome, resolve_intercom_schedule
 from backend.update_intercom_scheduled_calls import IMMEDIATE, update_dispatch_prompt, update_dispatch_tool
 
 
@@ -49,6 +49,17 @@ def test_intercom_session_clock_uses_business_timezone_and_current_timestamp():
         "business_local_now": "2026-12-05T16:41:24-05:00",
         "business_timezone": "America/New_York",
     }
+
+
+def test_inbound_calendar_handles_year_boundary_and_missing_timezone():
+    now = datetime(2027, 1, 1, 2, 0, tzinfo=timezone.utc)
+    assert inbound_calendar_variables({"business_timezone": "America/New_York"}, now=now) == {
+        "business_local_now": "2026-12-31T21:00:00-05:00",
+        "business_timezone": "America/New_York",
+    }
+    assert inbound_calendar_variables({"business_timezone": "Asia/Tokyo"}, now=now)["business_local_now"] == "2027-01-01T11:00:00+09:00"
+    for b in ({}, {"business_timezone": "bad-zone"}):
+        assert inbound_calendar_variables(b, now=now) == {"business_local_now": "", "business_timezone": ""}
 
 
 def test_recurring_calls_preserve_business_wall_time_across_daylight_saving():

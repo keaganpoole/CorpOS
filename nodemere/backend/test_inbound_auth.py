@@ -104,6 +104,27 @@ class InboundVerificationTests(unittest.TestCase):
             history["entries"][-1]["message"]=reply; body["conversation_history"]=json.dumps(history)
             self.assertFalse(auth._consented(body),reply)
 
+    def test_consent_survives_only_one_exact_send_acknowledgement(self):
+        def body(reply, tail):
+            consent=self.consent(); h=json.loads(consent["conversation_history"])
+            h["entries"][-1]["message"]=reply
+            h["entries"].extend({"role":r,"message":m} for r,m in tail)
+            consent["conversation_history"]=json.dumps(h)
+            return consent
+        bridges=("Sure, I’ll send the verification link to the email on file now.",
+                 "Sure, I’ll send the verification link now. Let me know once you’ve confirmed it.")
+        for bridge in bridges:
+            self.assertTrue(auth._consented(body("Yeah, sure, that's fine. Go ahead and send it.",[("agent",bridge)])))
+        for reply,tail in (
+            ("No, thanks.",[("agent",bridges[0])]),
+            ("Yes, but use my new email.",[("agent",bridges[0])]),
+            ("Yes.",[("agent","I'll send the verification link to your friend's email now.")]),
+            ("Yes.",[("agent","I'll send the verification link to the email on file now, right?")]),
+            ("Yes.",[("agent",bridges[0]),("agent",bridges[1])]),
+            ("Yes.",[("agent",bridges[0]),("user","Actually, wait.")]),
+        ):
+            self.assertFalse(auth._consented(body(reply,tail)))
+
     def test_verified_scope_and_own_lookup(self):
         self.verify()
         result,_=self.gate("lookup-customer",{"phone":self.person["phone"]})

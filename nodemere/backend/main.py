@@ -148,7 +148,7 @@ from .authorization import (Tenant, current_tenant, current_identity, resolve_te
 from .config import new_auth_client
 from .permissions import require_permission, route_permission
 from .scenario_engine import ScenarioEngine, validate_scenario_definition
-from .scheduled_calls import DispatchRejected, ScheduleCall, ScheduledCalls, build_tasks_router, business_clock_variables, business_zone, resolve_intercom_schedule
+from .scheduled_calls import DispatchRejected, ScheduleCall, ScheduledCalls, build_tasks_router, business_clock_variables, business_zone, inbound_calendar_variables, resolve_intercom_schedule
 from .verification_service import (
     complete_verification,
     create_verification_session,
@@ -8759,6 +8759,10 @@ async def twilio_inbound_webhook(request: Request):
             business,
         )
     mark("escalation_variables_added")
+    if not activation_test_call:
+        # Use the business's actual local calendar rather than the provider's
+        # default clock. Never make a malformed timezone block incoming calls.
+        register_payload["conversation_initiation_client_data"]["scenario_context"].update(inbound_calendar_variables(business))
     register_payload["conversation_initiation_client_data"]["scenario_context"] = {
         key: value
         for key, value in register_payload["conversation_initiation_client_data"]["scenario_context"].items()
