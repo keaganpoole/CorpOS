@@ -405,6 +405,16 @@ def gate(api, claims, tool, payload):
         if not sid:
             return unavailable(), payload
         return None, {**payload, "twilio_call_sid": sid}
+    if tool == "check-availability" and payload.get("exclude_appointment_id"):
+        try:
+            business = _context(api, claims); person = verified(api, claims)
+            if not business or not person:
+                return required(), payload
+            rows = api.supabase_admin.table("appointments").select("id").eq("business_id", business["id"]).eq("person_id", person["id"]).eq("id", payload["exclude_appointment_id"]).limit(1).execute().data or []
+            if not rows:
+                return unavailable(), payload
+        except Exception:
+            return unavailable(), payload
     if tool in PUBLIC:
         return None, payload
     try:
