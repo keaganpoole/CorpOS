@@ -178,7 +178,7 @@ def _consented(payload):
         # other destination, or another action.
         if turns and turns[-1][0] == "agent" and re.fullmatch(
             r"(?:(?:sure|okay|ok|of course|all right)[,.! ]+)?(?:i'll|i will|let me) "
-            r"send (?:the|a) verification link(?: to the email (?:we have )?on file)?(?: now)?[.!]?"
+            r"send (?:the|a) verification link(?: to (?:the|your) email (?:we have )?on file)?(?: now)?[.!]?"
             r"(?: let me know once (?:you've|you have) confirmed it[.!]?)?",
             turns[-1][1].replace("\u2019", "'")
         ):

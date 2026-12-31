@@ -112,7 +112,8 @@ class InboundVerificationTests(unittest.TestCase):
             consent["conversation_history"]=json.dumps(h)
             return consent
         bridges=("Sure, I’ll send the verification link to the email on file now.",
-                 "Sure, I’ll send the verification link now. Let me know once you’ve confirmed it.")
+                 "Sure, I’ll send the verification link now. Let me know once you’ve confirmed it.",
+                 "I’ll send the verification link to your email on file now.")
         for bridge in bridges:
             self.assertTrue(auth._consented(body("Yeah, sure, that's fine. Go ahead and send it.",[("agent",bridge)])))
         for reply,tail in (

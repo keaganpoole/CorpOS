@@ -4624,7 +4624,7 @@ def load_people_schema_rows(business_id: Optional[str]) -> list[dict]:
     try:
         return (
             supabase.table("people_schema")
-            .select("field_key,label,field_type,description,config,is_active")
+            .select("field_key,label,field_type,config,is_active")
             .eq("business_id", str(business_id))
             .eq("is_active", True)
             .execute()
@@ -4737,7 +4737,7 @@ PEOPLE_INTAKE_BASE_FIELDS = {
 }
 
 
-def build_people_intake_fields(business: Optional[dict]) -> list[dict]:
+def build_people_intake_fields(business: Optional[dict], *, schema_rows=None) -> list[dict]:
     if not business:
         return []
 
@@ -4754,7 +4754,7 @@ def build_people_intake_fields(business: Optional[dict]) -> list[dict]:
     if not enabled_keys:
         return []
 
-    custom_schema_rows = load_people_schema_rows(str(business_id) if business_id is not None else None)
+    custom_schema_rows = schema_rows if schema_rows is not None else load_people_schema_rows(str(business_id) if business_id is not None else None)
     custom_schema_by_key = {
         str(row.get("field_key")): row
         for row in custom_schema_rows
@@ -4798,8 +4798,8 @@ def build_people_intake_fields(business: Optional[dict]) -> list[dict]:
     return intake_fields
 
 
-def add_people_intake_dynamic_variables(dynamic_variables: dict, business: Optional[dict]):
-    intake_fields = build_people_intake_fields(business)
+def add_people_intake_dynamic_variables(dynamic_variables: dict, business: Optional[dict], *, schema_rows=None):
+    intake_fields = build_people_intake_fields(business, schema_rows=schema_rows)
     dynamic_variables["intake_fields_enabled_count"] = len(intake_fields)
 
     if not intake_fields:
@@ -4820,6 +4820,22 @@ def add_people_intake_dynamic_variables(dynamic_variables: dict, business: Optio
         "When creating a new person record, prioritize collecting every field in intake_fields. "
         "Treat them as required before the record is considered complete."
     )
+    return dynamic_variables
+
+
+def add_inbound_people_fields_dynamic_variables(dynamic_variables: dict, business: Optional[dict]):
+    """Expose definitions only, not anyone's private stored field values."""
+    rows = load_people_schema_rows(str(business.get("id"))) if business and business.get("id") else []
+    add_people_intake_dynamic_variables(dynamic_variables, business, schema_rows=rows)
+    definitions = []
+    for row in rows:
+        key = str(row.get("field_key") or "")
+        if not key.startswith("custom_") or row.get("is_active") is False:
+            continue
+        config = row.get("config") if isinstance(row.get("config"), dict) else {}
+        definitions.append({"key": key, "label": row.get("label") or key, "type": row.get("field_type") or "text",
+                            "options": config.get("options", []) if isinstance(config.get("options"), list) else []})
+    dynamic_variables["customer_update_fields"] = json.dumps(definitions, ensure_ascii=True)
     return dynamic_variables
 
 
@@ -8763,6 +8779,7 @@ async def twilio_inbound_webhook(request: Request):
         # Use the business's actual local calendar rather than the provider's
         # default clock. Never make a malformed timezone block incoming calls.
         register_payload["conversation_initiation_client_data"]["scenario_context"].update(inbound_calendar_variables(business))
+        add_inbound_people_fields_dynamic_variables(register_payload["conversation_initiation_client_data"]["scenario_context"], business)
     register_payload["conversation_initiation_client_data"]["scenario_context"] = {
         key: value
         for key, value in register_payload["conversation_initiation_client_data"]["scenario_context"].items()
@@ -9145,7 +9162,7 @@ async def route_call_compat(request: Request, _internal: None = Depends(require_
         "person_id": "",
         "customer_name": "",
     }
-    add_people_intake_dynamic_variables(dynamic_variables, business)
+    add_inbound_people_fields_dynamic_variables(dynamic_variables, business)
     add_escalation_dynamic_variables(dynamic_variables, business)
     if business:
         from . import main as payment_backend
