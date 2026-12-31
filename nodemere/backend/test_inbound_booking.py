@@ -43,10 +43,17 @@ class ExactBookingTests(unittest.TestCase):
             self.assertFalse(b.confirmed_slot(hist(reply=reply),self.slot,"Haircut","Kaitlyn"))
         self.assertFalse(b.confirmed_slot(hist(follow="Can we change to a different stylist?"),self.slot,"Haircut","Kaitlyn"))
 
+    def test_post_confirmation_caller_record_lookup(self):
+        h=json.loads(self.payload()["conversation_history"])
+        h["entries"].append({"role":"agent","message":"I'll quickly check the caller's booking record."})
+        self.assertTrue(b.confirmed_slot({"conversation_history":json.dumps(h)},self.slot,"Haircut","Kaitlyn"))
+        h["entries"][-1]["message"]="I'll look up another customer's booking record."
+        self.assertFalse(b.confirmed_slot({"conversation_history":json.dumps(h)},self.slot,"Haircut","Kaitlyn"))
     def test_old_and_new_reschedule_dates(self):
         orig={"date":"2027-02-06","time":"14:00"}
         q="I found your Haircut with Kaitlyn on February 6, 2027 at 2 PM. January 6, 2027 at 2 PM is available with Kaitlyn. Would you like me to move it to that date and time?"
         self.assertTrue(b.confirmed_slot(self.payload(q,"Yes, please move it to January 6, 2027 at 2 PM with Kaitlyn."),self.slot,"Haircut","Kaitlyn",reschedule=True,original=orig))
+        self.assertTrue(b.confirmed_slot(self.payload(q,"Yes, please. January 6th, 2027 at 2 PM with Kaitlyn, nothing else changed."),self.slot,"Haircut","Kaitlyn",reschedule=True,original=orig))
         self.assertFalse(b.confirmed_slot(self.payload(q,"Yes, please move it to January 7, 2027 at 2 PM."),self.slot,"Haircut","Kaitlyn",reschedule=True,original=orig))
         self.assertFalse(b.confirmed_slot(self.payload(q.replace("February 6","February 7"),"Yes, please move it to January 6, 2027 at 2 PM."),self.slot,"Haircut","Kaitlyn",reschedule=True,original=orig))
     def test_great_yes_and_harmless_reschedule_narration(self):

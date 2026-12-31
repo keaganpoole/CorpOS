@@ -91,6 +91,8 @@ def confirmed_slot(payload, slot, service_name, staff_name, *, reschedule=False,
             narration=turns[-1][1]
             if re.fullmatch(r"(?:i'll|i will) (?:update|move|reschedule) your appointment to .+, keeping (?:the )?service and stylist the same[.!]?",narration) and _reply_consistent(narration,slot,staff_name):
                 turns=turns[:-1]
+        if not reschedule and turns and turns[-1][0]=="agent" and re.fullmatch(r"(?:i'll|i will|let me) (?:quickly )?(?:check|look up|pull up|retrieve) (?:the )?(?:caller(?:'s)?|your)(?: current)? (?:booking|customer) (?:record|profile|account)[.!]?",turns[-1][1]):
+            turns=turns[:-1]
         if len(turns)<2 or turns[-2][0]!="agent" or turns[-1][0]!="user":return False
         q,a=turns[-2][1],turns[-1][1]
         a=re.sub(r"^(?:(?:uh+|um+|hmm+|well|great)[, .!]+)+","",a)
@@ -108,7 +110,7 @@ def confirmed_slot(payload, slot, service_name, staff_name, *, reschedule=False,
         # appointment with the intended new slot. Remove only the exact
         # original date/time belonging to the already verified record, and
         # require the caller to explicitly identify the NEW date/time.
-        if reschedule and original and "?" in q and "?" not in a and re.match(positive,a) and not re.search(negative,a) and re.search(r"\b(?:move|reschedule|change)\b",q) and re.search(r"\b(?:move|reschedule|change)\b",a):
+        if reschedule and original and "?" in q and "?" not in a and re.match(positive,a) and not re.search(negative,a) and re.search(r"\b(?:move|reschedule|change)\b",q)  :
             old=date.fromisoformat(str(original["date"]));new=date.fromisoformat(str(slot["date"]))
             if old!=new:
                 oldt=datetime.strptime(str(original["time"])[:5],"%H:%M").time()

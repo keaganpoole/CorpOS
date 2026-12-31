@@ -237,6 +237,7 @@ class InboundVerificationTests(unittest.TestCase):
             return {"appointment_id":aid,"status":"cancelled","conversation_history":json.dumps({"entries":[{"role":"agent","message":q},{"role":"user","message":reply}]})}
         self.assertIsNone(self.gate("update-appointment",body(base))[0])
         self.assertIsNone(self.gate("update-appointment",body(base,"Yes, please cancel that one. I won\'t need to rebook right now."))[0])
+        self.assertIsNone(self.gate("update-appointment",body(base,"Yes, please cancel that one. I don\'t need to rebook anything."))[0])
         self.assertEqual(self.gate("update-appointment",body(base,"No, I won\'t need to rebook right now."))[0]["status"],"confirmation_required")
         for q in (base.replace("2027","2026"),base.replace("9 AM","9 PM"),base.replace("9th","8th"),"Would you like me to cancel it?",base.replace("Would you like", "You also have one on January 10th, 2027, at 10 AM. Would you like")):
             self.assertEqual(self.gate("update-appointment",body(q))[0]["status"],"confirmation_required")
