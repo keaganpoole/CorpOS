@@ -290,7 +290,7 @@ def _lookup_narration(message):
         r"(?: so i can (?:update the (?:phone number|email(?: address)?) you confirmed|"
         r"make (?:that|the) (?:email|phone(?: number)?) update|"
         r"apply (?:those|the) confirmed updates|"
-        r"make (?:those|the) (?:(?:contact|confirmed) )?updates|"
+        r"make (?:those|the|both) (?:(?:two|contact|confirmed) )?updates|"
         r"make sure i update the right one|(?:help )?update (?:it|your (?:email(?: address)?|phone(?: number)?))))?\.?",
         msg))
 
