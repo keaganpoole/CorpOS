@@ -10502,7 +10502,7 @@ async def legacy_server_tool(
         if requested_staff_id:
             staff_query = staff_query.eq("id", requested_staff_id)
         staff_rows = staff_query.limit(200).execute().data or []
-        staff_rows = [st for st in staff_rows if st.get("staff_type") != "transfer_contact"]
+        staff_rows = [st for st in staff_rows if inbound_booking.bookable_staff(st)]
         rows = supabase.table("appointments").select("id,staff_id,date,time,duration,status").eq("business_id", business["id"]).eq("date", day).limit(1000).execute().data or []
         if len(rows) >= 1000:
             return {"ok": False, "available": False, "status": "unavailable", "message": "Calendar could not be fully checked. Offer staff help."}
@@ -10889,7 +10889,7 @@ async def legacy_server_tool(
                 return {"ok": False, "status": "invalid_slot", "appointment": None, "reason": "Exact future date, time, duration, customer, service and staff are required."}
             service = (supabase.table("services").select("name,is_active").eq("business_id", business["id"]).eq("id", service_id).limit(1).execute().data or [None])[0]
             staff = (supabase.table("staff").select("full_name,staff_type,is_active,working_hours").eq("business_id", business["id"]).eq("id", staff_id).limit(1).execute().data or [None])[0]
-            if not service or not service.get("is_active") or not staff or not staff.get("is_active") or staff.get("staff_type")=="transfer_contact" or not get_staff_schedule_for_date(staff.get("working_hours"), appointment_date):
+            if not service or not service.get("is_active") or not inbound_booking.bookable_staff(staff) or not get_staff_schedule_for_date(staff.get("working_hours"), appointment_date):
                 return {"ok": False, "status": "unavailable", "appointment": None, "reason": "Service or staff is not available for booking."}
             requested_status = first_present(merged_payload, "status")
             if requested_status is not None and str(requested_status).lower() not in {"pending","confirmed"}:
@@ -11016,7 +11016,7 @@ async def legacy_server_tool(
                 return {"ok": False, "status": "unavailable", "appointment": None, "reason": "Service or staff not found."}
             service = (supabase.table("services").select("name,is_active").eq("business_id", business["id"]).eq("id", service_id).limit(1).execute().data or [None])[0]
             staff = (supabase.table("staff").select("full_name,staff_type,is_active,working_hours").eq("business_id", business["id"]).eq("id", staff_id).limit(1).execute().data or [None])[0]
-            if not service or not service.get("is_active") or not staff or not staff.get("is_active") or staff.get("staff_type")=="transfer_contact" or not get_staff_schedule_for_date(staff.get("working_hours"), slot["date"]):
+            if not service or not service.get("is_active") or not inbound_booking.bookable_staff(staff) or not get_staff_schedule_for_date(staff.get("working_hours"), slot["date"]):
                 return {"ok": False, "status": "unavailable", "appointment": None, "reason": "Service or staff not available for booking."}
             if not inbound_booking.confirmed_slot(payload, {**slot, "service_id": service_id, "staff_id": staff_id}, service.get("name"), staff.get("full_name"), reschedule=True, original=existing):
                 return {"ok": False, "status": "confirmation_required", "appointment": None, "reason": "State exact final service, staff member, full date including year and time as a question and wait for a separate affirmative response."}

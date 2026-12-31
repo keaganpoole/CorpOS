@@ -3,6 +3,10 @@ from datetime import date, datetime
 import json
 import re
 
+def bookable_staff(row):
+    """Escalation-only contacts, including the legacy role, do not own slots."""
+    return bool(row and row.get("is_active") is True and row.get("staff_type") not in {"transfer_contact", "authorized_representative"})
+
 def exact_fields(values, *, require_time=True):
     d = str(values.get("date") or "")
     t = str(values.get("time") or "")

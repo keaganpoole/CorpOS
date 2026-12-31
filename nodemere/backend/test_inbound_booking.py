@@ -7,6 +7,12 @@ class ExactBookingTests(unittest.TestCase):
     slot={"date":"2027-01-06","time":"14:00","duration":60}
     def payload(self,q="Can I book a Haircut with Kaitlyn on January 6, 2027 at 2 PM?",a="Yes, please."):
         return {"conversation_history":json.dumps({"entries":[{"role":"agent","message":q},{"role":"user","message":a}]})}
+    def test_bookable_staff_excludes_escalation_only_contacts(self):
+        for staff_type in ("transfer_contact","authorized_representative"):
+            self.assertFalse(b.bookable_staff({"is_active":True,"staff_type":staff_type}))
+        self.assertTrue(b.bookable_staff({"is_active":True,"staff_type":"team_member"}))
+        self.assertTrue(b.bookable_staff({"is_active":True,"staff_type":"both"}))
+        self.assertFalse(b.bookable_staff({"is_active":False,"staff_type":"team_member"}))
     def test_exact_time_and_date(self):
         self.assertTrue(b.exact_fields(self.slot))
         for patch in ({"date":"tomorrow"},{"date":"2027-02-30"},{"time":"25:00"},{"time":"2 PM"},{"duration":None},{"duration":0},{"duration":True}):
