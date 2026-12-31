@@ -24,6 +24,10 @@ class ExactBookingTests(unittest.TestCase):
         for a in ("No.","Actually, wait.","Yes, but at 3 PM.","My friend said yes.", "Yes, not that day.","Yes please book it at 3 PM.","Yes, with Alexis.","Yes, January 7, 2027.","Yes, please. I have work by 4 though, will it fit?","Yes, if I can finish before noon."):
             self.assertFalse(b.confirmed_slot(self.payload(a=a),self.slot,"Haircut","Kaitlyn"),a)
         self.assertFalse(b.confirmed_slot({},self.slot,"Haircut","Kaitlyn"))
+    def test_informational_sentence_then_exact_final_question(self):
+        q="Yes, the Haircut takes sixty minutes and a 2 PM start ends at 3 PM. Would you like me to book the Haircut with Kaitlyn on January 6, 2027 at 2 PM?"
+        self.assertTrue(b.confirmed_slot(self.payload(q,"Yes, please book that."),self.slot,"Haircut","Kaitlyn"))
+        self.assertFalse(b.confirmed_slot(self.payload(q.replace("at 2 PM?","at 3 PM?"),"Yes, please book it."),self.slot,"Haircut","Kaitlyn"))
     def test_duration_clarification_then_explicit_booking(self):
         def hist(reply="Yes, please book it. Haircut with Kaitlyn, January 6 at 2 PM.", follow="Does the whole haircut fit before then?",answer="The haircut is scheduled for 60 minutes and would finish by 3 PM. Would you like me to book it?"):
             return {"conversation_history":json.dumps({"entries":[{"role":"agent","message":"Can I book a Haircut with Kaitlyn on January 6, 2027 at 2 PM?"},{"role":"user","message":follow},{"role":"agent","message":answer},{"role":"user","message":reply}]})}

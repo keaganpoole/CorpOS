@@ -86,7 +86,11 @@ def confirmed_slot(payload, slot, service_name, staff_name, *, reschedule=False,
         positive=r"^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|absolutely|correct|that's right|please do|go ahead|sounds good|perfect)\b"
         negative=r"\b(?:no|not|never|don't|can't|cannot|won't|didn't|but|instead|wrong|different|wait|actually)\b"
         action=r"\b(?:book|booking|schedule|reschedule|move|change|confirm|correct|right|sound good|work for you)\w*\b"
-        if "?" in q and "?" not in a and re.search(action,q) and re.match(positive,a) and not re.search(negative,a) and not re.search(r"\b(?:if|though|provided that|as long as)\b",a) and _matches_slot(q,slot,service_name,staff_name) and _reply_consistent(a,slot,staff_name):
+        # An agent may answer an informational duration question and append
+        # one complete final booking question in the same spoken turn.
+        # Only the final QUESTION can authorize a write, not earlier times.
+        final_question=re.split(r"(?<=[.!])\s+(?=[a-z])",q)[-1]
+        if "?" in final_question and "?" not in a and re.search(action,final_question) and re.match(positive,a) and not re.search(negative,a) and not re.search(r"\b(?:if|though|provided that|as long as)\b",a) and (_matches_slot(q,slot,service_name,staff_name) or _matches_slot(final_question,slot,service_name,staff_name)) and _reply_consistent(a,slot,staff_name):
             return True
         # Natural reschedule confirmation may contrast the one existing
         # appointment with the intended new slot. Remove only the exact
