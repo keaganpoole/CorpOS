@@ -279,6 +279,67 @@ class InboundSMSVerificationTests(unittest.TestCase):
         self.assertEqual(auth.start(self.api,self.claims,valid)["status"],"pending")
         self.api.requests.post.assert_called_once()
 
+    def test_permission_question_before_prepare_same_agent_turn_requires_later_reply(self):
+        # Reproduces a real provider ordering from the booking scenario: the
+        # spoken permission question precedes the non-sending prepare result.
+        offer=auth.start(self.api,self.claims,{"phase":"prepare","confirmed":False,"channel":"sms"})
+        caller={"role":"user","message":"I'd like to make an appointment."}
+        question={"role":"agent","message":"May I text your calling number a code?"}
+        marker={"role":"tool","tool_results":[{"tool_name":"request_caller_verification","result_value":json.dumps(offer)}]}
+        reply={"role":"user","message":"Yep, go ahead."}
+        def send(history, channel="sms", **kw):
+            return auth.start(self.api,self.claims,{"phase":"send","confirmed":True,"channel":channel,"provider_turn_history":json.dumps({"x-elevenlabs-history":True,"entries":history}),**kw})
+        # No offer, no later caller reply, and a caller reply before preparation
+        # all remain blocked, even if the model marks confirmed true.
+        for invalid in ([caller,question,reply],[caller,question,marker],[caller,question,reply,marker],[caller,marker,question]):
+            self.assertEqual(send(invalid)["status"],"consent_required")
+        # A mere greeting before preparation is not the new caller's consent.
+        self.assertEqual(send([question,marker,reply])["status"],"consent_required")
+        email_offer=auth.start(self.api,self.claims,{"phase":"prepare","confirmed":False,"channel":"email"})
+        email_marker={"role":"tool","tool_results":[{"tool_name":"request_caller_verification","result_value":json.dumps(email_offer)}]}
+        self.assertEqual(send([caller,question,marker,reply,email_marker],channel="email")["status"],"consent_required")
+        self.assertEqual(send([caller,question,marker,reply,email_marker])["status"],"consent_required")
+        self.api.requests.post.assert_not_called()
+        self.assertEqual(self.t.db.data["requests"],[])
+        self.assertEqual(send([caller,question,marker,reply])["status"],"pending")
+        self.api.requests.post.assert_called_once()
+
+    def test_verified_call_reused_before_preparation_and_step_up_remains_required(self):
+        # A status-only check must never send anything or treat pending as verified.
+        status=auth.check(self.api,self.claims,{})
+        self.assertFalse(status["verified"])
+        self.assertEqual(status["verification_state"],"not_requested")
+        self.api.requests.post.assert_not_called()
+        self.approve()
+        status=auth.check(self.api,self.claims,{})
+        self.assertTrue(status["verified"]);self.assertEqual(status["verification_state"],"verified")
+        before=self.api.requests.post.call_count
+        for phase in ("prepare","send"):
+            result=auth.start(self.api,self.claims,{"phase":phase,"confirmed":phase=="send","channel":"sms"})
+            self.assertTrue(result["verified"]);self.assertTrue(result["verification_reused"])
+        self.assertEqual(self.api.requests.post.call_count,before)
+        # SMS cannot substitute for original-email proof on contact changes.
+        self.assertEqual(auth.start(self.api,self.claims,{"phase":"prepare","confirmed":False,"channel":"email"})["status"],"consent_required")
+        self.assertEqual(self.gate("update-person",{"person_id":12,"email":"changed@example.com","confirmed":True})["status"],"email_verification_required")
+        self.api.send_secure_link_email.assert_not_called()
+        other={**self.claims,"inbound_payment_call":"CA"+"c"*32}
+        self.assertEqual(auth.start(self.api,other,{"phase":"prepare","confirmed":False,"channel":"sms"})["status"],"consent_required")
+        self.t.person["email"]="changed@example.com"
+        self.assertEqual(auth.start(self.api,self.claims,{"phase":"prepare","confirmed":False,"channel":"sms"})["status"],"consent_required")
+        self.assertEqual(self.api.requests.post.call_count,before)
+
+    def test_email_verified_call_reuses_proof_for_sms_and_email_requests(self):
+        self.t.verify()
+        before=self.api.send_secure_link_email.call_count
+        for channel in ("sms","email"):
+            for phase in ("prepare","send"):
+                result=auth.start(self.api,self.claims,{"phase":phase,"confirmed":phase=="send","channel":channel})
+                self.assertEqual(result["status"],"verified")
+                self.assertEqual(result["channel"],"email")
+                self.assertTrue(result["verification_reused"])
+        self.assertEqual(self.api.send_secure_link_email.call_count,before)
+        self.api.requests.post.assert_not_called()
+
     def test_prepare_does_not_create_or_send_even_if_confirmed_true(self):
         result=auth.start(self.api,self.claims,{"phase":"prepare","confirmed":True,"channel":"sms"})
         self.assertEqual(result["status"],"consent_required")

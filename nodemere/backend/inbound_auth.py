@@ -379,7 +379,13 @@ def verified(api, claims, channel=None):
 
 
 def _status(status, channel, ok=True):
-    return {"ok": ok, "success": ok, "status": status, "channel": channel}
+    result = {"ok": ok, "success": ok, "status": status, "channel": channel,
+              "verified": status == "verified", "verification_state": status}
+    # ElevenLabs consumes the assigned `status` field; retain an explicit
+    # result so the model can reliably distinguish success from pending.
+    if status == "verified":
+        result["message"] = "This caller is verified for the current call. Continue ordinary protected requests without sending another verification. Contact changes still require verified existing email."
+    return result
 
 
 def _registration_status():
@@ -463,7 +469,8 @@ def check(api, claims, payload=None):
         for channel in ("email", "sms"):
             if _row(api, claims, channel):
                 return _check_channel(api, claims, business, channel, {})
-        return {"ok": False, "success": False, "status": "not_requested"}
+        return {"ok": False, "success": False, "status": "not_requested", "verified": False,
+                "verification_state": "not_requested", "message": "No completed verification on this call."}
     except Exception:
         logging.warning("Caller verification status unavailable")
         return unavailable()
@@ -506,8 +513,10 @@ def _separate_consent_turn(claims, channel, payload, *, allow_registration_offer
 
     The server tool binds provider_turn_history to system__conversation_history;
     the model cannot supply its own transcript as a tool argument. A genuine
-    preparation result must precede an agent message and a later caller
-    message. The model still judges the meaning of that reply. No dialogue,
+    preparation result and permission question must both precede a distinct
+    caller reply. The question may be immediately before the preparation in
+    the same agent turn; a reply before preparation cannot authorize sending.
+    The model still judges the meaning of that reply. No dialogue,
     keypad values, or raw history are retained or logged here.
     """
     def withheld(reason):
@@ -526,10 +535,25 @@ def _separate_consent_turn(claims, channel, payload, *, allow_registration_offer
         if not isinstance(entries, list):
             return withheld("provider_entries_missing")
         offered = asked = replied = False
+        seen_caller = False
+        last_spoken_role = None
         for entry in entries:
             if not isinstance(entry, dict):
                 continue
             role = entry.get("role")
+            # The provider can record a spoken question immediately before its
+            # non-sending prepare result within the same assistant turn. Count
+            # that question only if a caller has already spoken, and still
+            # require a NEW user turn after the matching prepare result. Never
+            # carry consent through a subsequent preparation/channel switch.
+            if role in {"agent", "user"} and isinstance(entry.get("message"), str) and entry["message"].strip():
+                if role == "agent" and offered:
+                    asked = True
+                elif role == "user":
+                    seen_caller = True
+                    if offered and asked:
+                        replied = True
+                last_spoken_role = role
             if role in {"tool", "agent"} and "tool_results" in entry:
                 results = entry.get("tool_results")
                 if not isinstance(results, list):
@@ -551,7 +575,8 @@ def _separate_consent_turn(claims, channel, payload, *, allow_registration_offer
                             offered = (channel == "sms" and marker.get("channel") == "sms" and
                                        marker.get("purpose") == "new_customer_registration" and
                                        marker.get("offer_id") == _id(claims, "registration-sms"))
-                            asked = replied = False
+                            asked = bool(offered and seen_caller and last_spoken_role == "agent")
+                            replied = False
                         continue
                     if isinstance(value, dict) and value.get("consent_stage") == "awaiting_caller_reply":
                         # A more recent offer (including a changed channel)
@@ -563,12 +588,8 @@ def _separate_consent_turn(claims, channel, payload, *, allow_registration_offer
                                    and value.get("channel") == channel
                                    and bool(claims)
                                    and value.get("offer_id") == _id(claims, channel))
-                        asked = replied = False
-            elif offered and isinstance(entry.get("message"), str) and entry["message"].strip():
-                if role == "agent":
-                    asked = True
-                elif role == "user" and asked:
-                    replied = True
+                        asked = bool(offered and seen_caller and last_spoken_role == "agent")
+                        replied = False
         if not offered:
             return withheld("no_matching_offer_result")
         if not asked:
@@ -580,9 +601,32 @@ def _separate_consent_turn(claims, channel, payload, *, allow_registration_offer
         return withheld("invalid_provider_history")
 
 
+def _reusable_status(api, claims, business, channel):
+    # SMS/routine requests may reuse either proven channel. An explicit email
+    # request may be a contact-change step-up: never substitute SMS for it.
+    for method in (("email", "sms") if channel == "sms" else ("email",)):
+        if _completed(api, claims, business, method):
+            return {**_status("verified", method), "verification_reused": True,
+                    "message": "Already verified for this call. No new verification message was sent. Continue the authorized request without asking again."}
+    if channel == "sms" and _registration_verified(api, claims, business):
+        return {**_registration_status(), "verification_reused": True}
+    return None
+
+
 def start(api, claims, payload):
     channel = payload.get("channel", "email")
     if channel not in {"email", "sms"}:
+        return unavailable()
+    # This is a read-only check against real call-bound proof. A repeat
+    # preparation should never reset verified status or encourage another send.
+    try:
+        business = _context(api, claims)
+        if business:
+            reused = _reusable_status(api, claims, business, channel)
+            if reused:
+                return reused
+    except Exception:
+        logging.warning("Caller verification status unavailable")
         return unavailable()
     # Fail closed on old/omitted phases, false confirmations, same-turn
     # calls, and unavailable provider history. No request or provider send is
@@ -597,7 +641,6 @@ def start(api, claims, payload):
     if not explicitly_prepared and not registration_prepared:
         return _consent_offer(claims, channel)
     try:
-        business = _context(api, claims)
         if not business:
             return unavailable()
         if claims.get("inbound_payment_verify_twilio") and not _verify_compatible_call(api, claims, business):
