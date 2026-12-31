@@ -404,6 +404,27 @@ def _confirmation_required():
             "message": "State the exact intended change as a question, wait for a separate explicit affirmative caller response, then retry once. No change was made."}
 
 
+def _transfer_consented(payload):
+    """A direct human-transfer request or a separate explicit yes to an offer.
+    'Can someone check?' is not permission to initiate another call."""
+    try:
+        raw=payload.get("conversation_history")
+        if not isinstance(raw,str) or len(raw)>512000:return False
+        turns=[(x["role"],x["message"].strip().casefold().replace("’","'")) for x in json.loads(raw)["entries"] if x.get("role") in ("agent","user") and isinstance(x.get("message"),str) and x["message"].strip()]
+        if turns and turns[-1][0]=="agent" and "?" not in turns[-1][1] and re.match(r"^(?:(?:sure|okay|ok|of course|all right)[,.! ]+)?(?:i'll|i will|i can|let me) (?:try (?:to )?)?(?:connect(?:ing)?|transfer(?:ring)?|put) you\b",turns[-1][1]):
+            turns=turns[:-1]
+        if not turns or turns[-1][0]!="user":return False
+        reply=turns[-1][1]
+        if re.search(r"\b(?:no|not|never|don't|can't|cannot|won't|maybe|instead|wait|hold off|not sure)\b",reply):return False
+        direct=r"\b(?:(?:please\s+)?(?:connect|transfer|put)\s+me\s+(?:to|with|through)|(?:can|could|may)\s+i\s+(?:speak|talk)\s+to\s+(?:a |someone|staff|the |your |an )|(?:i'd like to|i want to|i need to)\s+(?:speak|talk)\s+to\s+(?:a |someone|staff|the |your |an ))"
+        if re.search(direct,reply):return True
+        if len(turns)<2 or turns[-2][0]!="agent":return False
+        q=turns[-2][1]
+        if "?" not in q or not re.search(r"\b(?:connect(?:ing)?|transfer(?:ring)?|put you through|speak to|talk to)\b",q):return False
+        reply=re.sub(r"^(?:(?:uh+|um+|hmm+|well)[, .!]+)+","",reply)
+        return bool(re.match(r"^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|absolutely|of course|please do|go ahead)\b",reply))
+    except (KeyError,TypeError,ValueError,AttributeError):return False
+
 def gate(api, claims, tool, payload):
     """Return (immediate result, safe payload). Never resolve model-supplied
     record references before the caller-specific policy has run."""
@@ -417,6 +438,8 @@ def gate(api, claims, tool, payload):
         sid = claims.get("inbound_payment_call")
         if not sid:
             return unavailable(), payload
+        if not _transfer_consented(payload):
+            return {"ok": False, "status": "consent_required", "message": "Ask whether the caller would like a human transfer and wait for a separate clear yes. No transfer was initiated."}, payload
         return None, {**payload, "twilio_call_sid": sid}
     if tool == "check-availability" and payload.get("exclude_appointment_id"):
         try:

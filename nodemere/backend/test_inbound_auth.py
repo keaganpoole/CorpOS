@@ -67,6 +67,19 @@ class InboundVerificationTests(unittest.TestCase):
         return token
     def gate(self,tool,payload=None,claims=None):
         return auth.gate(self.api,claims or self.claims,tool,payload or {})
+    def test_transfer_requires_direct_request_or_separate_yes(self):
+        def body(*turns):
+            return {"conversation_history":json.dumps({"entries":[{"role":r,"message":m} for r,m in turns]})}
+        offer=("agent","I can try connecting you. Would you like me to try connecting you?")
+        narration=("agent","I'll try to connect you with staff now.")
+        for candidate in (body(("user","Can I talk to someone on staff who knows the exact policy?"),narration),
+                          body(offer,("user","Yes, please."),narration),body(("user","Please transfer me to a staff member."))):
+            self.assertIsNone(self.gate("transfer-call",candidate)[0])
+        for candidate in ({},body(("user","Can someone check if your ramp is accessible?"),offer,narration),
+                          body(offer,("user","Maybe, I guess."),narration),body(offer,("user","No, please don't."),narration),
+                          body(("user","Can someone check if my item was found?"),narration)):
+            self.assertEqual(self.gate("transfer-call",candidate)[0]["status"],"consent_required")
+
     def test_preverification_no_private_data(self):
         result,_=self.gate("lookup-customer",{"phone":self.person["phone"]})
         self.assertEqual(result["person"],{"id":12})
