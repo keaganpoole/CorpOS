@@ -108,7 +108,7 @@ def _confirmed(payload):
     # A clear yes may be followed by an ordinary statement that the caller
     # will complete the payment later. It does not make the send conditional.
     later = r"(?:i'll|i will) (?:deal with it|take care of it|pay it|check my email|check my inbox|open the link|complete the payment) (?:after we hang up|after this call|later|tonight when i get home|tonight|when i get home)(?:,? though)?"
-    suffix = rf"(?:please|thank you|thanks|go ahead|that works|that's fine|that'd be great|that would be great|{send}|{later}|let me know when (?:it's sent|it is sent|you've sent it|you send it))"
+    suffix = rf"(?:yes|yeah|yep|yup|sure|okay|ok|please|thank you|thanks|go ahead|that works|that's fine|that'd be great|that would be great|{send}|{later}|let me know when (?:it's sent|it is sent|you've sent it|you send it))"
     return re.fullmatch(rf"{ack}(?:[, .!;]+{suffix})*[.! ]*", a) is not None
 
 

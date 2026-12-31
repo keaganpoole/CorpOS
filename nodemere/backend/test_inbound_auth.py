@@ -80,6 +80,30 @@ class InboundVerificationTests(unittest.TestCase):
                           body(("user","Can someone check if my item was found?"),narration)):
             self.assertEqual(self.gate("transfer-call",candidate)[0]["status"],"consent_required")
 
+    def test_transfer_explicit_request_after_declining_email(self):
+        def body(*turns):
+            return {"conversation_history":json.dumps({"entries":[{"role":r,"message":m} for r,m in turns]})}
+        offer=("agent","I can't access invoice details. I can try connecting you with staff if you'd like.")
+        for answer in (
+            "Hmm, ok. Yeah, can you connect me with staff then? Maybe they can help.",
+            "Yeah, I'd rather not do the email thing. Okay, connect me to someone then.",
+            "Ok, fine. If staff have to handle it, then yeah, please connect me.",
+        ):
+            with self.subTest(answer=answer):
+                self.assertIsNone(self.gate("transfer-call",body(offer,("user",answer)))[0])
+        for answer in (
+            "Maybe transfer me to staff.",
+            "Can someone on staff check?",
+            "Don't connect me. Maybe some other time.",
+            "Can you connect me with staff? Actually, no, don't transfer me.",
+            "If someone is available, maybe transfer me.",
+            "I can't access my email, can someone check my account?",
+            "Can you connect me with staff? Wait, hold off.",
+            "Can I talk to a person? Actually, wait.",
+        ):
+            with self.subTest(answer=answer):
+                self.assertEqual(self.gate("transfer-call",body(offer,("user",answer)))[0]["status"],"consent_required")
+
     def test_preverification_no_private_data(self):
         result,_=self.gate("lookup-customer",{"phone":self.person["phone"]})
         self.assertEqual(result["person"],{"id":12})

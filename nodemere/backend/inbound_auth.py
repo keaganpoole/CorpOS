@@ -415,8 +415,30 @@ def _transfer_consented(payload):
             turns=turns[:-1]
         if not turns or turns[-1][0]!="user":return False
         reply=turns[-1][1]
-        if re.search(r"\b(?:no|not|never|don't|can't|cannot|won't|maybe|instead|wait|hold off|not sure)\b",reply):return False
+        # A caller may decline email verification and then explicitly request
+        # a human. Treat distinct, affirmative transfer commands as consent,
+        # but never infer consent from a general question about staff.
         direct=r"\b(?:(?:please\s+)?(?:connect|transfer|put)\s+me\s+(?:to|with|through)|(?:can|could|may)\s+i\s+(?:speak|talk)\s+to\s+(?:a |someone|staff|the |your |an )|(?:i'd like to|i want to|i need to)\s+(?:speak|talk)\s+to\s+(?:a |someone|staff|the |your |an ))"
+        refused_transfer = r"\b(?:don't|do not|never|no need to|not (?:to|ready to)|hold off(?: on)?|wait(?: before)?)\s+(?:please\s+)?(?:connect|transfer|put|connecting|transferring|speak|talk)"
+        withdrawn_transfer = r"\b(?:(?:connect|transfer|put)\s+me|(?:speak|talk)\s+to)\b[^.!?;]*[.!?;]+\s*(?:actually[, ]+)?(?:no|wait|hold off)\b"
+        if re.search(refused_transfer, reply) or re.search(withdrawn_transfer, reply):
+            return False
+        prior_offer = len(turns) >= 2 and turns[-2][0] == "agent" and re.search(r"\b(?:connect(?:ing)?|transfer(?:ring)?|put) you\b",turns[-2][1])
+        for clause in re.split(r"[.!?;]+", reply):
+            # Ignore uncertainty about whether staff can help when the actual
+            # request to connect is a separate, explicit clause. Do not accept
+            # if the transfer request itself is hesitant, negated or conditional.
+            if re.search(r"\b(?:no|not|never|don't|can't|cannot|won't|maybe|instead|wait|hold off|not sure|unless)\b",clause):
+                continue
+            direct_clause = re.search(direct,clause)
+            explicit_after_offer = bool(prior_offer and re.search(r"\b(?:please|yes[, ]+please) (?:connect|transfer) me\b",clause))
+            conditioned = re.search(r"\bif\b",clause)
+            # "If staff have to handle it" refers to the explicit prior offer,
+            # not to an unknown future event. The request itself is direct.
+            known_staff_condition = explicit_after_offer and re.search(r"\bif staff have to handle it\b",clause)
+            if (direct_clause or explicit_after_offer) and (not conditioned or known_staff_condition):
+                return True
+        if re.search(r"\b(?:no|not|never|don't|can't|cannot|won't|maybe|instead|wait|hold off|not sure|if|unless)\b",reply):return False
         if re.search(direct,reply):return True
         if len(turns)<2 or turns[-2][0]!="agent":return False
         q=turns[-2][1]
