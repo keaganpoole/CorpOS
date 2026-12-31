@@ -192,6 +192,18 @@ def _consented(payload):
         # or an ambiguous/negative reply. Ask again rather than assume consent.
         reply = reply.replace("\u2019", "'")
         reply = re.sub(r"^(?:(?:uh+|um+|hmm+|well)[, .!]+)+", "", reply)
+        # A caller may explicitly approve delivery to the existing address,
+        # then separately provide the new address they want SAVED. Do not
+        # interpret an address supplied as update data as a delivery redirect.
+        if "on file" in question:
+            separate_value = re.fullmatch(
+                r"((?:yes|yeah|yep|yup|sure|okay|ok|absolutely|of course)[^.!?]*"
+                r"(?:go ahead and send it|please send (?:it|the verification link)|send (?:it|the link) to the email on file))"
+                r"[.!]\s+(?:the|my) new email(?: address)? is [^\s@,;!?]+@[^\s@,;!?]+\.[a-z]{2,63}\.?",
+                reply,
+            )
+            if separate_value:
+                reply = separate_value.group(1)
         if re.search(r"\b(?:no|not|never|don\'t|can\'t|cannot|won\'t|didn\'t|shouldn\'t|but|instead|borrowed|friend|someone else|different email|new email|other email)\b", reply):
             return False
         positive = re.match(r"^(?:yes|yeah|yep|yup|sure|okay|ok|absolutely|of course)\b", reply)
@@ -314,7 +326,7 @@ def _identified_cancel_question(question, appointment):
                 (not re.search(r"\b[ap]\.?m\.?(?![a-z])", question) and re.search(iso_time, question)))
 
 
-def _write_confirmed(payload, *, kind, appointment=None):
+def _write_confirmed(payload, *, kind, appointment=None, custom_labels=None):
     """Require actual distinct caller turn after the exact requested change."""
     try:
         raw = payload.get("conversation_history")
@@ -324,11 +336,13 @@ def _write_confirmed(payload, *, kind, appointment=None):
         turns = [(x.get("role"), x["message"].strip().casefold()) for x in history
                  if isinstance(x, dict) and x.get("role") in {"agent", "user"}
                  and isinstance(x.get("message"), str) and x["message"].strip()]
-        if kind == "contact" and turns and turns[-1][0] == "agent" and _lookup_narration(turns[-1][1]):
+        if kind in ("contact", "custom") and turns and turns[-1][0] == "agent" and _lookup_narration(turns[-1][1]):
             turns = turns[:-1]
         if len(turns) < 2 or turns[-2][0] != "agent" or turns[-1][0] != "user":
             return False
         q, a = turns[-2][1], turns[-1][1].replace("\u2019", "'")
+        if kind == "custom" and any(str(v).casefold() == "no preference" for k,v in payload.items() if str(k).startswith("custom_")):
+            a = a.replace("no preference", "")
         if "?" not in q or re.search(r"\b(?:no|not|never|don't|can't|cannot|won't|didn't|but|instead|wrong|different)\b", a):
             return False
         a = re.sub(r"^(?:(?:uh+|um+|hmm+|well)[, .!]+)+", "", a)
@@ -336,6 +350,26 @@ def _write_confirmed(payload, *, kind, appointment=None):
             return False
         if kind == "cancel":
             return ("cancel" in q and "appointment" in q) or _identified_cancel_question(q, appointment)
+        if kind == "custom":
+            changes = {k:v for k,v in payload.items() if str(k).startswith("custom_")}
+            if not changes or not any(word in q for word in ("change", "update", "correct", "confirm", "set", "save", "right", "clear", "remove")):
+                return False
+            def normalized(s):
+                return " ".join(re.findall(r"\w+", str(s).casefold()))
+            question = normalized(q)
+            for key, value in changes.items():
+                label = (custom_labels or {}).get(key) or key.removeprefix("custom_").replace("_", " ")
+                words = normalized(label).split()
+                if not words or not all(re.search(r"\b" + re.escape(word.rstrip("s")) + r"s?\b", question) for word in words):
+                    return False
+                if value is None or value == "":
+                    if not re.search(r"\b(clear|remove|blank|empty)\b", question):
+                        return False
+                else:
+                    vals = value if isinstance(value, list) else [value]
+                    if not vals or any(isinstance(v, (dict, list)) or not normalized(v) or not re.search(r"\b" + re.escape(normalized(v)) + r"\b", question) for v in vals):
+                        return False
+            return True
         phone = payload.get("customer_phone") or payload.get("phone")
         email = payload.get("customer_email") or payload.get("email")
         if phone and _phone(phone)[-10:] not in contact_digits(q):
@@ -444,6 +478,19 @@ def gate(api, claims, tool, payload):
             # Never permit a caller-controlled JSON field to replace the
             # provider-supplied history.
             values["conversation_history"] = payload.get("conversation_history")
+            writable = {"name", "full_name", "customer_name", "first_name", "last_name", "phone", "email", "customer_email", "customer_phone",
+                        "street_address", "city", "state", "zip_code", "preferred_contact_method", "preferred_language", "best_time_to_contact",
+                        "consent_sms", "do_not_call", "do_not_text", "source", "lead_source_detail", "special_instructions", "notes", "status", "tags"}
+            if not any(k in writable or str(k).startswith("custom_") for k in values if k != "custom_fields_json"):
+                return {"ok": False, "success": False, "status": "no_changes", "message": "No changes supplied. Do not use an update tool to look up records. No change was made."}, payload
+            custom_keys = [k for k in values if str(k).startswith("custom_") and k != "custom_fields_json"]
+            if custom_keys:
+                schema = (api.supabase_admin.table("people_schema").select("field_key,label").eq("business_id", business["id"]).eq("is_active", True).execute().data or [])
+                labels = {row.get("field_key"):row.get("label") for row in schema}
+                custom_values = {k:values[k] for k in custom_keys}
+                custom_values["conversation_history"] = payload.get("conversation_history")
+                if any(k not in labels for k in custom_keys) or not _write_confirmed(custom_values, kind="custom", custom_labels=labels):
+                    return _confirmation_required(), payload
             if any(values.get(k) for k in ("phone", "customer_phone", "email", "customer_email")):
                 if not _write_confirmed(values, kind="contact"):
                     return _confirmation_required(), payload

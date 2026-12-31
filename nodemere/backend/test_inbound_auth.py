@@ -125,6 +125,26 @@ class InboundVerificationTests(unittest.TestCase):
         ):
             self.assertFalse(auth._consented(body(reply,tail)))
 
+    def test_consent_on_file_with_separate_new_email_update_value(self):
+        def body(reply):
+            payload=self.consent();h=json.loads(payload["conversation_history"])
+            h["entries"][-1]["message"]=reply;payload["conversation_history"]=json.dumps(h);return payload
+        self.assertTrue(auth._consented(body("Yes, go ahead and send it. The new email is qa.1312bce@example.com.")))
+        for reply in ("Yes, but send it to my new email instead.","Yes, send it to my new email qa@example.com.","Yes, go ahead and send it. The new email is qa@example.com. Send the link there.","No, please send it to my new email.","Yes, the new email is qa@example.com."):
+            self.assertFalse(auth._consented(body(reply)))
+
+    def test_custom_update_requires_nonempty_exact_separately_confirmed_values(self):
+        self.verify()
+        self.db.data["people_schema"]=[{"business_id":21,"is_active":True,"field_key":"custom_hair_density","label":"Hair Density"},{"business_id":21,"is_active":True,"field_key":"custom_goal","label":"Hair Goals"}]
+        self.assertEqual(self.gate("update-person",{"person_id":12})[0]["status"],"no_changes")
+        self.assertEqual(self.gate("update-person",{"person_id":12,"custom_fields_json":"{}"})[0]["status"],"no_changes")
+        def body(q="Can I update your hair density to High and hair goal to Reduce frizz?",a="Yes, that's correct.",**custom):
+            return {"person_id":12,"custom_fields_json":json.dumps(custom or {"custom_hair_density":"High","custom_goal":"Reduce frizz"}),"conversation_history":json.dumps({"entries":[{"role":"agent","message":q},{"role":"user","message":a}]})}
+        self.assertIsNone(self.gate("update-person",body())[0])
+        for candidate in (body("Can I update your questionnaire?"),body(a="No, wait."),body(custom_hair_density="Low",custom_goal="Reduce frizz"),body(custom_unknown="High"),body("Can I read your hair density and hair goal?")):
+            self.assertEqual(self.gate("update-person",candidate)[0]["status"],"confirmation_required")
+        self.assertEqual(self.gate("update-person",{**body(),"person_id":13})[0]["status"],"unavailable")
+
     def test_verified_scope_and_own_lookup(self):
         self.verify()
         result,_=self.gate("lookup-customer",{"phone":self.person["phone"]})
