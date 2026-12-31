@@ -382,6 +382,13 @@ def _status(status, channel, ok=True):
     return {"ok": ok, "success": ok, "status": status, "channel": channel}
 
 
+def _registration_status():
+    # A verified new phone is not a customer profile. Keep the status used by
+    # the existing ElevenLabs assignment, and make the narrower scope explicit.
+    return {**_status("verified", "sms"), "verification_scope": "registration_phone_only",
+            "message": "Only the calling number is verified. No customer record exists yet. Collect every configured required intake field before create_person; do not guess or skip fields. Reuse this proof after successful profile creation."}
+
+
 def _cancel_sms(api, claims):
     api.supabase_admin.table("requests").update({"status": "cancelled", "updated_at": now_utc().isoformat()}).eq("id", _id(claims, "sms")).eq("business_id", claims["business_id"]).eq("status", "pending").execute()
 
@@ -394,7 +401,7 @@ def _check_channel(api, claims, business, channel, payload):
     if not person:
         return _sms_fallback() if channel == "sms" else unavailable()
     if row.get("status") == "completed":
-        return _status("verified", channel)
+        return _status("verified", channel) if person.get("id") is not None else _registration_status()
     if row.get("status") != "pending":
         return _sms_fallback() if channel == "sms" else unavailable()
     if channel != "sms":
@@ -422,8 +429,10 @@ def _check_channel(api, claims, business, channel, payload):
         res = api.supabase_admin.table("requests").update({
             "status": "completed", "completed_at": completed_at, "updated_at": completed_at
         }).eq("id", _id(claims, "sms")).eq("business_id", claims["business_id"]).eq("status", "pending").gt("expires_at", completed_at).execute()
-        if res.data and (_completed(api, claims, business, "sms") or _registration_verified(api, claims, business)):
+        if res.data and _completed(api, claims, business, "sms"):
             return _status("verified", "sms")
+        if res.data and _registration_verified(api, claims, business):
+            return _registration_status()
         return _sms_fallback()
     except Exception:
         # Do not log exception payloads: they may contain the OTP or number.
@@ -447,8 +456,10 @@ def check(api, claims, payload=None):
         if "code" in payload:
             return _check_channel(api, claims, business, "sms", payload)
         for channel in ("email", "sms"):
-            if _completed(api, claims, business, channel) or (channel == "sms" and _registration_verified(api, claims, business)):
+            if _completed(api, claims, business, channel):
                 return _status("verified", channel)
+            if channel == "sms" and _registration_verified(api, claims, business):
+                return _registration_status()
         for channel in ("email", "sms"):
             if _row(api, claims, channel):
                 return _check_channel(api, claims, business, channel, {})
