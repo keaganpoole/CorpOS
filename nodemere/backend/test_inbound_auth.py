@@ -142,6 +142,8 @@ class InboundVerificationTests(unittest.TestCase):
         def body(q="Can I update your hair density to High and hair goal to Reduce frizz?",a="Yes, that's correct.",**custom):
             return {"person_id":12,"custom_fields_json":json.dumps(custom or {"custom_hair_density":"High","custom_goal":"Reduce frizz"}),"conversation_history":json.dumps({"entries":[{"role":"agent","message":q},{"role":"user","message":a}]})}
         self.assertIsNone(self.gate("update-person",body())[0])
+        self.assertIsNone(self.gate("update-person",body(a="Yes, that's right. With no other changes."))[0])
+        self.assertEqual(self.gate("update-person",body(a="No, wait. No other changes."))[0]["status"],"confirmation_required")
         for candidate in (body("Can I update your questionnaire?"),body(a="No, wait."),body(custom_hair_density="Low",custom_goal="Reduce frizz"),body(custom_unknown="High"),body("Can I read your hair density and hair goal?")):
             self.assertEqual(self.gate("update-person",candidate)[0]["status"],"confirmation_required")
         self.assertEqual(self.gate("update-person",{**body(),"person_id":13})[0]["status"],"unavailable")

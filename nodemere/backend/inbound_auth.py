@@ -341,6 +341,10 @@ def _write_confirmed(payload, *, kind, appointment=None, custom_labels=None):
         if len(turns) < 2 or turns[-2][0] != "agent" or turns[-1][0] != "user":
             return False
         q, a = turns[-2][1], turns[-1][1].replace("\u2019", "'")
+        # Limiting an affirmative request to the confirmed fields is not a
+        # refusal. Preserve every other negative or correction in the reply.
+        if kind in ("contact", "custom"):
+            a = re.sub(r"\bno (?:other|additional|extra) changes\b", "", a)
         if kind == "custom" and any(str(v).casefold() == "no preference" for k,v in payload.items() if str(k).startswith("custom_")):
             a = a.replace("no preference", "")
         if "?" not in q or re.search(r"\b(?:no|not|never|don't|can't|cannot|won't|didn't|but|instead|wrong|different)\b", a):
