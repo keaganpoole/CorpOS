@@ -96,134 +96,38 @@ class InboundPaymentTests(unittest.TestCase):
 
     def test_unconfirmed_or_prior_contact_change_neutral(self):
         self.assertEqual(self.send(confirmed=False),payment.NEUTRAL)
-        for text in ("No","Yes, but send it somewhere else","Don't send it"):
-            self.assertEqual(self.send(history=self.history[:-1]+[{"role":"user","message":text}]),payment.NEUTRAL)
-        for name in ("update_person","create_person","send_payment_link"):
-            history=self.history[:1]+[{"role":"agent","tool_requests":[{"tool_name":name}]}]+self.history[1:]
-            self.assertEqual(self.send(history=history),payment.NEUTRAL)
+        for name in ("update_person","update_customer","inbound_update_person","inbound-update-person","create_person","send_payment_link","inbound_send_payment_link"):
+            for key in ("tool_requests","tool_results","tool_calls"):
+                history=self.history[:1]+[{"role":"agent",key:[{"tool_name":name}]}]+self.history[1:]
+                self.assertEqual(self.send(history=history),payment.NEUTRAL)
         self.mail.assert_not_called()
 
-    def test_natural_payment_confirmation_accepts_same_email_but_not_a_new_instruction(self):
+    def test_natural_payment_consent_is_not_reinterpreted(self):
         for text in (
-            "Yeah, go ahead and send it to that email. Let me know when it's sent.",
-            "Yes, please send it to that email.",
-            "Yes, please, that'd be great. Send it to that email.",
-            "Yes, please, go ahead and send it to that email.",
-            "Yeah, please send it to that email.",
-            "Yeah, go ahead and send it to that email, please.",
-            "Yeah, go ahead and send it. I'll deal with it after we hang up, though.",
-            "Yes, please send the payment link. I'll pay it tonight when I get home.",
-            "Ok, yes, please send the payment link to my email on file.",
-            "Yes, I already said yes. Please just request it now, and tell me if the request was received.",
-            "Yeah, that works. Send it to the one on file.",
-            "Yeah, go ahead and request it. I just need the existing one for that missed payment.",
-            "Yeah, please send it. I just want the one from the reminder email.",
-            "Yes, please send it to that email. I'm good with that.",
+            "Yeah, go ahead and send it. I'll take care of it right after we hang up.",
+            "Yes, please send that existing payment link to my email. That's what I need so I can pay before I leave.",
+            "Yes, please send the existing payment link to that email. Just the link, no charge.",
+            "Yeah, please. I just want the existing one from the salon, not a new payment.",
+            "Sure, yup, absolutely."
         ):
             with self.subTest(reply=text):
                 before=self.mail.call_count
-                self.send(history=self.history[:-1]+[{"role":"user","message":text}])
+                self.send(history=self.history[:-1]+[{"role":"user","message":text}],confirmed=True)
                 self.assertEqual(self.mail.call_count,before+1)
-        for text in (
-            "Yeah, that works. I can just do it when I get home, right?",
-            "Yes, but send it to another email.",
-            "Yes, if it doesn't charge me as soon as I open it.",
-            "Yes, what is my balance?",
-            "Yes, go ahead and send it to my new email.",
-            "No, please don't send it.",
-            "Yes, please send it. Change my email first.",
-        ):
-            with self.subTest(reply=text):
-                before=self.mail.call_count
-                self.send(history=self.history[:-1]+[{"role":"user","message":text}])
-                self.assertEqual(self.mail.call_count,before)
+        # The structured false verdict must block regardless of text.
         before=self.mail.call_count
-        for name in ("inbound_update_person","inbound-update-person","update_customer","inbound_send_payment_link"):
-            history=self.history[:1]+[{"role":"agent","tool_requests":[{"tool_name":name}]}]+self.history[1:]
-            self.send(history=history)
-        self.assertEqual(self.mail.call_count,before)
-        self.send(history=self.history[:1]+[{"role":"agent","message":"A payment link would go to the email on file. Can I ask what your email is?"},{"role":"user","message":"Yes"}])
+        for text in ("No, please don't send it.", "Maybe, later.", "Actually, wait.", "Yes, please."):
+            self.send(history=self.history[:-1]+[{"role":"user","message":text}],confirmed=False)
         self.assertEqual(self.mail.call_count,before)
 
-    def test_realistic_consent_with_bounded_benign_context(self):
-        valid = (
-            "Yes, please send it to the email on file. I accept that, go ahead.",
-            "Yeah, please send it to the email on file. I'll look at it tomorrow when I'm home.",
-            "Yes, please, send it to the one you have on file. Then I'll check for it.",
-            "Yeah, go ahead and send that one, the link that was already requested.",
-            "Yes, please send it. That's what I was hoping for.",
-            "Yes, I already said yes, please send it. Can you just tell me when it's sent so I know to look?",
-            "Yes, please, but just the existing link if there is one. I don't want anything new charged.",
-            "Sure, request the payment link. I'll look for it after this call.",
-            "Yes, please send it. I'll check my inbox tomorrow.",
-            "Yes, send the payment link to the email on file. I'll open the link later.",
-            "Yes, please send the payment link to that email. I'll take care of it after work.",
-            "Sure, send it. I'll check for it after dinner.",
-            "Yes, send it. I'll look for it later this evening.",
-            "Yeah, please send it. Just the existing link, not a new payment.",
-
-        )
-        for text in valid:
-            with self.subTest(reply=text):
-                before=self.mail.call_count
-                self.send(history=self.history[:-1]+[{"role":"user","message":text}])
-                self.assertEqual(self.mail.call_count,before+1)
-        blocked = (
-            "Yes, please send it. Can you just tell me what I owe?",
-            "Yes, please, but only if it doesn't charge me.",
-            "Yes, please send it to the email on file. Actually, wait.",
-            "Yes, please send it to the other email.",
-            "Sure, only if you can send it to my daughter.",
-            "Yes, please send it. I don't want anything new charged, and change the email first.",
-            "Yes, please send it. Can you tell me if the request was received? Actually, no.",
-            "Yes, please send the existing link if another customer can pay with it.",
-            "Yes, please send it if a person verifies my address.",
-            "Maybe, I'll look at it tomorrow when I'm home.",
-        )
-        for text in blocked:
-            with self.subTest(reply=text):
-                before=self.mail.call_count
-                self.send(history=self.history[:-1]+[{"role":"user","message":text}])
-                self.assertEqual(self.mail.call_count,before)
-
-    def test_repeated_same_offer_existing_only(self):
-        history=self.history[:1]+[
-            {"role":"agent","message":"I can request an existing secure payment link, if one is available. Would you like me to send it to the email already on file?"},
-            {"role":"user","message":"Yes, please send it to the email on file, but only if there's already one. Do you know which bill it was?"},
-            {"role":"agent","message":"I can't tell which bill it was. I can request an existing secure payment link be sent to the email on file, if one is available. Would you like me to send it to the email already on file?"},
-            {"role":"user","message":"Yes, please, go ahead and request it. If there's not one already, I don't need a new one."},
-        ]
-        self.send(history=history)
-        self.mail.assert_called_once()
-        history[-2]["message"]="I can request an existing payment link. Would you like me to send it to the new email instead?"
-        self.send(history=history)
-        self.mail.assert_called_once()
-
-    def test_same_link_confirmation_after_process_question(self):
-        history=self.history[:1]+[
-            {"role":"agent","message":"Would you like me to send a secure payment link to the email already on file?"},
-            {"role":"user","message":"Yeah, please send it. Then I just click it and pay, right?"},
-            {"role":"agent","message":"Yes, you can complete payment through the secure link. Would you like me to send it to the email already on file?"},
-            {"role":"user","message":"Yes, please send it to that email. I'm good with that."},
-        ]
-        self.send(history=history)
-        self.mail.assert_called_once()
-        history2=self.history[:1]+[
-            {"role":"agent","message":"Would you like me to send a secure payment link to the email already on file?"},
-            {"role":"user","message":"Yeah, go ahead and send it. Will it show me what I owe, though?"},
-            {"role":"agent","message":"I can't check or confirm what you owe. If an available payment link is sent, it will go to the email already on file. Would you like me to send it?"},
-            {"role":"user","message":"Yes, please send it. I get that it might not show what I owe, so I'll just check when I open it."},
-        ]
-        self.send(history=history2)
-        self.assertEqual(self.mail.call_count,2)
-        for earlier in (
-            "Send it to a new email instead?",
-            "Can you send it to another address?",
-            "Can you confirm my address?",
-        ):
-            wrong=history[:2]+[{"role":"user","message":earlier}]+history[3:]
-            self.send(history=wrong)
-        self.assertEqual(self.mail.call_count,2)
+    def test_structural_history_required_and_no_recipient_override(self):
+        for raw in ("", "[]", '{"entries":null}', '{"entries":["invalid"]}',
+                    '{"entries":[{"tool_requests":"invalid"}]}'):
+            with self.subTest(raw=raw):
+                payload=payment.InboundPaymentLink(customer_email="alex@example.com",confirmed=True,conversation_history=raw)
+                self.assertEqual(payment.handle_inbound_payment(self.api,self.claims,payload),payment.NEUTRAL)
+        self.assertEqual(self.send(email="different@example.com",confirmed=True),payment.NEUTRAL)
+        self.mail.assert_not_called()
 
     def test_wrong_payment_state_customer_metadata_url_or_multiple_neutral(self):
         for field,value in (("payment_status","paid"),("status","expired"),("livemode",False),

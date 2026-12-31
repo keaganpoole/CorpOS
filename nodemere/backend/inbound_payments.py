@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, StrictBool
 
 from .email_delivery_service import send_secure_link_email
-from .outbound_payments import PaymentLookup, contact_digits, verify_caller_turns
+from .outbound_payments import contact_digits
 
 NEUTRAL = {"status": "request_received"}
 
@@ -63,123 +63,37 @@ def _verify_compatible_call(api, claims, business):
 
 
 def _confirmed(payload):
-    if not payload.confirmed:
+    """The agent interprets consent. Only inspect structured prior tool events.
+
+    The caller-bound verified account, exact on-file recipient, existing eligible
+    Stripe object and provider idempotency are enforced independently. Retain
+    the trusted provider history only to prevent same-call repeat requests or
+    sends after a profile mutation; never inspect or classify spoken turns.
+    """
+    if payload.confirmed is not True:
         return False
     try:
-        verify_caller_turns(PaymentLookup(customer_email=payload.customer_email,
-                                         conversation_history=payload.conversation_history))
         history = json.loads(payload.conversation_history.get_secret_value())["entries"]
-    except Exception:
-        return False
-    # Explicit confirmation must immediately follow the payment-link request.
-    # Refuse any previous send attempt or contact-changing tool within this call.
-    for entry in history:
-        if not isinstance(entry, dict):
+        if not isinstance(history, list):
             return False
-        for key in ("tool_requests", "tool_results"):
-            for tool in entry.get(key) or []:
-                if isinstance(tool, dict) and str(tool.get("tool_name") or "").replace("-", "_") in {
-                    "send_payment_link", "inbound_send_payment_link", "inbound_update_person",
-                    "update_person", "update_customer", "update_record", "create_person", "create_record"
-                }:
+        prohibited = {
+            "send_payment_link", "inbound_send_payment_link", "inbound_update_person",
+            "update_person", "update_customer", "update_record", "create_person", "create_record"
+        }
+        for entry in history:
+            if not isinstance(entry, dict):
+                return False
+            for key in ("tool_requests", "tool_results", "tool_calls"):
+                events = entry.get(key) or []
+                if not isinstance(events, list):
                     return False
-    turns = [(e.get("role"), e["message"].strip().casefold()) for e in history
-             if isinstance(e.get("message"), str) and e.get("message").strip()
-             and e.get("role") in {"agent", "user"}]
-    if len(turns) < 2 or turns[-2][0] != "agent" or turns[-1][0] != "user":
+                if any(not isinstance(tool, dict) or
+                       str(tool.get("tool_name") or "").replace("-", "_") in prohibited
+                       for tool in events):
+                    return False
+        return True
+    except (ValueError, TypeError, KeyError, RecursionError):
         return False
-    question, reply = turns[-2][1], turns[-1][1]
-    # Match the actual final consent question, not an earlier explanation
-    # followed by an unrelated question. Accept only an email on file.
-    def final_question(text):
-        return re.split(r"(?<=[.!])\s+(?=[a-z])", text.replace("’", "'"))[-1]
-
-    def asks_for_link(text, *, allow_pronoun=False):
-        q = final_question(text)
-        explicit_destination = "email" in q and "on file" in q
-        # In the short follow-up case only, the agent can state the single
-        # on-file destination and payment-link type in the preceding sentence
-        # of the same turn, then ask "Would you like me to send it?".
-        short_destination = (allow_pronoun and "email" in text and "on file" in text
-                             and "payment link" in text
-                             and not re.search(r"\b(?:different|another|new) email\b", text))
-        return bool("?" in q and not re.search(r"\b(?:different|another|new|other) (?:email|address)\b|\binstead of\b", q)
-                    and (explicit_destination or short_destination)
-                    and ("payment link" in q or (allow_pronoun and re.search(r"\b(?:send|request) it\b", q)))
-                    and re.search(r"\b(?:would you like me to|do you want me to|can i|may i|shall i|should i|would you like to) (?:send|request)\b", q))
-
-    direct_question = asks_for_link(question)
-    # A caller can ask a brief process question after a complete link offer.
-    # Permit the agent to say "send it" on the very next confirmation only
-    # if that previous offer and intervening question are clearly about the
-    # same payment link, with no destination change.
-    contextual_question = False
-    if not direct_question and len(turns) >= 4 and asks_for_link(question, allow_pronoun=True):
-        r0, q0 = turns[-4]
-        r1, u1 = turns[-3]
-        contextual_question = (r0 == "agent" and r1 == "user" and asks_for_link(q0)
-                               and "?" in u1 and re.search(r"\b(?:click|open|link|pay|payment|complete|owe|balance|invoice|amount)\b", u1)
-                               and not re.search(r"\b(?:different|another|new|instead|don't|can't|wait|hold off)\b", u1))
-    # A full same-turn description can also disambiguate "send it" when
-    # repeated after an informational question. The preceding caller turn
-    # must not request a changed recipient, unrelated action or withdrawal.
-    if not direct_question and not contextual_question and len(turns) >= 3 and asks_for_link(question, allow_pronoun=True):
-        prev_role, prev_reply = turns[-3]
-        contextual_question = (
-            prev_role == "user" and "payment link" in question and "email" in question and "on file" in question
-            and not re.search(r"\b(?:different|another|new (?:email|address)|instead|don't|can't|wait|hold off|change (?:my|the) email|cancel)\b", prev_reply)
-        )
-    a = reply.replace("\u2019", "'").strip()
-    # An explicit agreement may carry a separate acknowledgement, a timing
-    # plan, or a restriction that is already inherent in blind resend. Parse
-    # those as benign context, not a new action. Still fail closed for
-    # unresolved questions about payment itself, withdrawal, redirection,
-    # contact changes or any other instruction.
-    a = re.sub(r"\bi (?:get|understand|know) that it (?:might|may|will) not show what i owe,? so i(?:'ll| will) (?:just )?check when i open it\b", "i will open the link later", a)
-    a = a.replace("tell me if the request was received", "tell me whether the request was received")
-    # Only these delivery-acknowledgement questions are nonconditional.
-    # A question about the actual charge, amount, recipient or next action
-    # must be answered before a new confirmation.
-    a = re.sub(
-        r"\b(?:can|could|would) you (?:just )?(?:tell me|let me know)(?: know)? (?:when|whether|if) (?:it(?:'s| is) sent|the request was received)(?: so i know (?:to look|when to check(?: my email)?))?\s*\?",
-        "tell me whether the request was received", a,
-    )
-    # "Only the existing link" and "no new charge" do not change the
-    # operation being authorized: this endpoint can neither create a link
-    # nor charge the caller. Normalize only the explicit safe restriction,
-    # not arbitrary "if", "but" or negative phrases.
-    safe_existing = (
-        r"\b(?:but )?(?:just|only) the existing (?:secure )?(?:payment )?link(?: (?:if|assuming) (?:there is one|it's already available|one exists))?\b",
-        r"\b(?:but )?only if there(?:'s| is) (?:already )?one\b",
-        r"\bif there(?:'s| is) not one already,? i don't need a new one\b",
-        r"\bi don't want (?:anything new charged|a new charge(?: made)?|to be charged again)\b",
-    )
-    # A caller can distinguish an existing link from buying/paying again.
-    a = re.sub(r"\b(?:just|only) the existing (?:payment )?link,? not a new (?:payment|charge|link|one)\b",
-               "i only want the existing link", a)
-    for pattern in safe_existing:
-        a = re.sub(pattern, "i only want the existing link", a)
-    if (not (direct_question or contextual_question)
-            or "?" in a
-            or re.search(r"\b(?:no|not|never|don't|can't|cannot|won't|wait|hold off|maybe|if|unless|instead|different|another|but|actually|new)\b", a)):
-        return False
-    a = re.sub(r"^(?:(?:uh+|um+|hmm+|well)[,. !]+)+", "", a)
-    # Recognize a definite affirmative core and bounded, independently safe
-    # continuations. Constrain the action and destination; do not interpret
-    # arbitrary trailing instructions as approval.
-    ack = r"(?:yes|yeah|yep|yup|sure|okay|ok|absolutely|of course|please do|go ahead|send it|that works|that's fine|that'd be great|that would be great)"
-    link = r"(?:it|that one|the (?:existing )?(?:secure )?payment link)"
-    destination = r"(?:that email(?: address)?|the one (?:you have )?on file|(?:the|my) email(?: address)? (?:already )?on file)"
-    send = rf"(?:go ahead and )?(?:just )?(?:send|request) {link}(?: now)?(?: to {destination})?"
-    later = (r"(?:then )?(?:i'll|i will) (?:just )?(?:deal with it|take care of it|pay it|check (?:my email|my inbox|for it)|look (?:at it|for it)|open the link|complete the payment)"
-             r"(?: (?:after (?:we hang up|this call|work|my shift|lunch|dinner|breakfast)|later(?: today| on| this (?:morning|afternoon|evening))?|tonight|tomorrow|this (?:morning|afternoon|evening|weekend)|in (?:a bit|a little while|an hour)|(?:when|once) (?:i get home|i'm home|i finish work|i get off work|i'm back at my computer|i get to my computer)|tonight when i get home|tomorrow when i'm home|tomorrow when i get home))?(?:,? though)?")
-    purpose = r"i (?:just|only) (?:need|want) the (?:existing one|existing (?:payment )?link|one from the reminder email)(?: for (?:that|the) missed payment)?"
-    reference = r"the (?:payment )?link that was already requested"
-    suffix = rf"(?:{ack}|please|thank you|thanks|i already said yes|i'm good with that|i accept that|that's what i was hoping for|{send}|{later}|{purpose}|{reference}|let me know when (?:it's sent|it is sent|you've sent it|you send it)|(?:and )?tell me whether the request was received)"
-    # Split at natural punctuation without requiring every benign clause to
-    # be a literal pre-enumerated combined sentence.
-    return re.fullmatch(rf"{ack}(?:[, .!;]+{suffix})*[.! ]*", a) is not None
-
 
 def _same_email(value, email):
     return isinstance(value, str) and value.strip().casefold() == email.casefold()

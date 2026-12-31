@@ -98,9 +98,12 @@ class ServiceDurationRoutesTests(unittest.TestCase):
         self.assertEqual(self.tool("check-availability",slot)["status"],"service_duration_unconfigured")
 
     def test_booking_rejects_guessed_duration_and_persists_correct_length(self):
-        slot={"service_id":self.service_id,"staff_id":self.staff_id,"person_id":12,"date":"2030-01-08","time":"10:00","duration":30,"status":"confirmed","conversation_history":json.dumps({"entries":[{"role":"agent","message":"Would you like me to book your Haircut with Alex on January 8, 2030 at 10 AM?"},{"role":"user","message":"Yes, please."}]})}
+        slot={"service_id":self.service_id,"staff_id":self.staff_id,"person_id":12,"date":"2030-01-08","time":"10:00","duration":30,"status":"confirmed","confirmed":True,"conversation_history":json.dumps({"entries":[{"role":"agent","message":"Would you like me to book your Haircut with Alex on January 8, 2030 at 10 AM?"},{"role":"user","message":"Yes, please."}]})}
         result=self.tool("create-appointment",slot)
         self.assertEqual(result["status"],"duration_mismatch")
+        self.assertEqual(self.db.data["appointments"],[])
+        for flag in (False,None,"true",1):
+            self.assertEqual(self.tool("create-appointment",{**slot,"duration":90,"confirmed":flag})["status"],"confirmation_required")
         self.assertEqual(self.db.data["appointments"],[])
         result=self.tool("create-appointment",{**slot,"duration":90})
         self.assertTrue(result["ok"],result)

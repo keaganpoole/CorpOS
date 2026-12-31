@@ -67,87 +67,33 @@ class InboundVerificationTests(unittest.TestCase):
         return token
     def gate(self,tool,payload=None,claims=None):
         return auth.gate(self.api,claims or self.claims,tool,payload or {})
-    def test_transfer_requires_direct_request_or_separate_yes(self):
-        def body(*turns):
-            return {"conversation_history":json.dumps({"entries":[{"role":r,"message":m} for r,m in turns]})}
-        offer=("agent","I can try connecting you. Would you like me to try connecting you?")
-        narration=("agent","I'll try to connect you with staff now.")
-        for candidate in (body(("user","Can I talk to someone on staff who knows the exact policy?"),narration),
-                          body(offer,("user","Yes, please."),narration),body(("user","Please transfer me to a staff member."))):
-            self.assertIsNone(self.gate("transfer-call",candidate)[0])
-        for candidate in ({},body(("user","Can someone check if your ramp is accessible?"),offer,narration),
-                          body(offer,("user","Maybe, I guess."),narration),body(offer,("user","No, please don't."),narration),
-                          body(("user","Can someone check if my item was found?"),narration)):
-            self.assertEqual(self.gate("transfer-call",candidate)[0]["status"],"consent_required")
+    def test_transfer_uses_explicit_structured_confirmation_and_signed_call(self):
+        # Consent interpretation belongs to the model. Backend validates the
+        # strict boolean and substitutes the actual signed call SID.
+        for phrase in ("Yeah, if you can connect me with someone.",
+                       "I'd rather not use the old email, please connect me.",
+                       "Yep, that'd be awesome.", "Absolutely, thanks."):
+            with self.subTest(phrase=phrase):
+                block, result = self.gate("transfer-call", {
+                    "confirmed": True, "twilio_call_sid": "forged-sid",
+                    "conversation_history": json.dumps({"entries":[{"role":"user","message":phrase}]})})
+                self.assertIsNone(block)
+                self.assertEqual(result["twilio_call_sid"], self.claims["inbound_payment_call"])
+        for flag in (False, None, "true", 1, 0):
+            self.assertEqual(self.gate("transfer-call", {"confirmed":flag})[0]["status"], "consent_required")
+        self.assertEqual(self.gate("transfer-call", {})[0]["status"], "consent_required")
+        self.assertEqual(self.gate("transfer-call", {"confirmed":True}, {**self.claims,"inbound_payment_call":None})[0]["status"], "unavailable")
 
-    def test_transfer_explicit_request_after_declining_email(self):
-        def body(*turns):
-            return {"conversation_history":json.dumps({"entries":[{"role":r,"message":m} for r,m in turns]})}
-        offer=("agent","I can't access invoice details. I can try connecting you with staff if you'd like.")
-        question=("agent","Would you like me to try connecting you with someone at the salon for help?")
-        self.assertIsNone(self.gate("transfer-call",body(question,("user","Yeah, please. I have to leave soon and can't finish this today, so I need someone at the salon to help.")))[0])
-        self.assertIsNotNone(self.gate("transfer-call",body(question,("user","I have to leave soon and can't finish this today, so I need someone at the salon to help.")))[0])
-        for answer in (
-            "Hmm, ok. Yeah, can you connect me with staff then? Maybe they can help.",
-            "Yeah, I'd rather not do the email thing. Okay, connect me to someone then.",
-            "Ok, fine. If staff have to handle it, then yeah, please connect me.",
-            "Hmm, ok. I don't want it sent to the old email, so yeah, please connect me with staff.",
-        ):
-            with self.subTest(answer=answer):
-                self.assertIsNone(self.gate("transfer-call",body(offer,("user",answer)))[0])
-        for answer in (
-            "Maybe transfer me to staff.",
-            "Can someone on staff check?",
-            "Don't connect me. Maybe some other time.",
-            "Can you connect me with staff? Actually, no, don't transfer me.",
-            "If someone is available, maybe transfer me.",
-            "I can't access my email, can someone check my account?",
-            "Can you connect me with staff? Wait, hold off.",
-            "Can I talk to a person? Actually, wait.",
-        ):
-            with self.subTest(answer=answer):
-                self.assertEqual(self.gate("transfer-call",body(offer,("user",answer)))[0]["status"],"consent_required")
-
-    def test_contextual_transfer_consents_and_withdrawals(self):
-        def body(question, reply):
-            return {"conversation_history":json.dumps({"entries":[
-                {"role":"agent","message":question},{"role":"user","message":reply}]})}
-        offer="I can try connecting you with a staff member. Would you like me to try?"
-        for reply in (
-            "Yeah, a person would be better. I just want to know if the payment can be reversed.",
-            "Hmm, ok. So you can't send it to her at all? Yeah, I guess connecting me to someone is fine then.",
-            "Oh, ok. Yeah, connecting me to someone at the salon would be great, thank you.",
-            "Yeah, connecting me with someone would be great. I don't want the link going to my old email.",
-            "Sure, a human person would be helpful.",
-        ):
-            with self.subTest(reply=reply):
-                self.assertIsNone(self.gate("transfer-call",body(offer,reply))[0])
-        for reply in (
-            "Could someone on staff answer that?",
-            "Maybe a person would be better.",
-            "Yeah, a person would be better. Actually, no.",
-            "Yes, connecting me to someone would be great. No, don't.",
-            "Yeah, a person would be better, only if they're available.",
-            "Yeah, connecting me to someone would be fine. Hold off.",
-            "Yeah, a person would be better. Not now.",
-        ):
-            with self.subTest(reply=reply):
-                self.assertEqual(self.gate("transfer-call",body(offer,reply))[0]["status"],"consent_required")
-        self.assertIsNotNone(self.gate("transfer-call",body("The salon has staff who may help.","Yeah, a person would be better."))[0])
-
-    def test_verification_affirmative_with_existing_payment_purpose(self):
-        def payload(reply):
-            return {"confirmed":True,"conversation_history":json.dumps({"entries":[
-                {"role":"agent","message":"If you'd like an existing secure payment link, can I send a verification link to the email we have on file?"},
-                {"role":"user","message":reply}]})}
-        self.assertTrue(auth._consented(payload("Ok, fair enough. Yeah, you can send the verification link, and I just want an existing payment link, not a new one.")))
-        for reply in (
-            "No, don't send the verification link, I just want an existing payment link, not a new one.",
-            "Yeah, you can send the verification link to a different email, and I just want an existing payment link, not a new one.",
-            "Yeah, you can send the verification link, and I just want an existing payment link, not a new one. Actually wait.",
-            "I'd like an existing payment link, not a new one.",
-        ):
-            self.assertFalse(auth._consented(payload(reply)))
+    def test_verification_accepts_structured_consent_independent_of_speech(self):
+        for flag in (False, None, "true", 1, 0):
+            self.assertEqual(self.start(confirmed=flag)["status"], "consent_required")
+        self.assertEqual(auth.start(self.api,self.claims,{})["status"], "consent_required")
+        self.api.send_secure_link_email.assert_not_called()
+        # Benign extra context must not invalidate an affirmative decision.
+        history=json.dumps({"entries":[{"role":"agent","message":"Can I send a verification link to your email on file?"},
+                                      {"role":"user","message":"Yep, go for it. Just the existing payment link, no new charge."}]})
+        self.assertEqual(self.start(confirmed=True,conversation_history=history)["status"], "pending")
+        self.api.send_secure_link_email.assert_called_once()
 
     def test_preverification_no_private_data(self):
         result,_=self.gate("lookup-customer",{"phone":self.person["phone"]})
@@ -161,9 +107,6 @@ class InboundVerificationTests(unittest.TestCase):
         self.assertNotIn("Different",str(result))
     def test_email_only_on_file_once_and_not_returned(self):
         self.assertEqual(self.start(confirmed=False)["status"],"consent_required")
-        self.assertEqual(self.start(conversation_history="")["status"],"consent_required")
-        self.assertEqual(self.start(conversation_history=json.dumps({"entries":[
-            {"role":"user","message":"I need to change my contact details."}]}))["status"],"consent_required")
         response=self.start(email="attacker@example.com",person_id=13)
         self.assertEqual(response["status"],"pending")
         self.assertEqual(self.api.send_secure_link_email.call_args.kwargs["recipient_email"],self.person["email"])
@@ -172,64 +115,19 @@ class InboundVerificationTests(unittest.TestCase):
         self.assertEqual(self.start()["status"],"pending")
         self.api.send_secure_link_email.assert_called_once()
         self.assertEqual(len(self.db.data["requests"]),1)
-    def test_natural_consent_from_actual_simulated_turns(self):
-        for reply in (
-            "Yeah, that's fine. I can still get into my old email, so go ahead and send it.",
-            "Yeah, sure, that works. Go ahead and send it.",
-            "Uh, ok, sure. Go ahead and send it.",
-            "Yes, that's fine. Send it to the email on file. I've got a schedule conflict, so I can't make it.",
-        ):
-            body=self.consent(); history=json.loads(body["conversation_history"])
-            history["entries"][-1]["message"]=reply; body["conversation_history"]=json.dumps(history)
-            self.assertTrue(auth._consented(body),reply)
-        for reply in ("No thanks", "Yes, but send it to my new email", "I didn't say go ahead", "My friend said go ahead"):
-            body=self.consent(); history=json.loads(body["conversation_history"])
-            history["entries"][-1]["message"]=reply; body["conversation_history"]=json.dumps(history)
-            self.assertFalse(auth._consented(body),reply)
-
-    def test_consent_survives_only_one_exact_send_acknowledgement(self):
-        def body(reply, tail):
-            consent=self.consent(); h=json.loads(consent["conversation_history"])
-            h["entries"][-1]["message"]=reply
-            h["entries"].extend({"role":r,"message":m} for r,m in tail)
-            consent["conversation_history"]=json.dumps(h)
-            return consent
-        bridges=("Sure, I’ll send the verification link to the email on file now.",
-                 "Sure, I’ll send the verification link now. Let me know once you’ve confirmed it.",
-                 "I’ll send the verification link to your email on file now.")
-        for bridge in bridges:
-            self.assertTrue(auth._consented(body("Yeah, sure, that's fine. Go ahead and send it.",[("agent",bridge)])))
-        for reply,tail in (
-            ("No, thanks.",[("agent",bridges[0])]),
-            ("Yes, but use my new email.",[("agent",bridges[0])]),
-            ("Yes.",[("agent","I'll send the verification link to your friend's email now.")]),
-            ("Yes.",[("agent","I'll send the verification link to the email on file now, right?")]),
-            ("Yes.",[("agent",bridges[0]),("agent",bridges[1])]),
-            ("Yes.",[("agent",bridges[0]),("user","Actually, wait.")]),
-        ):
-            self.assertFalse(auth._consented(body(reply,tail)))
-
-    def test_consent_on_file_with_separate_new_email_update_value(self):
-        def body(reply):
-            payload=self.consent();h=json.loads(payload["conversation_history"])
-            h["entries"][-1]["message"]=reply;payload["conversation_history"]=json.dumps(h);return payload
-        self.assertTrue(auth._consented(body("Yes, go ahead and send it. The new email is qa.1312bce@example.com.")))
-        for reply in ("Yes, but send it to my new email instead.","Yes, send it to my new email qa@example.com.","Yes, go ahead and send it. The new email is qa@example.com. Send the link there.","No, please send it to my new email.","Yes, the new email is qa@example.com."):
-            self.assertFalse(auth._consented(body(reply)))
-
-    def test_custom_update_requires_nonempty_exact_separately_confirmed_values(self):
+    def test_custom_update_requires_nonempty_configured_fields_and_confirmation(self):
         self.verify()
         self.db.data["people_schema"]=[{"business_id":21,"is_active":True,"field_key":"custom_hair_density","label":"Hair Density"},{"business_id":21,"is_active":True,"field_key":"custom_goal","label":"Hair Goals"}]
         self.assertEqual(self.gate("update-person",{"person_id":12})[0]["status"],"no_changes")
         self.assertEqual(self.gate("update-person",{"person_id":12,"custom_fields_json":"{}"})[0]["status"],"no_changes")
-        def body(q="Can I update your hair density to High and hair goal to Reduce frizz?",a="Yes, that's correct.",**custom):
-            return {"person_id":12,"custom_fields_json":json.dumps(custom or {"custom_hair_density":"High","custom_goal":"Reduce frizz"}),"conversation_history":json.dumps({"entries":[{"role":"agent","message":q},{"role":"user","message":a}]})}
-        self.assertIsNone(self.gate("update-person",body())[0])
-        self.assertIsNone(self.gate("update-person",body(a="Yes, that's right. With no other changes."))[0])
-        self.assertEqual(self.gate("update-person",body(a="No, wait. No other changes."))[0]["status"],"confirmation_required")
-        for candidate in (body("Can I update your questionnaire?"),body(a="No, wait."),body(custom_hair_density="Low",custom_goal="Reduce frizz"),body(custom_unknown="High"),body("Can I read your hair density and hair goal?")):
-            self.assertEqual(self.gate("update-person",candidate)[0]["status"],"confirmation_required")
-        self.assertEqual(self.gate("update-person",{**body(),"person_id":13})[0]["status"],"unavailable")
+        body={"person_id":12,"custom_fields_json":json.dumps({"custom_hair_density":"High","custom_goal":"Reduce frizz"})}
+        self.assertIsNone(self.gate("update-person",{**body,"confirmed":True})[0])
+        for flag in (False,None,"true",1):
+            self.assertEqual(self.gate("update-person",{**body,"confirmed":flag})[0]["status"],"confirmation_required")
+        self.assertEqual(self.gate("update-person",body)[0]["status"],"confirmation_required")
+        self.assertEqual(self.gate("update-person",{"person_id":12,"custom_fields_json":json.dumps({"custom_hair_density":"High","confirmed":True})})[0]["status"],"confirmation_required")
+        self.assertEqual(self.gate("update-person",{"person_id":12,"confirmed":True,"custom_fields_json":json.dumps({"custom_unknown":"High"})})[0]["status"],"invalid_fields")
+        self.assertEqual(self.gate("update-person",{**body,"confirmed":True,"person_id":13})[0]["status"],"unavailable")
 
     def test_verified_scope_and_own_lookup(self):
         self.verify()
@@ -243,75 +141,29 @@ class InboundVerificationTests(unittest.TestCase):
                              ("update-appointment",{"appointment_id":"b"}),("lookup-customer",{"email":self.other["email"]})]:
             self.assertEqual(self.gate(tool,payload)[0]["status"],"unavailable")
         self.assertEqual(self.gate("update-person",{"person_id":12,"email":"new@example.com"})[0]["status"],"confirmation_required")
-        history=json.dumps({"entries":[{"role":"agent","message":"Can I update your email to new@example.com?"},{"role":"user","message":"Yes, please."}]})
-        self.assertIsNone(self.gate("update-person",{"person_id":12,"email":"new@example.com","conversation_history":history})[0])
-        self.assertEqual(self.gate("update-person",{"person_id":12,"email":"different@example.com","conversation_history":history})[0]["status"],"confirmation_required")
+        self.assertIsNone(self.gate("update-person",{"person_id":12,"email":"new@example.com","confirmed":True})[0])
+        self.assertEqual(self.gate("update-person",{"person_id":12,"email":"different@example.com","confirmed":False})[0]["status"],"confirmation_required")
         self.assertEqual(self.gate("update-appointment",{"appointment_id":"a","status":"cancelled"})[0]["status"],"confirmation_required")
-        cancel_history=json.dumps({"entries":[{"role":"agent","message":"Would you like me to cancel that appointment?"},{"role":"user","message":"Yes, please cancel it."}]})
-        self.assertIsNone(self.gate("update-appointment",{"appointment_id":"a","status":"cancelled","conversation_history":cancel_history})[0])
-        self.assertIsNone(self.gate("update-appointment",{"appointment_id":"a"})[0])
-    def test_confirmation_survives_only_one_read_only_narration(self):
-        self.verify()
-        phone="+12025550111"
-        def history(q, a, tail=()):
-            return json.dumps({"entries":[
-                {"role":"agent","message":q},{"role":"user","message":a},
-                *[{"role":role,"message":message} for role,message in tail]]})
-        q="Just to confirm, you want to update your phone number to 202-555-0111, correct?"
-        for narration in ("I'll pull up your customer record so I can update the phone number you confirmed.",
-                          "I’ll pull up your customer record so I can make sure I update the right one.",
-                          "I'll look up your account."):
-            self.assertIsNone(self.gate("update-person",{"phone":phone,"conversation_history":history(q,"Yes, that's correct.",[("agent",narration)])})[0])
-        mail=history("Can I update your email to new@example.com?","Yes, that's correct.",[("agent","I’ll pull up your customer record so I can make that email update.")])
-        self.assertIsNone(self.gate("update-person",{"email":"new@example.com","conversation_history":mail})[0])
-        for value, reply, tail in [
-            (phone,"No, don't change it.",[("agent","I'll look up your account.")]),
-            (phone,"Yes.",[("agent","Should I update your phone instead?")]),
-            (phone,"Yes.",[("user","Actually wait.")]),
-            (phone,"Yes.",[("agent","I'll look up your account."),("agent","I'll look up your account.")]),
-            (phone,"Yes.",[("agent","I'll update a different customer's record.")]),
-            ("+12025550199","Yes.",[("agent","I'll look up your account.")]),
-        ]:
-            self.assertEqual(self.gate("update-person",{"phone":value,"conversation_history":history(q,reply,tail)})[0]["status"],"confirmation_required")
-        wrong=self.gate("update-person",{"person_id":13,"email":"new@example.com","conversation_history":mail})[0]
-        self.assertEqual(wrong["status"],"unavailable")
+        self.assertIsNone(self.gate("update-appointment",{"appointment_id":"a","status":"cancelled","confirmed":True})[0])
 
-    def test_combined_contact_updates_after_lookup_narration(self):
+    def test_contact_and_appointment_writes_use_strict_confirmation_not_slang(self):
         self.verify()
-        q="Can I update your email to new@example.com and your phone to 202-555-0111?"
-        bridge="I'll locate your customer record so I can apply those confirmed updates."
-        def body(question=q, reply="Yes, that's correct.", tail=None, **changes):
-            return {"email":"new@example.com","phone":"+12025550111",**changes,"conversation_history":json.dumps({"entries":[
-                {"role":"agent","message":question},{"role":"user","message":reply},
-                *(tail if tail is not None else [{"role":"agent","message":bridge}])]})}
-        self.assertIsNone(self.gate("update-person",body())[0])
-        self.assertIsNone(self.gate("update-person",body(tail=[{"role":"agent","message":"I'll pull up your verified account so I can make those contact updates."}]))[0])
-        for narration in ("I’ll pull up your verified account so I can make those two updates.", "I will look up your profile so I can make both updates."):
-            self.assertIsNone(self.gate("update-person",body(tail=[{"role":"agent","message":narration}]))[0])
-            self.assertEqual(self.gate("update-person",body(phone="+12025550199",tail=[{"role":"agent","message":narration}]))[0]["status"],"confirmation_required")
-            self.assertEqual(self.gate("update-person",body(reply="No, wait.",tail=[{"role":"agent","message":narration}]))[0]["status"],"confirmation_required")
-        for candidate in (body(email="other@example.com"),body(phone="+12025550199"),
-                          body(question="Can I update your email to new@example.com?"),
-                          body(reply="No, wait."),body(tail=[{"role":"agent","message":bridge},{"role":"user","message":"Actually wait."}]),
-                          body(tail=[{"role":"agent","message":bridge}]*2),
-                          body(tail=[{"role":"agent","message":"I'll locate your friend's customer record so I can apply those confirmed updates."}])):
-            self.assertEqual(self.gate("update-person",candidate)[0]["status"],"confirmation_required")
-        self.assertEqual(self.gate("update-person",body(person_id=13))[0]["status"],"unavailable")
-
-    def test_pronoun_cancellation_requires_exact_identified_slot(self):
-        self.verify()
-        self.db.data["appointments"][0].update(date="2027-01-09",time="09:00:00")
-        base="I found your confirmed Keratin Treatment with Natalie on January 9th, 2027, at 9 AM. Would you like me to cancel it?"
-        def body(q, reply="Yes, please cancel that one. Just that appointment, nothing else.", aid="a"):
-            return {"appointment_id":aid,"status":"cancelled","conversation_history":json.dumps({"entries":[{"role":"agent","message":q},{"role":"user","message":reply}]})}
-        self.assertIsNone(self.gate("update-appointment",body(base))[0])
-        self.assertIsNone(self.gate("update-appointment",body(base,"Yes, please cancel that one. I won\'t need to rebook right now."))[0])
-        self.assertIsNone(self.gate("update-appointment",body(base,"Yes, please cancel that one. I don\'t need to rebook anything."))[0])
-        self.assertEqual(self.gate("update-appointment",body(base,"No, I won\'t need to rebook right now."))[0]["status"],"confirmation_required")
-        for q in (base.replace("2027","2026"),base.replace("9 AM","9 PM"),base.replace("9th","8th"),"Would you like me to cancel it?",base.replace("Would you like", "You also have one on January 10th, 2027, at 10 AM. Would you like")):
-            self.assertEqual(self.gate("update-appointment",body(q))[0]["status"],"confirmation_required")
-        self.assertEqual(self.gate("update-appointment",body(base,"No, please keep it."))[0]["status"],"confirmation_required")
-        self.assertEqual(self.gate("update-appointment",body(base,aid="b"))[0]["status"],"unavailable")
+        variants = [
+            ("update-person", {"person_id":12,"phone":"+12025550111","email":"new@example.com"}),
+            ("update-person", {"person_id":12,"name":"Alex Example"}),
+            ("update-appointment", {"appointment_id":"a","status":"cancelled"}),
+            ("update-appointment", {"appointment_id":"a","date":"2027-01-09","time":"09:00"}),
+        ]
+        for tool,body in variants:
+            for text in ("Yeah, that's right. No other changes.", "Yup, go for it.", "Sounds good to me!"):
+                history=json.dumps({"entries":[{"role":"user","message":text}]})
+                self.assertIsNone(self.gate(tool,{**body,"confirmed":True,"conversation_history":history})[0])
+            for flag in (False,None,"true",1):
+                self.assertEqual(self.gate(tool,{**body,"confirmed":flag})[0]["status"],"confirmation_required")
+            self.assertEqual(self.gate(tool,body)[0]["status"],"confirmation_required")
+        self.assertEqual(self.gate("update-person",{"person_id":13,"email":"new@example.com","confirmed":True})[0]["status"],"unavailable")
+        self.assertEqual(self.gate("update-appointment",{"appointment_id":"b","status":"cancelled","confirmed":True})[0]["status"],"unavailable")
+        self.assertEqual(self.gate("update-appointment",{"appointment_id":"a","notes":"cancel this appointment","confirmed":True})[0]["status"],"cancellation_status_required")
 
     def test_different_call_expiry_contact_change_and_false_claim(self):
         self.verify()

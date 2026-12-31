@@ -10952,7 +10952,7 @@ async def legacy_server_tool(
             requested_status = first_present(merged_payload, "status")
             if requested_status is not None and str(requested_status).lower() not in {"pending","confirmed"}:
                 return {"ok": False, "status": "invalid_slot", "appointment": None, "reason": "New appointments must be pending or confirmed."}
-            if not inbound_booking.confirmed_slot(payload, slot, service.get("name"), staff.get("full_name")):
+            if not inbound_auth.confirmed(payload):
                 return {"ok": False, "status": "confirmation_required", "appointment": None, "reason": "State the exact service, staff member, full date including year and time as a question, then wait for a separate affirmative response."}
         schedule_valid, schedule_reason, schedule_conflicts = validate_appointment_schedule(
             business,
@@ -11090,7 +11090,7 @@ async def legacy_server_tool(
                         "reason": "Use the configured service duration, recheck availability and reconfirm."}
             if "duration" in updates or duration != existing.get("duration"):
                 updates["duration"] = duration
-            if not inbound_booking.confirmed_slot(payload, {**slot, "service_id": service_id, "staff_id": staff_id}, service.get("name"), staff.get("full_name"), reschedule=True, original=existing):
+            if not inbound_auth.confirmed(payload):
                 return {"ok": False, "status": "confirmation_required", "appointment": None, "reason": "State exact final service, staff member, full date including year and time as a question and wait for a separate affirmative response."}
         if schedule_fields_changed and str(candidate_status or "").strip().lower() not in {"cancelled", "completed", "missed"}:
             appointment_business = business or load_business_by_id(existing.get("business_id"))
