@@ -56,14 +56,15 @@ def confirmed_slot(payload, slot, service_name, staff_name, *, reschedule=False)
             return False
         # Confirmation must contain one unambiguous resolved DATE and TIME.
         dates=re.findall(r"\b(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2}(?:st|nd|rd|th)?(?:\s*,?\s+\d{4})?\b|\b\d{4}-\d{2}-\d{2}\b",q)
-        times=re.findall(r"(?<![0-9:])\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?(?![a-z0-9])|(?<![0-9:])\d{2}:\d{2}(?![0-9:])",q)
+        times=re.findall(r"(?<![0-9:])\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?(?![a-z0-9])|(?<![0-9:])\d{2}:\d{2}(?![0-9:])|\b(?:noon|midnight)\b",q)
         if len(dates)!=1 or len(times)!=1:
             return False
         hr=time.hour%12 or 12; suffix="a" if time.hour<12 else "p"
         mn=rf":{time.minute:02d}" if time.minute else r"(?::00)?"
         tp=rf"(?<![0-9:])0?{hr}{mn}\s*{suffix}\.?m\.?(?![a-z0-9])"
         iso=rf"(?<![0-9:]){time.hour:02d}:{time.minute:02d}(?![0-9:])"
-        if not (re.search(tp,q) or (not re.search(r"\b[ap]\.?m\.?(?![a-z])",q) and re.search(iso,q))):
+        special = (time.hour==12 and time.minute==0 and re.search(r"\bnoon\b",q)) or (time.hour==0 and time.minute==0 and re.search(r"\bmidnight\b",q))
+        if not (special or re.search(tp,q) or (not re.search(r"\b[ap]\.?m\.?(?![a-z])",q) and re.search(iso,q))):
             return False
         def words(v):return " ".join(re.findall(r"\w+",str(v).casefold().replace("&"," and ")))
         text=words(q)

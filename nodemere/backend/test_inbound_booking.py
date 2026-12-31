@@ -17,6 +17,8 @@ class ExactBookingTests(unittest.TestCase):
         self.assertFalse(b.future_slot(self.slot,datetime(2027,1,6,14,1)))
     def test_exact_confirmation(self):
         self.assertTrue(b.confirmed_slot(self.payload(),self.slot,"Haircut","Kaitlyn"))
+        self.assertTrue(b.confirmed_slot(self.payload("Can I book a Haircut with Kaitlyn on January 6, 2027 at noon?"),{**self.slot,"time":"12:00"},"Haircut","Kaitlyn"))
+        self.assertFalse(b.confirmed_slot(self.payload("Can I book a Haircut with Kaitlyn on January 6, 2027 at noon?"),self.slot,"Haircut","Kaitlyn"))
         for q in ("Can I book that appointment?","Can I book a Haircut with Kaitlyn January 6, 2026 at 2 PM?","Can I book a Haircut with Kaitlyn January 6, 2027 at 2 AM?","Can I book a Blowout with Kaitlyn on January 6, 2027 at 2 PM?","Can I book a Haircut with Alex on January 6, 2027 at 2 PM?","Can I book your Haircut with Kaitlyn January 6, 2027 at 2 PM or 3 PM?"):
             self.assertFalse(b.confirmed_slot(self.payload(q),self.slot,"Haircut","Kaitlyn"),q)
         for a in ("No.","Actually, wait.","Yes, but at 3 PM.","My friend said yes.", "Yes, not that day."):
