@@ -123,6 +123,44 @@ class InboundVerificationTests(unittest.TestCase):
         cancel_history=json.dumps({"entries":[{"role":"agent","message":"Would you like me to cancel that appointment?"},{"role":"user","message":"Yes, please cancel it."}]})
         self.assertIsNone(self.gate("update-appointment",{"appointment_id":"a","status":"cancelled","conversation_history":cancel_history})[0])
         self.assertIsNone(self.gate("update-appointment",{"appointment_id":"a"})[0])
+    def test_confirmation_survives_only_one_read_only_narration(self):
+        self.verify()
+        phone="+12025550111"
+        def history(q, a, tail=()):
+            return json.dumps({"entries":[
+                {"role":"agent","message":q},{"role":"user","message":a},
+                *[{"role":role,"message":message} for role,message in tail]]})
+        q="Just to confirm, you want to update your phone number to 202-555-0111, correct?"
+        for narration in ("I'll pull up your customer record so I can update the phone number you confirmed.",
+                          "I’ll pull up your customer record so I can make sure I update the right one.",
+                          "I'll look up your account."):
+            self.assertIsNone(self.gate("update-person",{"phone":phone,"conversation_history":history(q,"Yes, that's correct.",[("agent",narration)])})[0])
+        mail=history("Can I update your email to new@example.com?","Yes, that's correct.",[("agent","I’ll pull up your customer record so I can make that email update.")])
+        self.assertIsNone(self.gate("update-person",{"email":"new@example.com","conversation_history":mail})[0])
+        for value, reply, tail in [
+            (phone,"No, don't change it.",[("agent","I'll look up your account.")]),
+            (phone,"Yes.",[("agent","Should I update your phone instead?")]),
+            (phone,"Yes.",[("user","Actually wait.")]),
+            (phone,"Yes.",[("agent","I'll look up your account."),("agent","I'll look up your account.")]),
+            (phone,"Yes.",[("agent","I'll update a different customer's record.")]),
+            ("+12025550199","Yes.",[("agent","I'll look up your account.")]),
+        ]:
+            self.assertEqual(self.gate("update-person",{"phone":value,"conversation_history":history(q,reply,tail)})[0]["status"],"confirmation_required")
+        wrong=self.gate("update-person",{"person_id":13,"email":"new@example.com","conversation_history":mail})[0]
+        self.assertEqual(wrong["status"],"unavailable")
+
+    def test_pronoun_cancellation_requires_exact_identified_slot(self):
+        self.verify()
+        self.db.data["appointments"][0].update(date="2027-01-09",time="09:00:00")
+        base="I found your confirmed Keratin Treatment with Natalie on January 9th, 2027, at 9 AM. Would you like me to cancel it?"
+        def body(q, reply="Yes, please cancel that one. Just that appointment, nothing else.", aid="a"):
+            return {"appointment_id":aid,"status":"cancelled","conversation_history":json.dumps({"entries":[{"role":"agent","message":q},{"role":"user","message":reply}]})}
+        self.assertIsNone(self.gate("update-appointment",body(base))[0])
+        for q in (base.replace("2027","2026"),base.replace("9 AM","9 PM"),base.replace("9th","8th"),"Would you like me to cancel it?",base.replace("Would you like", "You also have one on January 10th, 2027, at 10 AM. Would you like")):
+            self.assertEqual(self.gate("update-appointment",body(q))[0]["status"],"confirmation_required")
+        self.assertEqual(self.gate("update-appointment",body(base,"No, please keep it."))[0]["status"],"confirmation_required")
+        self.assertEqual(self.gate("update-appointment",body(base,aid="b"))[0]["status"],"unavailable")
+
     def test_different_call_expiry_contact_change_and_false_claim(self):
         self.verify()
         other_call={**self.claims,"inbound_payment_call":"CA"+"b"*32}

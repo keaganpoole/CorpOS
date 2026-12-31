@@ -11,7 +11,7 @@ import logging
 import os
 import re
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 
 from .inbound_payments import _verify_compatible_call, inbound_payment_claims, compatible_inbound_claims
@@ -257,7 +257,53 @@ def _same_target(api, payload, person, claims):
         not email or _email(email) == _email(person.get("email"))) and (
         not name or str(name).strip().casefold() in {full_name, str(person.get("first_name") or "").casefold()})
 
-def _write_confirmed(payload, *, kind):
+def _lookup_narration(message):
+    """Only tolerate one informational read-only bridge after a yes."""
+    msg = message.replace("\u2019", "'").strip()
+    # No question, new value, caller-directed instruction, or different action.
+    # Match known harmless lookup narration, not arbitrary agent statements.
+    return bool(re.fullmatch(
+        r"(?:i'll|i will|let me|i'm going to) (?:pull up|look up|locate|find|check|retrieve|open) "
+        r"your (?:customer |salon )?(?:record|profile|account)"
+        r"(?: so i can (?:update the (?:phone number|email(?: address)?) you confirmed|"
+        r"make (?:that|the) (?:email|phone(?: number)?) update|"
+        r"make sure i update the right one|(?:help )?update (?:it|your (?:email(?: address)?|phone(?: number)?))))?\.?",
+        msg))
+
+
+def _identified_cancel_question(question, appointment):
+    """Pronoun-only cancellation is valid only for the exact identified slot."""
+    if not appointment or not re.search(
+        r"\b(?:would you like me to|shall i|should i|can i) cancel (?:it|that one|that appointment)\s*\?$",
+        question):
+        return False
+    try:
+        date = datetime.strptime(str(appointment["date"])[:10], "%Y-%m-%d").date()
+        time = datetime.strptime(str(appointment["time"])[:5], "%H:%M").time()
+    except (KeyError, TypeError, ValueError):
+        return False
+    month = date.strftime("%B").casefold()
+    date_pattern = rf"\b{month}\s+0?{date.day}(?:st|nd|rd|th)?\s*,?\s+{date.year}\b"
+    iso_pattern = rf"(?<!\d){date.isoformat()}(?!\d)"
+    if not (re.search(date_pattern, question) or re.search(iso_pattern, question)):
+        return False
+    # A pronoun must not refer to several possible appointments.
+    months = r"jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"
+    dates = re.findall(rf"\b(?:{months})\s+\d{{1,2}}(?:st|nd|rd|th)?(?:\s*,?\s+\d{{4}})?\b|\b\d{{4}}-\d{{2}}-\d{{2}}\b", question)
+    times = re.findall(r"(?<![0-9:])\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?(?![a-z0-9])|(?<![0-9:])\d{2}:\d{2}(?![0-9:])", question)
+    if len(dates) != 1 or len(times) != 1:
+        return False
+    hour = time.hour % 12 or 12
+    suffix = "a" if time.hour < 12 else "p"
+    minutes = rf":{time.minute:02d}" if time.minute else r"(?::00)?"
+    time_pattern = rf"(?<![0-9:])0?{hour}{minutes}\s*{suffix}\.?m\.?(?![a-z0-9])"
+    iso_time = rf"(?<![0-9:]){time.hour:02d}:{time.minute:02d}(?![0-9:])"
+    # Do not let a 24-hour match accept an explicitly contradictory AM/PM.
+    return bool(re.search(time_pattern, question) or
+                (not re.search(r"\b[ap]\.?m\.?(?![a-z])", question) and re.search(iso_time, question)))
+
+
+def _write_confirmed(payload, *, kind, appointment=None):
     """Require actual distinct caller turn after the exact requested change."""
     try:
         raw = payload.get("conversation_history")
@@ -267,6 +313,8 @@ def _write_confirmed(payload, *, kind):
         turns = [(x.get("role"), x["message"].strip().casefold()) for x in history
                  if isinstance(x, dict) and x.get("role") in {"agent", "user"}
                  and isinstance(x.get("message"), str) and x["message"].strip()]
+        if kind == "contact" and turns and turns[-1][0] == "agent" and _lookup_narration(turns[-1][1]):
+            turns = turns[:-1]
         if len(turns) < 2 or turns[-2][0] != "agent" or turns[-1][0] != "user":
             return False
         q, a = turns[-2][1], turns[-1][1].replace("\u2019", "'")
@@ -276,7 +324,7 @@ def _write_confirmed(payload, *, kind):
         if not re.match(r"^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|absolutely|correct|that's right|please do|go ahead)\b", a):
             return False
         if kind == "cancel":
-            return "cancel" in q and "appointment" in q
+            return ("cancel" in q and "appointment" in q) or _identified_cancel_question(q, appointment)
         phone = payload.get("customer_phone") or payload.get("phone")
         email = payload.get("customer_email") or payload.get("email")
         if phone and _phone(phone)[-10:] not in contact_digits(q):
@@ -391,13 +439,13 @@ def gate(api, claims, tool, payload):
             return None, {**payload, "people_id": person["id"], "person_id": person["id"]}
         if tool in APPOINTMENT_WRITE:
             aid = _first(api, payload, "appointment_id", "id")
-            rows = (api.supabase_admin.table("appointments").select("id").eq("business_id", business["id"])
+            rows = (api.supabase_admin.table("appointments").select("id,date,time").eq("business_id", business["id"])
                     .eq("person_id", person["id"]).eq("id", aid).limit(1).execute().data or []) if aid else []
             if not rows:
                 return unavailable(), payload
             if re.search(r"\bcancel(?:led|lation|ling)?\b", str(payload.get("notes") or "").lower()) and str(payload.get("status") or "").lower() != "cancelled":
                 return {"ok": False, "status": "cancellation_status_required", "message": "Cancellation requires status=cancelled. No appointment was changed."}, payload
-            if str(payload.get("status") or "").lower() == "cancelled" and not _write_confirmed(payload, kind="cancel"):
+            if str(payload.get("status") or "").lower() == "cancelled" and not _write_confirmed(payload, kind="cancel", appointment=rows[0]):
                 return _confirmation_required(), payload
             return None, payload
         if tool in DOC_REQUEST:
