@@ -257,6 +257,42 @@ def _same_target(api, payload, person, claims):
         not email or _email(email) == _email(person.get("email"))) and (
         not name or str(name).strip().casefold() in {full_name, str(person.get("first_name") or "").casefold()})
 
+def _write_confirmed(payload, *, kind):
+    """Require actual distinct caller turn after the exact requested change."""
+    try:
+        raw = payload.get("conversation_history")
+        if not isinstance(raw, str) or len(raw) > 512000:
+            return False
+        history = json.loads(raw)["entries"]
+        turns = [(x.get("role"), x["message"].strip().casefold()) for x in history
+                 if isinstance(x, dict) and x.get("role") in {"agent", "user"}
+                 and isinstance(x.get("message"), str) and x["message"].strip()]
+        if len(turns) < 2 or turns[-2][0] != "agent" or turns[-1][0] != "user":
+            return False
+        q, a = turns[-2][1], turns[-1][1].replace("\u2019", "'")
+        if "?" not in q or re.search(r"\b(?:no|not|never|don't|can't|cannot|won't|didn't|but|instead|wrong|different)\b", a):
+            return False
+        a = re.sub(r"^(?:(?:uh+|um+|hmm+|well)[, .!]+)+", "", a)
+        if not re.match(r"^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|absolutely|correct|that's right|please do|go ahead)\b", a):
+            return False
+        if kind == "cancel":
+            return "cancel" in q and "appointment" in q
+        phone = payload.get("customer_phone") or payload.get("phone")
+        email = payload.get("customer_email") or payload.get("email")
+        if phone and _phone(phone)[-10:] not in contact_digits(q):
+            return False
+        if email and _email(email) not in q:
+            return False
+        return bool(phone or email) and any(word in q for word in ("change", "update", "correct", "confirm", "right"))
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def _confirmation_required():
+    return {"ok": False, "success": False, "status": "confirmation_required",
+            "message": "State the exact intended change as a question, wait for a separate explicit affirmative caller response, then retry once. No change was made."}
+
+
 def gate(api, claims, tool, payload):
     """Return (immediate result, safe payload). Never resolve model-supplied
     record references before the caller-specific policy has run."""
@@ -306,7 +342,6 @@ def gate(api, claims, tool, payload):
                 return unavailable(), payload
             # Intake is flattened by the legacy handler; enforce exactly the
             # same effective fields before allowing it to run.
-            import json
             intake = payload.get("intake_values") or {}
             if not isinstance(intake, dict):
                 return unavailable(), payload
@@ -340,6 +375,19 @@ def gate(api, claims, tool, payload):
                 return unavailable(), payload
             return None, {**payload, "person_id": person["id"]}
         if tool in PERSON_UPDATE:
+            # Contact values may also be supplied through the legacy JSON field.
+            values = dict(payload)
+            if payload.get("custom_fields_json"):
+                parsed = json.loads(payload["custom_fields_json"])
+                if not isinstance(parsed, dict):
+                    return unavailable(), payload
+                values.update(parsed)
+            # Never permit a caller-controlled JSON field to replace the
+            # provider-supplied history.
+            values["conversation_history"] = payload.get("conversation_history")
+            if any(values.get(k) for k in ("phone", "customer_phone", "email", "customer_email")):
+                if not _write_confirmed(values, kind="contact"):
+                    return _confirmation_required(), payload
             return None, {**payload, "people_id": person["id"], "person_id": person["id"]}
         if tool in APPOINTMENT_WRITE:
             aid = _first(api, payload, "appointment_id", "id")
@@ -347,6 +395,10 @@ def gate(api, claims, tool, payload):
                     .eq("person_id", person["id"]).eq("id", aid).limit(1).execute().data or []) if aid else []
             if not rows:
                 return unavailable(), payload
+            if re.search(r"\bcancel(?:led|lation|ling)?\b", str(payload.get("notes") or "").lower()) and str(payload.get("status") or "").lower() != "cancelled":
+                return {"ok": False, "status": "cancellation_status_required", "message": "Cancellation requires status=cancelled. No appointment was changed."}, payload
+            if str(payload.get("status") or "").lower() == "cancelled" and not _write_confirmed(payload, kind="cancel"):
+                return _confirmation_required(), payload
             return None, payload
         if tool in DOC_REQUEST:
             return None, {**payload, "person_id": person["id"], "phone": person["phone"]}

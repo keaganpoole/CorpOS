@@ -115,7 +115,13 @@ class InboundVerificationTests(unittest.TestCase):
         for tool,payload in [("get-appointments",{"person_id":13}),("update-person",{"record_id":13}),
                              ("update-appointment",{"appointment_id":"b"}),("lookup-customer",{"email":self.other["email"]})]:
             self.assertEqual(self.gate(tool,payload)[0]["status"],"unavailable")
-        self.assertIsNone(self.gate("update-person",{"person_id":12,"email":"new@example.com"})[0])
+        self.assertEqual(self.gate("update-person",{"person_id":12,"email":"new@example.com"})[0]["status"],"confirmation_required")
+        history=json.dumps({"entries":[{"role":"agent","message":"Can I update your email to new@example.com?"},{"role":"user","message":"Yes, please."}]})
+        self.assertIsNone(self.gate("update-person",{"person_id":12,"email":"new@example.com","conversation_history":history})[0])
+        self.assertEqual(self.gate("update-person",{"person_id":12,"email":"different@example.com","conversation_history":history})[0]["status"],"confirmation_required")
+        self.assertEqual(self.gate("update-appointment",{"appointment_id":"a","status":"cancelled"})[0]["status"],"confirmation_required")
+        cancel_history=json.dumps({"entries":[{"role":"agent","message":"Would you like me to cancel that appointment?"},{"role":"user","message":"Yes, please cancel it."}]})
+        self.assertIsNone(self.gate("update-appointment",{"appointment_id":"a","status":"cancelled","conversation_history":cancel_history})[0])
         self.assertIsNone(self.gate("update-appointment",{"appointment_id":"a"})[0])
     def test_different_call_expiry_contact_change_and_false_claim(self):
         self.verify()
