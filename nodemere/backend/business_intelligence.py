@@ -497,7 +497,7 @@ def get_business_intelligence(client: Any, *, user_id: str, complete: bool = Fal
     upcoming_month = [row for row in future_appointments if (_parse_date(row.get("date")) or business_today) <= date.fromordinal(business_today.toordinal() + 30)]
     unresolved_past = [
         row for row in appointments
-        if (_parse_date(row.get("date")) and _parse_date(row.get("date")) < business_today and _appointment_status(row) not in {"completed", "cancelled", "canceled"})
+        if (_parse_date(row.get("date")) and _parse_date(row.get("date")) < business_today and _appointment_status(row) not in ({"completed", "cancelled", "canceled", "missed"} if complete else {"completed", "cancelled", "canceled"}))
     ]
     # Intercom needs comparable completed date periods rather than extrapolating
     # all-time counts or paging an entire appointment history for simple trends.
@@ -711,7 +711,7 @@ def get_business_intelligence(client: Any, *, user_id: str, complete: bool = Fal
         metric("Appointments today", f"{sum(1 for row in active_appointments if _parse_date(row.get('date')) == business_today):,}" if appointments_available else None, "Non-cancelled appointments on the business's local date."),
         metric("Upcoming appointments, next 7 days", f"{len(upcoming_week):,}" if appointments_available else None, "Non-cancelled appointments dated today through the next seven days."),
         metric("Upcoming appointments, next 30 days", f"{len(upcoming_month):,}" if appointments_available else None, "Non-cancelled appointments dated today through the next 30 days."),
-        metric("Past appointments awaiting an outcome", f"{len(unresolved_past):,}" if appointments_available else None, "Past appointments not marked completed or cancelled."),
+        metric("Past appointments awaiting an outcome", f"{len(unresolved_past):,}" if appointments_available else None, "Past appointments not marked completed, cancelled or missed." if complete else "Past appointments not marked completed or cancelled."),
         metric("Total booked appointment hours", _format_hours(sum(appointment_minutes) / 60) if appointments_available and appointment_minutes else None, "Total duration of non-cancelled appointments."),
         metric("Average appointment duration", _format_duration((sum(appointment_minutes) / len(appointment_minutes)) * 60) if appointments_available and appointment_minutes else None, "Average duration of non-cancelled appointments.", "Calculated"),
         metric("Appointment assignment coverage", None if not appointments_available else f"Staff: {sum(staff_bookings.values()):,} · Services: {sum(service_bookings.values()):,} · Receptionists: {sum(receptionist_bookings.values()):,}", "Non-cancelled appointments with a linked staff member, service, or receptionist.", "Calculated"),
@@ -776,10 +776,28 @@ def get_business_intelligence(client: Any, *, user_id: str, complete: bool = Fal
         metric("Workflow completion or failure mix", _format_breakdown(checkpoint_phases) if checkpoints_available and checkpoints else None, "Stored workflow checkpoint phases. This reflects emitted checkpoints only."),
     ]
 
+    configured_roles = Counter(str(row.get("role") or "not specified") for row in active_staff)
+    stylist_count = sum(count for role, count in configured_roles.items() if "stylist" in role.casefold())
+    tomorrow_day = DAY_NAMES[(business_today + timedelta(days=1)).weekday()]
+    tomorrow_starts = Counter()
+    tomorrow_unknown = tomorrow_disabled = 0
+    for row in active_staff if complete else []:
+        day = _safe_json_object(_safe_json_object(row.get("working_hours")).get(tomorrow_day))
+        if day.get("enabled") is False:
+            tomorrow_disabled += 1
+        elif day.get("enabled") is True and day.get("open"):
+            tomorrow_starts[str(day["open"])] += 1
+        else:
+            tomorrow_unknown += 1
     operations_section = [
         metric("Active receptionists", f"{len(active_receptionists):,}" if receptionists_available else None, "Hired receptionists that are not archived or inactive."),
         metric("Receptionist direction coverage", _format_breakdown(Counter(str(row.get('direction') or 'all').title() for row in active_receptionists)) if receptionists_available and active_receptionists else None, "Configured call-direction coverage for active receptionists."),
         metric("Active staff members", f"{len(active_staff):,}" if staff_available else None, "Staff members not marked inactive."),
+        *([
+            metric("Configured active staff roles", "; ".join(f"{role}: {count}" for role,count in sorted(configured_roles.items())) if staff_available else None, "Saved role labels across the active staff roster, not attendance.", "Calculated"),
+            metric("Active staff explicitly listed as stylists", f"{stylist_count:,} of {len(active_staff):,}" if staff_available else None, "Counts roles containing stylist, excluding other role labels; this does not establish actual appointment eligibility.", "Calculated"),
+            metric("Tomorrow's configured staff start times", f"{(business_today + timedelta(days=1)).isoformat()} ({tomorrow_day}): " + ("; ".join(f"{t}: {n}" for t,n in sorted(tomorrow_starts.items())) or "no enabled start times") + f"; {tomorrow_disabled} marked off, {tomorrow_unknown} unknown" if staff_available else None, "Regular saved weekday schedule only, not attendance or temporary absence. Counts do not establish actual opening coverage.", "Calculated"),
+        ] if complete else []),
         metric("Weekly staff availability hours", _format_hours(sum(staff_hours_known)) if staff_available and staff_hours_known else None, "Sum of configured hours across active staff schedules."),
         metric("Business weekly open hours", _format_hours(business_weekly_hours) if business_weekly_hours is not None else None, "Configured business schedule hours across one week."),
         metric("Staff coverage against business hours", _format_percent((sum(staff_hours_known) / business_weekly_hours) * 100) if staff_hours_known and business_weekly_hours else None, "Configured staff hours divided by configured business-open hours. Over 100% means overlapping staff coverage.", "Calculated"),

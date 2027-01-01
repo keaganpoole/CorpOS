@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 import time
 from uuid import NAMESPACE_URL, uuid5
 from collections import Counter
@@ -92,6 +93,37 @@ def _read_offer(secret, claims, digest, value):
         return False
 
 
+def _reply_obviously_changes_or_withholds_scope(message, payload):
+    """Safety backstop for obvious new instructions or withdrawals.
+
+    Natural affirmative wording remains the model's job; no fixed yes-list.
+    In particular, do not execute an old offer after an affirmative plus a
+    distinct material instruction that the frozen scope cannot contain.
+    """
+    text = str(message or "").casefold().replace("’", "'")
+    if re.search(r"\b(?:hold off|never mind|nevermind|not yet|no thanks|do not call|don't call|don't schedule|do not schedule|cancel that call)\b", text):
+        return True
+    if re.search(r"\b(?:actually[, ]+(?:make it|wait)|instead of|make it .{1,50} instead|rather (?:call|schedule|do it))\b", text):
+        return True
+    # A new directive joined to a casual approval is more than an approval
+    # when it adds facts that weren't part of the offer. Ignore social
+    # follow-up requests to tell ME the outcome, not instructions to the guest.
+    addition = re.search(r"\b(?:and\s+(?:also\s+)?|also\s+|one more thing[:, ]+)(?:please\s+)?(?:tell|ask|remind|mention|include|add|make sure|have)\s+(.+)", text)
+    if not addition:
+        return False
+    clause = addition.group(1)
+    if re.match(r"(?:me|us)\b", clause):
+        return False
+    stop = {"a","an","the","to","her","him","them","they","she","he","it","is","are","be","for","of","in","on","at","that","this","if","whether","would","could","can","please","still","just","and","also","about","ask","tell","remind","mention","have","make","sure","want","wants","do","does","go","ahead","call","now","too","as","well","yes","yeah","no","pressure","okay","ok","what","i","you","we","me","us","said","same","discussed","mentioned","exactly"}
+    nums = {"one":"1","two":"2","three":"3","four":"4","five":"5","six":"6","seven":"7","eight":"8","nine":"9","ten":"10","fifteen":"15","twenty":"20","thirty":"30"}
+    def words(value):
+        return {nums.get(w,w) for w in re.findall(r"[a-z0-9]+",str(value or "").casefold()) if w not in stop}
+    new = words(clause) - words(" ".join(str(x) for x in canonical_dispatch(payload).values()))
+    # One paraphrasing word is common in natural assent; two new substantive
+    # words, or a new amount/timing, warrant a fresh prepared scope.
+    return len(new) >= 2 or any(w.isdigit() for w in new)
+
+
 def _separate_reply(secret, claims, payload):
     """Require a real prepare result and subsequent distinct directed user turn.
     The webhook binds history to the provider; the model decides meaning, not
@@ -108,6 +140,7 @@ def _separate_reply(secret, claims, payload):
         digest = fingerprint(payload)
         offered = asked = replied = seen_user = False
         last_spoken = None
+        last_reply = ""
         for entry in raw["entries"]:
             if not isinstance(entry, dict):
                 continue
@@ -119,6 +152,7 @@ def _separate_reply(secret, claims, payload):
                     seen_user = True
                     if offered and asked and last_spoken == "agent":
                         replied = True
+                        last_reply = entry["message"]
                 last_spoken = role
             for result in entry.get("tool_results") or []:
                 if not isinstance(result, dict) or result.get("tool_name") != "dispatch_call":
@@ -135,7 +169,7 @@ def _separate_reply(secret, claims, payload):
                 offered = seen_user and _read_offer(secret, claims, digest, value.get("offer_id"))
                 asked = offered and last_spoken == "agent"
                 replied = False
-        return offered and asked and replied and last_spoken == "user"
+        return offered and asked and replied and last_spoken == "user" and not _reply_obviously_changes_or_withholds_scope(last_reply, payload)
     except (ValueError, TypeError, KeyError):
         return False
 
@@ -152,7 +186,7 @@ def dispatch_gate(secret, claims, payload):
     if phase != "execute" or payload.get("confirmed") is not True or not _separate_reply(secret, claims, payload):
         return {"ok": False, "success": False, "call_dispatched": False,
                 "confirmation_required": True,
-                "message": "No call was placed. Prepare the exact request, ask for approval, and wait for a clear separate reply."}
+                "message": "No call was placed. If the owner added or changed a material instruction, include it in a fresh preparation. Ask one natural approval of the exact updated call, then wait for the separate reply. If they withdrew, stop."}
     return None
 
 
