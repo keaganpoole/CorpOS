@@ -480,6 +480,22 @@ def get_business_intelligence(client: Any, *, user_id: str, complete: bool = Fal
         row for row in appointments
         if (_parse_date(row.get("date")) and _parse_date(row.get("date")) < business_today and _appointment_status(row) not in {"completed", "cancelled", "canceled"})
     ]
+    # Intercom needs comparable completed date periods rather than extrapolating
+    # all-time counts or paging an entire appointment history for simple trends.
+    def appointment_period(days_ago: int) -> tuple[str, Counter, int]:
+        end = business_today - timedelta(days=days_ago + 1)
+        start = end - timedelta(days=29)
+        rows = [row for row in appointments if (d := _parse_date(row.get("date"))) is not None and start <= d <= end]
+        return f"{start.isoformat()} through {end.isoformat()}", Counter(_appointment_status(row) for row in rows), len(rows)
+
+    recent_dates, recent_statuses, recent_total = appointment_period(0) if complete else ("", Counter(), 0)
+    prior_dates, prior_statuses, prior_total = appointment_period(30) if complete else ("", Counter(), 0)
+
+    def appointment_period_summary(dates: str, statuses: Counter, total: int) -> str:
+        missed = statuses["missed"]
+        cancelled = statuses["cancelled"] + statuses["canceled"]
+        return f"{dates}: {total:,} appointment records; {missed:,} missed, {cancelled:,} cancelled, {statuses['completed']:,} completed; " + (f"missed share {missed / total:.1%}" if total else "no share (no appointments)")
+
     appointment_minutes = [_appointment_minutes(row) for row in active_appointments]
     appointment_minutes = [value for value in appointment_minutes if value is not None]
     staff_bookings = Counter(str(row.get("staff_id")) for row in active_appointments if row.get("staff_id") is not None)
@@ -623,6 +639,10 @@ def get_business_intelligence(client: Any, *, user_id: str, complete: bool = Fal
         metric("Appointment completion rate", _format_percent((len(completed_appointments) / len(appointments)) * 100) if appointments_available and appointments else None, "Completed appointments divided by all appointment records.", "Calculated"),
         metric("Appointment cancellation rate", _format_percent((len(cancelled_appointments) / len(appointments)) * 100) if appointments_available and appointments else None, "Cancelled appointments divided by all appointment records.", "Calculated"),
         metric("Appointment status breakdown", _format_breakdown(appointment_statuses) if appointments_available and appointments else None, "Most common stored appointment statuses."),
+        *([
+            metric("Last 30 complete calendar days, appointment outcomes", appointment_period_summary(recent_dates, recent_statuses, recent_total) if appointments_available else None, "By scheduled appointment date, excluding today. All statuses are included in the denominator; this is not the date a status changed.", "Calculated"),
+            metric("Previous 30 complete calendar days, appointment outcomes", appointment_period_summary(prior_dates, prior_statuses, prior_total) if appointments_available else None, "Immediately preceding equal-length period by scheduled appointment date, for comparison.", "Calculated"),
+        ] if complete else []),
         metric("Appointments today", f"{sum(1 for row in active_appointments if _parse_date(row.get('date')) == business_today):,}" if appointments_available else None, "Non-cancelled appointments on the business's local date."),
         metric("Upcoming appointments, next 7 days", f"{len(upcoming_week):,}" if appointments_available else None, "Non-cancelled appointments dated today through the next seven days."),
         metric("Upcoming appointments, next 30 days", f"{len(upcoming_month):,}" if appointments_available else None, "Non-cancelled appointments dated today through the next 30 days."),
