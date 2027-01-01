@@ -164,7 +164,7 @@ def _modern_caller_turns(payload):
     matching_quote = quote_spoken = customer_replied = False
     send_attempted = False
     pending_send_quote = None
-    for entry in entries:
+    for entry_index, entry in enumerate(entries):
         if not isinstance(entry, dict):
             continue
         role = entry.get("role")
@@ -183,6 +183,9 @@ def _modern_caller_turns(payload):
         requests = entry.get("tool_requests") or []
         if not isinstance(requests, list):
             raise HTTPException(409, "Payment context could not be verified.")
+        results = entry.get("tool_results") or []
+        if not isinstance(results, list):
+            raise HTTPException(409, "Payment context could not be verified.")
         for event in requests:
             if not isinstance(event, dict):
                 continue
@@ -190,14 +193,27 @@ def _modern_caller_turns(payload):
                 raise HTTPException(409, "Contact details were changed or could not be verified on this call. Offer staff follow-up.")
             if isinstance(payload, PaymentSend) and _tool_name(event) == "send_payment_link":
                 params = _history_dict(event.get("params_as_json")) or _history_dict(event.get("parameters")) or {}
+                # ElevenLabs includes the *current* unresolved webhook request
+                # as the final agent history entry. It is not a previous send.
+                # Exempt only that one exact request; older requests, results,
+                # missing parameters and multiple simultaneous sends still block.
+                current_request = (
+                    entry_index == len(entries) - 1 and role == "agent"
+                    and len(requests) == 1 and not results
+                    and params.get("quote_id") == payload.quote_id
+                    and type(params.get("confirmed_amount_cents")) is int
+                    and params["confirmed_amount_cents"] == payload.confirmed_amount_cents
+                    and params.get("confirmed") is True and payload.confirmed is True
+                    and params.get("recipient_confirmed") is True and payload.recipient_confirmed is True
+                    and params.get("service_name") == payload.service_name
+                )
+                if current_request:
+                    continue
                 pending_send_quote = params.get("quote_id")
                 # A prior attempt without a reliable quote is uncertain; stop
                 # rather than retrying a payment delivery during this call.
                 if pending_send_quote in (None, payload.quote_id):
                     send_attempted = True
-        results = entry.get("tool_results") or []
-        if not isinstance(results, list):
-            raise HTTPException(409, "Payment context could not be verified.")
         for event in results:
             if not isinstance(event, dict):
                 continue

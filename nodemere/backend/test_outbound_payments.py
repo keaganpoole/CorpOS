@@ -649,6 +649,36 @@ class OutboundPayments(unittest.TestCase):
         correction = {"role": "agent", "tool_requests": [{"tool_name": "outbound_update_person", "params_as_json": json.dumps({"last_name": "Jones"})}]}
         self.assertEqual(self.modern_send(entries[:2] + [correction] + entries[2:], quote), {"status": "sent"})
 
+    @staticmethod
+    def _current_send_history_entry(quote, **overrides):
+        return {"role": "agent", "tool_requests": [{"tool_name": "send_payment_link", "params_as_json": {
+            "quote_id": quote["quote_id"], "confirmed_amount_cents": quote["amount_cents"],
+            "recipient_confirmed": True, "confirmed": True, **overrides}}]}
+
+    def test_outbound_modern_provider_includes_current_unresolved_send(self):
+        quote = self.modern_lookup()["quote"]
+        current = self._current_send_history_entry(quote)
+        self.assertEqual(self.modern_send(self.modern_agreed_entries(quote) + [current], quote), {"status": "sent"})
+        self.checkout.assert_called_once(); self.mail.assert_called_once()
+
+    def test_outbound_modern_current_send_exemption_preserves_duplicate_and_consent(self):
+        quote = self.modern_lookup()["quote"]
+        entries = self.modern_agreed_entries(quote)
+        current = self._current_send_history_entry(quote)
+        bad_entries = [
+            entries + [current, current],  # earlier unresolved attempt
+            entries + [{**current, "tool_results": [{"tool_name": "send_payment_link", "result_value": "timeout"}]}],
+            entries + [{"role": "agent", "tool_requests": current["tool_requests"] * 2}],
+            entries + [self._current_send_history_entry(quote, confirmed_amount_cents=1)],
+            entries + [self._current_send_history_entry(quote, recipient_confirmed=False)],
+            entries[:-1] + [current],  # no separate customer consent
+            entries + [{"role": "agent", "tool_requests": [{"tool_name": "send_payment_link", "params_as_json": {}}]}],
+            entries + [current, {"role": "agent", "message": "I will send it again."}],
+        ]
+        for history in bad_entries:
+            self.assert_blocked(409, self.modern_send, entries=history, quote=quote)
+        self.checkout.assert_not_called(); self.mail.assert_not_called()
+
     def test_outbound_modern_no_same_call_retry_after_provider_attempt(self):
         quote = self.modern_lookup()["quote"]
         entries = self.modern_agreed_entries(quote)
