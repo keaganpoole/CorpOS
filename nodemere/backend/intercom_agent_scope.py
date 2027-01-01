@@ -11,6 +11,8 @@ import hmac
 import json
 import time
 from uuid import NAMESPACE_URL, uuid5
+from collections import Counter
+from datetime import date, timedelta
 
 from fastapi import HTTPException
 
@@ -194,3 +196,26 @@ def document_request(api, business, payload):
                       "message": "Existing document request status: " + str(request_status) + "."
                          + (" No upload is confirmed yet." if request_status == "pending" else "")}
     return result
+
+def exact_calendar_counts(appointments, total_count, offset, date_from, date_to):
+    """Compute dates and Monday-based week counts only from a complete exact page."""
+    if offset or total_count != len(appointments) or not date_from or not date_to:
+        return {}
+    try:
+        first, last = date.fromisoformat(date_from), date.fromisoformat(date_to)
+        if not 0 <= (last - first).days <= 62:
+            return {}
+        dates = Counter(date.fromisoformat(str(row["date"])[:10]) for row in appointments)
+        if any(not first <= d <= last for d in dates):
+            return {}
+    except (ValueError, TypeError, KeyError):
+        return {}
+    weeks = []
+    day = first
+    while day <= last:
+        end = min(last, day + timedelta(days=6-day.weekday()))
+        weeks.append({"date_from": day.isoformat(), "date_to": end.isoformat(), "count": sum(dates[day+timedelta(days=i)] for i in range((end-day).days+1))})
+        day = end + timedelta(days=1)
+    return {"calendar_counts_complete": True, "calendar_week_start": "Monday",
+            "calendar_week_counts": weeks,
+            "calendar_date_counts": {d.isoformat(): dates[d] for d in sorted(dates)}}

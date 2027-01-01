@@ -11123,6 +11123,7 @@ async def legacy_server_tool(
             "offset": offset,
             "person": matched_people[0] if matched_people else None,
             "people_matches": matched_people,
+            **(intercom_agent_scope.exact_calendar_counts(appointments, total_count, offset, date_from, date_to) if modern_intercom else {}),
         }
 
     if normalized_tool == "create-appointment":
