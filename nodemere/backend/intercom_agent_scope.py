@@ -108,7 +108,7 @@ def _reply_obviously_changes_or_withholds_scope(message, payload):
     # A new directive joined to a casual approval is more than an approval
     # when it adds facts that weren't part of the offer. Ignore social
     # follow-up requests to tell ME the outcome, not instructions to the guest.
-    addition = re.search(r"\b(?:and\s+(?:also\s+)?|also\s+|one more thing[:, ]+)(?:please\s+)?(?:tell|ask|remind|mention|include|add|make sure|have)\s+(.+)", text)
+    addition = re.search(r"\b(?:and\s+(?:also\s+)?|also\s+|one more thing[:, ]+)(?:please\s+)?(?:if [^.!?]{0,100},\s*)?(?:tell|ask|remind|mention|include|add|make sure|have|offer)\s+(.+)", text)
     if not addition:
         return False
     clause = addition.group(1)
@@ -141,6 +141,7 @@ def _separate_reply(secret, claims, payload):
         offered = asked = replied = seen_user = False
         last_spoken = None
         last_reply = ""
+        matching_offer_was_superseded = False
         for entry in raw["entries"]:
             if not isinstance(entry, dict):
                 continue
@@ -153,6 +154,10 @@ def _separate_reply(secret, claims, payload):
                     if offered and asked and last_spoken == "agent":
                         replied = True
                         last_reply = entry["message"]
+                        if _reply_obviously_changes_or_withholds_scope(last_reply, payload):
+                            # A later prepare of the *same stale scope* cannot
+                            # launder an omitted instruction into valid consent.
+                            matching_offer_was_superseded = True
                 last_spoken = role
             for result in entry.get("tool_results") or []:
                 if not isinstance(result, dict) or result.get("tool_name") != "dispatch_call":
@@ -169,7 +174,7 @@ def _separate_reply(secret, claims, payload):
                 offered = seen_user and _read_offer(secret, claims, digest, value.get("offer_id"))
                 asked = offered and last_spoken == "agent"
                 replied = False
-        return offered and asked and replied and last_spoken == "user" and not _reply_obviously_changes_or_withholds_scope(last_reply, payload)
+        return offered and asked and replied and last_spoken == "user" and not matching_offer_was_superseded and not _reply_obviously_changes_or_withholds_scope(last_reply, payload)
     except (ValueError, TypeError, KeyError):
         return False
 

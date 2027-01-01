@@ -24,6 +24,23 @@ class IntercomDispatchApprovalTests(unittest.TestCase):
                 self.assertTrue(attempt(changed)["confirmation_required"])
         self.assertIsNone(attempt("Sounds good, and tell her to arrive ten minutes early.", {**mission, "mission": mission["mission"] + " Tell her to arrive 10 minutes early."}))
 
+    def test_repreparing_unchanged_mission_cannot_discard_added_instruction(self):
+        claims = {"business_id": 22, "intercom_id": "test-reprepare", "intercom_user_id": "owner"}
+        old = {"person_id": 101, "mission": "Ask Maya whether she needs a different time; do not change the appointment."}
+        revised = {**old, "mission": old["mission"] + " Offer times after 2 PM only."}
+        def offer(details):
+            return {"role":"agent", "tool_results":[{"tool_name":"dispatch_call", "result_value":json.dumps(scope.dispatch_gate("test-secret", claims, {**details,"phase":"prepare","confirmed":False}))}]}
+        def attempt(details):
+            history={"x-elevenlabs-history":True,"entries":[
+                {"role":"user","message":"Call Maya about a different time."},offer(old),
+                {"role":"agent","message":"Want me to call Maya?"},
+                {"role":"user","message":"Yeah, go ahead. Oh, and if she does need a different time, offer her something after 2 PM only."},
+                offer(details),{"role":"agent","message":"Want me to call with that?"},
+                {"role":"user","message":"Yep, that's right. Go ahead and call her."}]}
+            return scope.dispatch_gate("test-secret", claims, {**details,"phase":"execute","confirmed":True,"provider_turn_history":history})
+        self.assertTrue(attempt(old)["confirmation_required"])
+        self.assertIsNone(attempt(revised))
+
     def test_calendar_counts_complete_only(self):
         rows = [{"date": "2027-01-06"}, {"date": "2027-01-09"}, {"date": "2027-01-16"}]
         out = scope.exact_calendar_counts(rows, 3, 0, "2027-01-01", "2027-01-17")
