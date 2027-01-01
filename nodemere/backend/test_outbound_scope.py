@@ -176,6 +176,18 @@ class OutboundScopeTests(unittest.TestCase):
         self.assertIsNone(blocked)
         self.assertEqual("appointment-1", safe["exclude_appointment_id"])
 
+    def test_owned_move_can_retain_staff_and_service_without_copying_ids(self):
+        row = self.api.supabase_admin.rows["appointments"][0]
+        row.update(staff_id="staff-original", service_id="service-original")
+        blocked, safe = self.gate("check-availability", {**READ, "exclude_appointment_id": "appointment-1", "date": "2027-01-02"})
+        self.assertIsNone(blocked)
+        self.assertEqual("staff-original", safe["staff_id"])
+        self.assertEqual("service-original", safe["service_id"])
+        blocked, safe = self.gate("check-availability", {**READ, "exclude_appointment_id": "appointment-1", "date": "2027-01-02", "staff_id": "staff-explicit"})
+        self.assertIsNone(blocked)
+        self.assertEqual("staff-explicit", safe["staff_id"])
+        self.denied("check-availability", {**READ, "exclude_appointment_id": "appointment-2", "date": "2027-01-02"})
+
     def test_writes_need_boolean_and_distinct_action_response(self):
         for payload in ({**READ, "confirmed": True}, {**WRITE, "confirmed": "true"},
                         {**WRITE, "confirmed": False}):
@@ -259,6 +271,18 @@ class OutboundScopeTests(unittest.TestCase):
         blocked, safe = self.gate("get-docs", {**READ, "request_id": "request-1"})
         self.assertIsNone(blocked)
         self.assertEqual("request-1", safe["request_id"])
+
+    def test_missing_document_id_resolves_only_unique_owned_request(self):
+        blocked, safe = self.gate("get-docs", {**READ, "request_id": ""})
+        self.assertIsNone(blocked)
+        self.assertEqual("request-1", safe["request_id"])
+        self.denied("get-docs", {**READ, "request_id": "request-other"})
+        self.denied("get-docs", {})
+        self.api.supabase_admin.rows["requests"].append({"id": "request-second", "business_id": "business-1", "person_id": 101, "request_type": "document_upload"})
+        self.denied("get-docs", READ)
+        blocked, safe = self.gate("get-docs", {**READ, "request_id": "request-second"})
+        self.assertIsNone(blocked)
+        self.assertEqual("request-second", safe["request_id"])
 
     def test_transfer_uses_only_actual_bound_call_and_no_repeat(self):
         self.denied("transfer-call", {**WRITE, "conversation_id": "conv-other"})

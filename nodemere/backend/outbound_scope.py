@@ -504,7 +504,15 @@ def _request_owned(api, business, person, payload):
     elif rid:
         row = _one(api, "requests", business["id"], id=rid, request_type="document_upload")
     else:
-        return None
+        # A blank ID is safe to resolve only if exactly one document request
+        # belongs to this already-confirmed, signed outbound contact. Never
+        # choose the most recent among ambiguous requests or replace a bad ID.
+        rows = (api.supabase_admin.table("requests").select("*")
+                .eq("business_id", business["id"]).eq("person_id", person["id"])
+                .eq("request_type", "document_upload").limit(2).execute().data or [])
+        if len(rows) != 1:
+            return None
+        row = rows[0]
     if (not row or not _same(row.get("business_id"), business["id"])
             or not _same(row.get("person_id"), person["id"])
             or row.get("request_type") != "document_upload"
@@ -560,8 +568,17 @@ def gate(api, claims, tool, payload):
             safe = _pick(payload, PUBLIC_FIELDS[tool])
             if safe.get("exclude_appointment_id"):
                 person = _person(api, claims)
-                if not recipient_confirmed(payload) or not _appointment_owned(api, business, person, safe["exclude_appointment_id"]):
+                if not recipient_confirmed(payload) or not person:
                     return _withheld(), {}
+                owned = _one(api, "appointments", business["id"], id=safe["exclude_appointment_id"], person_id=person["id"])
+                if not owned or not _same(owned.get("id"), safe["exclude_appointment_id"]) or not _same(owned.get("person_id"), person["id"]):
+                    return _withheld(), {}
+                # If moving or confirming the same appointment, the server can
+                # retain its existing service/staff instead of asking the model
+                # to copy UUIDs. Explicitly supplied different IDs stay strict.
+                for key in ("service_id", "staff_id"):
+                    if not _present(safe.get(key)) and _present(owned.get(key)):
+                        safe[key] = owned[key]
             return None, safe
         # No recipient conversation required for a truthful voicemail,
         # busy/no-answer or wrong-recipient dispatch report.

@@ -10635,6 +10635,9 @@ async def legacy_server_tool(
                     break
             if len(slots) >= 12 and not requested.get("time"):
                 break
+        if modern_outbound:
+            requested = outbound_booking.with_weekday(requested)
+            slots = [outbound_booking.with_weekday(slot) for slot in slots]
         return {"ok": True, "available": bool(slots), "scope": "exact_time" if requested.get("time") else "date_options", "requested": {**requested, "staff_id": requested_staff_id}, "available_staff": list(available_staff.values()), "available_slots": slots, "reason": None if slots else "No matching slot is available", "conflicts": []}
 
     if normalized_tool == "check-availability":
@@ -10912,6 +10915,7 @@ async def legacy_server_tool(
             person_id_value = int_or_none(appointment.get("person_id"))
             appointment["person"] = people_by_id.get(person_id_value)
             if modern_outbound:
+                appointment.update(outbound_booking.with_weekday(appointment))
                 notice = outbound_booking.notice_until_appointment(appointment, business)
                 if notice is not None:
                     appointment["cancellation_notice"] = notice
@@ -11095,7 +11099,7 @@ async def legacy_server_tool(
             },
         )
         emit_appointment_change_triggers(None, created, business_id=business.get("id") if business else None, include_updated=False)
-        result = {"ok": True, "appointment": created}
+        result = {"ok": True, "appointment": outbound_booking.with_weekday(created) if modern_outbound else created}
         record_intercom_write_action(request, normalized_tool, result)
         return result
 
@@ -11218,7 +11222,7 @@ async def legacy_server_tool(
         updated = response.data[0] if response.data else {**existing, **updates}
         updated = {"action": "update_appointment", "table": "appointments", **updated}
         emit_appointment_change_triggers(existing, updated, business_id=business.get("id") if business else None)
-        result = {"ok": True, "appointment": updated}
+        result = {"ok": True, "appointment": outbound_booking.with_weekday(updated) if modern_outbound else updated}
         if modern_outbound and updates.get("status") == "cancelled":
             notice = outbound_booking.notice_until_appointment(existing, business)
             if notice is not None:

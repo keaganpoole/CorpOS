@@ -25,6 +25,16 @@ class OutboundIntegrationTests(TestCase):
         self.person = {"id": 7, "business_id": 21, "user_id": "owner", "first_name": "Maya", "last_name": "Dale", "phone": "+12075550101", "email": "maya@example.com", "custom_fields": {"custom_color": "brown"}}
         self.other = {**self.person, "id": 8, "first_name": "Alex", "phone": "+12075550102", "email": "other@example.com"}
         class Q(Query):
+            def neq(self, key, value):
+                self.filters.append(lambda row: str(row.get(key)) != str(value))
+                return self
+            def in_(self, key, values):
+                self.filters.append(lambda row: str(row.get(key)) in set(map(str, values)))
+                return self
+            def execute(self):
+                result = super().execute()
+                result.count = len(result.data)
+                return result
             def insert(self, row):
                 row = deepcopy(row)
                 if self.name == "appointments": row.setdefault("id", APPT)
@@ -72,6 +82,19 @@ class OutboundIntegrationTests(TestCase):
         self.assertEqual(self.db.data["people"][0]["first_name"],"Maya")
         self.assertEqual(self.db.data["people"][0]["last_name"],"Bennett")
         self.assertEqual(self.db.data["people"][1]["last_name"],"Dale")
+
+    def test_move_retains_staff_service_and_reports_weekday(self):
+        lookup=self.tool("get-appointments", READ)
+        self.assertEqual("Tuesday", lookup["appointments"][0]["weekday"])
+        result=self.tool("check-availability", {**READ, "exclude_appointment_id": APPT, "date": SLOT["date"], "time": "14:30"})
+        self.assertTrue(result["available"], result)
+        self.assertEqual(STAFF, result["available_slots"][0]["staff_id"])
+        self.assertEqual("Tuesday", result["available_slots"][0]["weekday"])
+        result=self.tool("update-appointment", {**WRITE, "appointment_id": APPT, "time": "14:30"})
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(STAFF, result["appointment"]["staff_id"])
+        self.assertEqual(SERVICE, result["appointment"]["service_id"])
+        self.assertEqual("Tuesday", result["appointment"]["weekday"])
 
     def test_exact_own_cancellation_signed_scope(self):
         self.assertFalse(self.tool("update-appointment",{**WRITE,"appointment_id":OTHER,"status":"cancelled"})["ok"])

@@ -18,6 +18,20 @@ TERMINAL_STATUSES = frozenset({"cancelled", "completed", "missed"})
 EDITABLE_STATUS = ACTIVE_STATUSES | {"cancelled"}
 
 
+def with_weekday(record):
+    """Attach the English calendar weekday to the exact business-local date, for speech only."""
+    if not isinstance(record, dict):
+        return record
+    try:
+        day = date.fromisoformat(str(record.get("date") or ""))
+        if day.isoformat() != record.get("date"):
+            return record
+    except (ValueError, TypeError):
+        return record
+    weekday = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")[day.weekday()]
+    return {**record, "weekday": weekday}
+
+
 def _error(status, reason, *, availability=False):
     result = {"ok": False, "status": status, "reason": reason, "appointment": None}
     if availability:

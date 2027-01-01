@@ -16,6 +16,11 @@ EXISTING = {**NEW, "id": APPT, "business_id": 21}
 
 
 class OutboundBookingTests(unittest.TestCase):
+    def test_weekday_is_derived_from_exact_local_date(self):
+        self.assertEqual("Tuesday", b.with_weekday({"date": "2027-03-09"})["weekday"])
+        self.assertEqual("Monday", b.with_weekday({"date": "2027-03-15", "weekday": "Saturday"})["weekday"])
+        self.assertNotIn("weekday", b.with_weekday({"date": "2027-02-30"}))
+
     def test_availability_catalog_identifier_and_optional_exact_time(self):
         self.assertIsNone(b.availability_error({**SLOT, "service_id": SERVICE}))
         self.assertIsNone(b.availability_error({"date": SLOT["date"], "service_id": SERVICE}))
