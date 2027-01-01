@@ -10767,14 +10767,32 @@ async def legacy_server_tool(
                     continue
                 available_staff[st["id"]] = {"id": st["id"], "full_name": st.get("full_name"), "role": st.get("role")}
                 slots.append({"date": day, "time": tm, "duration": duration, "staff_id": st["id"], "staff_name": st.get("full_name")})
-                if len(slots) >= 12 and not requested.get("time"):
+                if len(slots) >= 12 and not requested.get("time") and not modern_intercom:
                     break
-            if len(slots) >= 12 and not requested.get("time"):
+            if len(slots) >= 12 and not requested.get("time") and not modern_intercom:
                 break
+        coverage = {}
+        if modern_intercom and not requested.get("time"):
+            # Union of genuinely free start times (all results already passed
+            # hours, service duration, exact staff and collision checks).
+            minutes = sorted({appointment_time_to_minutes(slot["time"]) for slot in slots})
+            windows = []
+            for minute in minutes:
+                if windows and minute == windows[-1][1] + 15:
+                    windows[-1][1] = minute
+                else:
+                    windows.append([minute, minute])
+            def clock(m):
+                return f"{m // 60:02d}:{m % 60:02d}"
+            coverage = {"total_available_slots": len(slots),
+                        "available_start_time_windows": [{"first_start": clock(x), "last_start": clock(y), "step_minutes": 15} for x, y in windows],
+                        "slot_sample_truncated": len(slots) > 12,
+                        "windows_note": "Each window lists actual appointment START times. A window without a specific staff filter may include different available staff."}
+            slots = slots[:12]
         if exact_calendar:
             requested = outbound_booking.with_weekday(requested)
             slots = [outbound_booking.with_weekday(slot) for slot in slots]
-        return {"ok": True, "available": bool(slots), "scope": "exact_time" if requested.get("time") else "date_options", "requested": {**requested, "staff_id": requested_staff_id}, "available_staff": list(available_staff.values()), "available_slots": slots, "reason": None if slots else "No matching slot is available", "conflicts": []}
+        return {"ok": True, "available": bool(slots), "scope": "exact_time" if requested.get("time") else "date_options", "requested": {**requested, "staff_id": requested_staff_id}, "available_staff": list(available_staff.values()), "available_slots": slots, "reason": None if slots else "No matching slot is available", "conflicts": [], **coverage}
 
     if normalized_tool == "check-availability":
         if not business:
@@ -11047,9 +11065,25 @@ async def legacy_server_tool(
                 }
                 for person in people
             }
+        # The internal owner wants the real stylist and service, not opaque IDs.
+        # Resolve labels for this page only, within the same signed-in business.
+        staff_names, service_names = {}, {}
+        if modern_intercom:
+            for table, field, label, target in (
+                ("staff", "staff_id", "full_name", staff_names),
+                ("services", "service_id", "name", service_names),
+            ):
+                ids = sorted({str(row[field]) for row in appointments if row.get(field)})
+                if ids:
+                    records = (supabase.table(table).select(f"id,{label}")
+                               .eq("business_id", business_id).in_("id", ids).execute().data or [])
+                    target.update({str(row["id"]): row.get(label) for row in records})
         for appointment in appointments:
             person_id_value = int_or_none(appointment.get("person_id"))
             appointment["person"] = people_by_id.get(person_id_value)
+            if modern_intercom:
+                appointment["staff_name"] = staff_names.get(str(appointment.get("staff_id")))
+                appointment["service_name"] = service_names.get(str(appointment.get("service_id")))
             if modern_outbound or modern_intercom:
                 appointment.update(outbound_booking.with_weekday(appointment))
                 notice = outbound_booking.notice_until_appointment(appointment, business)

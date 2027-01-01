@@ -183,4 +183,11 @@ def document_request(api, business, payload):
     row = rows[0]
     if str(row.get("business_id")) != str(business_id) or row.get("request_type") != "document_upload" or (person_id and str(row.get("person_id")) != str(person_id)):
         return {"success": False, "status": "unavailable"}
-    return api.get_document_request_status(api.supabase_admin, request_id=row["id"], business_id=business_id)
+    result = api.get_document_request_status(api.supabase_admin, request_id=row["id"], business_id=business_id)
+    if isinstance(result, dict):
+        request_status = result.get("status")
+        if request_status:
+            result = {**result, "document_request_status": request_status,
+                      "message": "Existing document request status: " + str(request_status) + "."
+                         + (" No upload is confirmed yet." if request_status == "pending" else "")}
+    return result
