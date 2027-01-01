@@ -13,7 +13,7 @@ import re
 import time
 from uuid import NAMESPACE_URL, uuid5
 from collections import Counter
-from datetime import date, timedelta
+from datetime import date, datetime, time as wall_time, timedelta, timezone
 
 from fastapi import HTTPException
 
@@ -64,6 +64,119 @@ def authorize(api, claims, tool, payload, tenant):
     if not session or session.get("status") not in {"connecting", "active"}:
         raise HTTPException(403, "This Intercom session is no longer active.")
     return actor
+
+
+def find_people(api, business_id, *, name="", email="", phone=""):
+    """Use one complete business-scoped identity search for both shared reads.
+
+    All supplied identity attributes must agree; a unique exact name wins over
+    a substring, but duplicate names/contacts are never silently resolved.
+    """
+    from .scoped_pagination import complete_rows
+    name = " ".join(str(name or "").casefold().split())
+    email = str(email or "").strip().casefold()
+    phone_values = set(api.build_phone_match_values(phone)) if phone else set()
+    if not (name or email or phone_values):
+        return [], 0, None
+    def query():
+        return (api.supabase.table("people")
+                .select("id,first_name,last_name,phone,email", count="exact")
+                .eq("business_id", business_id))
+    rows = complete_rows(query, page_size=200)
+    matches = []
+    for row in rows:
+        full_name = " ".join(" ".join(filter(None, (row.get("first_name"), row.get("last_name")))).casefold().split())
+        if name and name not in full_name:
+            continue
+        if email and email != str(row.get("email") or "").strip().casefold():
+            continue
+        if phone_values and not phone_values.intersection(api.build_phone_match_values(row.get("phone"))):
+            continue
+        matches.append((full_name == name, row))
+    matches.sort(key=lambda item: (not item[0], str(item[1].get("id"))))
+    exact = [row for is_exact, row in matches if is_exact]
+    chosen = exact[0] if len(exact) == 1 else matches[0][1] if len(matches) == 1 else None
+    return [row for _, row in matches[:10]], len(matches), chosen
+
+
+def call_date_bounds(date_from, date_to, local_zone):
+    """Dates mean whole business-local days; timestamps retain their instant."""
+    def bound(value, upper):
+        if not value:
+            return None, False
+        value = str(value).strip()
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            day = date.fromisoformat(value) + (timedelta(days=1) if upper else timedelta())
+            instant = datetime.combine(day, wall_time.min, tzinfo=local_zone)
+            return instant.astimezone(timezone.utc), upper
+        instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if instant.tzinfo is None:
+            instant = instant.replace(tzinfo=local_zone)
+        return instant.astimezone(timezone.utc), False
+    start, _ = bound(date_from, False)
+    end, exclusive = bound(date_to, True)
+    if start and end and (start > end or (exclusive and start == end)):
+        raise ValueError("Invalid call date range")
+    return start, end, exclusive
+
+
+def dispatch_preflight(api, business, payload):
+    """Read-only target validation before asking the owner for approval."""
+    def failure(code, message):
+        return {"ok": False, "success": False, "call_dispatched": False,
+                "confirmation_required": False, "error_code": code, "message": message}
+    business_id = business["id"]
+    if not str(payload.get("mission") or "").strip():
+        return failure("mission_required", "Clarify what the owner wants the call to accomplish.")
+    person = None
+    if payload.get("person_id"):
+        if not re.fullmatch(r"[1-9][0-9]*", str(payload["person_id"])):
+            return failure("invalid_customer_id", "Find the exact customer first.")
+        person = first(api.supabase.table("people").select("*").eq("business_id", business_id).eq("id", payload["person_id"]))
+        if not person:
+            return failure("customer_not_found", "Find the exact customer first.")
+    if payload.get("appointment_id"):
+        from .outbound_booking import exact_uuid
+        if not exact_uuid(payload["appointment_id"]):
+            return failure("invalid_appointment_id", "Find the exact appointment first.")
+        appointment = first(api.supabase.table("appointments").select("id,person_id").eq("business_id", business_id).eq("id", payload["appointment_id"]))
+        if not appointment or not person or str(appointment.get("person_id")) != str(person.get("id")):
+            return failure("appointment_customer_mismatch", "Find the exact appointment belonging to this customer.")
+    supplied = api.normalize_phone_number(payload.get("to_phone"))
+    if payload.get("to_phone") and not supplied:
+        return failure("invalid_customer_phone", "The requested number is not valid.")
+    if person:
+        if not api.has_documented_call_consent(person):
+            return failure("customer_call_consent_disabled", "Outbound AI calling is disabled for this customer.")
+        saved = api.normalize_phone_number(person.get("phone") or person.get("phone_number"))
+        if not saved or (supplied and supplied != saved):
+            return failure("customer_phone_mismatch", "Use the current saved customer's callable number.")
+    else:
+        if not supplied:
+            return failure("customer_phone_missing", "A prospect needs a valid phone number.")
+        try:
+            _, total, _ = find_people(api, business_id, phone=supplied)
+        except Exception:
+            return failure("lookup_unavailable", "Could not establish whether this number belongs to an existing customer.")
+        if total:
+            return failure("customer_record_required", "That number belongs to a saved customer. Identify the correct record first.")
+    if payload.get("scheduled_at") is not None or payload.get("scheduled_in_minutes") is not None:
+        if not person:
+            return failure("customer_required", "Choose an existing customer before scheduling a call.")
+        try:
+            from .scheduled_calls import resolve_intercom_schedule, business_zone, at_local_time, ScheduleCall
+            zone = business_zone(business)
+            scheduled = resolve_intercom_schedule(payload, zone)
+            raw = payload.get("scheduled_at")
+            if scheduled is None or (raw is not None and "T" not in str(raw) and " " not in str(raw)):
+                raise ValueError
+            due = scheduled.astimezone(timezone.utc) if scheduled.tzinfo else at_local_time(scheduled, zone)
+            if not due or due <= datetime.now(timezone.utc):
+                raise ValueError
+            ScheduleCall(person_id=person["id"], title=payload.get("task_title") or "Call customer", description=payload["mission"], date=scheduled.date(), time=scheduled.time(), repeat=payload.get("repeat") or "once")
+        except (HTTPException, TypeError, ValueError):
+            return failure("invalid_schedule", "Choose a valid future date and time or delay.")
+    return None
 
 
 def canonical_dispatch(payload):

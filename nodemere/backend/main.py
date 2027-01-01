@@ -147,7 +147,7 @@ from .authorization import (Tenant, current_tenant, current_identity, resolve_te
                             validate_references, require_record, owner_id as business_owner_id)
 from .config import new_auth_client
 from .permissions import require_permission, route_permission
-from .scenario_engine import ScenarioEngine, validate_scenario_definition
+from .scenario_engine import ScenarioEngine, validate_scenario_definition, has_documented_call_consent
 from .scheduled_calls import DispatchRejected, ScheduleCall, ScheduledCalls, build_tasks_router, business_clock_variables, business_zone, inbound_calendar_variables, resolve_intercom_schedule
 from .verification_service import (
     complete_verification,
@@ -9670,6 +9670,9 @@ async def legacy_server_tool(
         normalized_tool = intercom_agent_scope.ALIASES[normalized_tool]
         from . import main as intercom_backend
         intercom_actor = intercom_agent_scope.authorize(intercom_backend, claims, normalized_tool, payload, current_tenant.get())
+        # Optional empty fields from voice schemas are omissions, not new IDs.
+        # Preserve false/zero values and the dispatch history exactly.
+        payload = {key: value for key, value in payload.items() if value is not None and value != ""}
         if normalized_tool == "dispatch-call":
             # Only these exact declared business inputs may affect the action.
             payload = {**intercom_agent_scope.canonical_dispatch(payload),
@@ -9700,9 +9703,18 @@ async def legacy_server_tool(
         if normalized_tool == "intercom-document-status":
             return intercom_agent_scope.document_request(intercom_backend, business, payload)
         if normalized_tool == "dispatch-call":
+            # Offer approval only for a viable, exact target; never dispatch
+            # from a preparation and revalidate before any actual execution.
             confirmation_result = intercom_agent_scope.dispatch_gate(internal_tool_secret, claims, payload)
             if confirmation_result:
+                if confirmation_result.get("consent_stage") == "awaiting_user_reply":
+                    invalid = intercom_agent_scope.dispatch_preflight(intercom_backend, business, payload)
+                    if invalid:
+                        return invalid
                 return confirmation_result
+            invalid = intercom_agent_scope.dispatch_preflight(intercom_backend, business, payload)
+            if invalid:
+                return invalid
         elif normalized_tool == "check-availability" and payload.get("exclude_appointment_id"):
             # The owner may inspect the replacement slot of their own business's
             # exact appointment. Retain existing staff/service if omitted.
@@ -9739,6 +9751,8 @@ async def legacy_server_tool(
         direction_filter = str(first_present(payload, "direction") or "").strip().lower()
         if direction_filter == "outbound":
             direction_filter = "outgoing"
+        elif modern_intercom and direction_filter == "incoming":
+            direction_filter = "inbound"
         person_id_filter = first_present(payload, "person_id", "customer_id")
         phone_filter = normalize_phone_number(first_present(payload, "phone", "caller_phone", "customer_phone"))
         date_from = str(first_present(payload, "date_from", "started_from") or "").strip()
@@ -9749,26 +9763,48 @@ async def legacy_server_tool(
             "outcome,summary,call_successful,failure_reason,direction,receptionist_name,agent_name,"
             "hired_receptionist_id,is_favorited,has_audio"
         )
-        query = supabase.table("call_logs").select(select_fields, count="exact") if modern_intercom and not (search_query or phone_filter) else supabase.table("call_logs").select(select_fields)
-        if business and business.get("id"):
-            query = query.eq("business_id", business["id"])
-        elif user_id:
-            query = query.eq("user_id", user_id)
-        if status_filter:
-            query = query.eq("status", status_filter)
-        if direction_filter:
-            query = query.eq("direction", direction_filter)
-        if person_id_filter:
-            query = query.eq("person_id", str(person_id_filter))
-        if date_from:
-            query = query.gte("started_at", date_from)
-        if date_to:
-            query = query.lte("started_at", date_to)
-        query = query.order("created_at", desc=True)
+        if modern_intercom:
+            try:
+                start, end, exclusive_end = intercom_agent_scope.call_date_bounds(date_from, date_to, get_business_timezone(business))
+            except (ValueError, OverflowError):
+                return {"ok": False, "status": "invalid_date_range", "call_logs": [], "message": "Use exact dates or timestamps in the business time zone."}
+        def call_query():
+            query = (supabase.table("call_logs").select(select_fields, count="exact") if modern_intercom
+                     else supabase.table("call_logs").select(select_fields))
+            if business and business.get("id"):
+                query = query.eq("business_id", business["id"])
+            elif user_id:
+                query = query.eq("user_id", user_id)
+            if status_filter:
+                query = query.eq("status", status_filter)
+            if direction_filter:
+                query = query.eq("direction", direction_filter)
+            if person_id_filter:
+                query = query.eq("person_id", str(person_id_filter))
+            if modern_intercom:
+                if start:
+                    query = query.gte("started_at", start.isoformat())
+                if end:
+                    query = query.lt("started_at", end.isoformat()) if exclusive_end else query.lte("started_at", end.isoformat())
+            else:
+                if date_from:
+                    query = query.gte("started_at", date_from)
+                if date_to:
+                    query = query.lte("started_at", date_to)
+            return query
+        query = call_query().order("created_at", desc=True)
         total_matches = None
         search_limited = False
         if search_query or phone_filter:
-            candidates = query.limit(500).execute().data or []
+            if modern_intercom:
+                from .scoped_pagination import complete_rows
+                try:
+                    candidates = complete_rows(call_query, page_size=500)
+                except Exception:
+                    return {"ok": False, "status": "lookup_unavailable", "call_logs": [], "message": "The full call history could not be checked. Try the requested period again."}
+                candidates.sort(key=lambda row: (str(row.get("created_at") or ""), str(row.get("id") or "")), reverse=True)
+            else:
+                candidates = query.limit(500).execute().data or []
             needle = search_query.casefold()
             phone_values = set(build_phone_match_values(phone_filter)) if phone_filter else set()
             search_fields = ("caller_name", "caller_phone", "from_number", "to_number", "summary", "outcome", "status", "call_successful", "agent_name", "receptionist_name")
@@ -9783,10 +9819,11 @@ async def legacy_server_tool(
                 if phone_match and text_match:
                     rows.append(row)
             if modern_intercom:
-                search_limited = len(candidates) >= 500
-                total_matches = None if search_limited else len(rows)
+                total_matches = len(rows)
             rows = rows[safe_offset:safe_offset + safe_limit]
         else:
+            if modern_intercom:
+                query = query.order("id", desc=True)
             response = query.range(safe_offset, safe_offset + safe_limit - 1).execute()
             rows = response.data or []
             if modern_intercom:
@@ -9806,6 +9843,8 @@ async def legacy_server_tool(
         conversation_id = first_present(payload, "conversation_id", "call_id")
         provider_call_sid = first_present(payload, "provider_call_sid", "call_sid", "CallSid")
         if not call_log_id and not conversation_id and not provider_call_sid:
+            if modern_intercom:
+                return {"ok": False, "status": "call_id_required", "call": None, "message": "Find the relevant call in call history first."}
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="call_log_id, conversation_id, or provider_call_sid is required")
         query = supabase.table("call_logs").select(
             "id,conversation_id,provider_call_sid,person_id,caller_name,caller_phone,from_number,to_number,"
@@ -9824,6 +9863,8 @@ async def legacy_server_tool(
             query = query.eq("provider_call_sid", str(provider_call_sid))
         rows = query.limit(1).execute().data or []
         if not rows:
+            if modern_intercom:
+                return {"ok": True, "found": False, "status": "not_found", "call": None, "message": "No matching call. Search call history for the customer or date."}
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Call not found")
         call = remove_secrets(rows[0])
         transcript_turns = call.get("transcript_jsonb") if isinstance(call.get("transcript_jsonb"), list) else []
@@ -10289,6 +10330,8 @@ async def legacy_server_tool(
         search_email = first_present(payload, "email", "caller_email")
         search_name = str(first_present(payload, "name", "full_name", "customer_name") or "").strip().lower()
 
+        if modern_intercom and raw_search_phone is not None and not search_phone:
+            return {"ok": False, "status": "invalid_customer_phone", "found": False, "customer": None, "person": None, "matches": [], "count": 0}
         if not search_phone and not search_email and not search_name:
             return {
                 "ok": True,
@@ -10305,22 +10348,25 @@ async def legacy_server_tool(
         elif user_id:
             query = query.eq("user_id", user_id)
         if modern_intercom:
-            # Protected fields cannot safely be filtered as plaintext in SQL.
-            # Scan only the necessary match fields across the whole business,
-            # then fetch full records for the top matches (not all customer data).
-            from .scoped_pagination import complete_rows
-            def customer_match_query():
-                return (supabase.table("people")
-                        .select("id,first_name,last_name,phone,email", count="exact")
-                        .eq("business_id", business["id"]))
             try:
-                rows = complete_rows(customer_match_query, page_size=200)
+                partial, total, selected = intercom_agent_scope.find_people(
+                    intercom_backend, business["id"], name=search_name, email=search_email, phone=search_phone)
+                match_ids = [row["id"] for row in partial]
+                records = (supabase.table("people").select("*").eq("business_id", business["id"])
+                           .in_("id", match_ids).execute().data or []) if match_ids else []
+                by_id = {str(row["id"]): row for row in records}
+                if any(str(record_id) not in by_id for record_id in match_ids):
+                    raise RuntimeError("Matching customer records changed")
+                matches = [by_id[str(record_id)] for record_id in match_ids]
+                chosen = by_id.get(str(selected["id"])) if selected else None
+                return {"ok": True, "found": bool(matches), "customer": chosen, "person": chosen,
+                        "matches": matches, "count": total, "ambiguous": bool(matches) and chosen is None,
+                        "status": "matched" if chosen else "ambiguous" if matches else "not_found"}
             except Exception:
                 return {"ok": False, "found": False, "status": "lookup_unavailable",
                         "message": "Customer lookup was incomplete. Try again before deciding the customer is missing.",
                         "matches": [], "person": None, "customer": None, "count": 0}
-        else:
-            rows = query.limit(200).execute().data or []
+        rows = query.limit(200).execute().data or []
 
         phone_values = set(build_phone_match_values(search_phone)) if search_phone else set()
         email_value = str(search_email or "").strip().lower()
@@ -10350,16 +10396,6 @@ async def legacy_server_tool(
 
         ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
         matches = [row for _score, _order, row in ranked[:10]]
-        if modern_intercom and matches:
-            match_ids = [row["id"] for row in matches]
-            records = (supabase.table("people").select("*")
-                       .eq("business_id", business["id"]).in_("id", match_ids).execute().data or [])
-            by_id = {str(row["id"]): row for row in records}
-            if any(str(record_id) not in by_id for record_id in match_ids):
-                return {"ok": False, "found": False, "status": "lookup_unavailable",
-                        "message": "Matching customer records changed. Try again.",
-                        "matches": [], "person": None, "customer": None, "count": 0}
-            matches = [by_id[str(record_id)] for record_id in match_ids]
         return {
             "ok": True,
             "found": bool(matches),
@@ -10919,7 +10955,8 @@ async def legacy_server_tool(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business context not found")
 
         business_id = business.get("id")
-        person_id = int_or_none(first_present(payload, "person_id", "record_id", "customer_id"))
+        raw_person_id = first_present(payload, "person_id", "record_id", "customer_id")
+        person_id = int_or_none(raw_person_id)
         phone_source, raw_search_phone = first_present_with_path(
             payload,
             "phone",
@@ -10935,7 +10972,35 @@ async def legacy_server_tool(
         search_name = str(first_present(payload, "name", "full_name", "customer_name") or "").strip().lower()
 
         matched_people = []
-        if not person_id and (search_phone or search_email or search_name):
+        if modern_intercom:
+            def empty_calendar(code, *, ok=False, matches=None):
+                return {"ok": ok, "status": code, "appointments": [], "appointment": None,
+                        "found": False, "count": 0, "returned_count": 0, "has_more": False,
+                        "people_matches": matches or [], "person": None}
+            if raw_person_id is not None and (not person_id or person_id <= 0 or isinstance(raw_person_id, bool)
+                                               or not re.fullmatch(r"[0-9]+", str(raw_person_id))):
+                return empty_calendar("invalid_customer_id")
+            if raw_search_phone is not None and not search_phone:
+                return empty_calendar("invalid_customer_phone")
+            if search_phone or search_email or search_name:
+                try:
+                    matched_people, total, picked = intercom_agent_scope.find_people(
+                        intercom_backend, business_id, name=search_name, email=search_email, phone=search_phone)
+                except Exception:
+                    return empty_calendar("lookup_unavailable")
+                if not picked:
+                    return empty_calendar("ambiguous_customer" if total else "customer_not_found",
+                                          ok=not total, matches=matched_people)
+                if person_id and person_id != int_or_none(picked["id"]):
+                    return empty_calendar("customer_mismatch")
+                person_id = int_or_none(picked["id"])
+            if person_id and not first_query_row(supabase.table("people").select("id")
+                                                .eq("business_id", business_id).eq("id", person_id)):
+                return empty_calendar("customer_not_found", ok=True)
+            raw_appointment_id = first_present(payload, "appointment_id", "id")
+            if raw_appointment_id is not None and not outbound_booking.exact_uuid(raw_appointment_id):
+                return empty_calendar("invalid_appointment_id")
+        elif not person_id and (search_phone or search_email or search_name):
             people_query = supabase.table("people").select("*").eq("business_id", business_id).limit(500)
             people_rows = people_query.execute().data or []
             phone_values = set(build_phone_match_values(search_phone)) if search_phone else set()
