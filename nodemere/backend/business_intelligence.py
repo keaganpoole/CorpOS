@@ -141,45 +141,52 @@ def _format_breakdown(counter: Counter[str], limit: int = 4) -> str | None:
     return " · ".join(f"{name.replace('_', ' ').title()}: {count:,}" for name, count in counter.most_common(limit))
 
 
-def _fetch_rows(client: Any, table: str, *, user_id: str | None = None, business_id: Any = None, limit: int = 5000) -> tuple[list[dict], bool]:
-    """Fetch one tenant's records.  A failed optional table stays unavailable."""
+def _fetch_rows(client: Any, table: str, *, user_id: str | None = None, business_id: Any = None,
+                limit: int = 5000, complete: bool = False, row_id: Any = None) -> tuple[list[dict], bool]:
+    """Fetch one tenant's records. A failed optional table stays unavailable."""
     try:
-        query = client.table(table).select("*")
-        if business_id is not None:
-            query = query.eq("business_id", business_id)
-        elif user_id:
-            query = query.eq("user_id", str(user_id))
-        response = query.limit(limit).execute()
+        def scoped():
+            query = client.table(table).select("*", count="exact") if complete and limit != 1 else client.table(table).select("*")
+            if business_id is not None:
+                query = query.eq("business_id", business_id)
+            elif user_id:
+                query = query.eq("user_id", str(user_id))
+            if row_id is not None:
+                query = query.eq("id", row_id)
+            return query
+        if complete and limit != 1:
+            from .scoped_pagination import complete_rows
+            return complete_rows(scoped), True
+        response = scoped().limit(limit).execute()
         return list(response.data or []), True
     except Exception:
         return [], False
 
 
-def _fetch_scenarios(client: Any, user_id: str) -> tuple[list[dict], bool]:
+def _fetch_scenarios(client: Any, user_id: str, *, complete: bool = False) -> tuple[list[dict], bool]:
     try:
-        response = (
-            client.table("scenarios")
-            .select("*")
-            .or_(f"user_id.eq.{user_id},created_by.eq.{user_id}")
-            .limit(5000)
-            .execute()
-        )
+        def scoped():
+            query = client.table("scenarios").select("*", count="exact") if complete else client.table("scenarios").select("*")
+            return query.or_(f"user_id.eq.{user_id},created_by.eq.{user_id}")
+        if complete:
+            from .scoped_pagination import complete_rows
+            return complete_rows(scoped), True
+        response = scoped().limit(5000).execute()
         return list(response.data or []), True
     except Exception:
         return [], False
 
 
-def _fetch_checkpoints(client: Any, user_id: str) -> tuple[list[dict], bool]:
+def _fetch_checkpoints(client: Any, user_id: str, *, complete: bool = False) -> tuple[list[dict], bool]:
     try:
-        response = (
-            client.table("checkpoints")
-            .select("*")
-            .eq("trigger_key", "intent_checkpoint")
-            .eq("user_id", str(user_id))
-            .order("created_at", desc=True)
-            .limit(5000)
-            .execute()
-        )
+        def scoped():
+            query = client.table("checkpoints").select("*", count="exact") if complete else client.table("checkpoints").select("*")
+            return query.eq("trigger_key", "intent_checkpoint").eq("user_id", str(user_id))
+        if complete:
+            from .scoped_pagination import complete_rows
+            rows = complete_rows(scoped)
+            return sorted(rows, key=lambda row: str(row.get("created_at") or ""), reverse=True), True
+        response = scoped().order("created_at", desc=True).limit(5000).execute()
         return list(response.data or []), True
     except Exception:
         return [], False
@@ -375,28 +382,31 @@ def _has_value(value: Any) -> bool:
     return value not in (None, "", [], {})
 
 
-def get_business_intelligence(client: Any, *, user_id: str) -> dict[str, Any]:
-    business_rows, business_available = _fetch_rows(client, "businesses", user_id=user_id, limit=1)
+def get_business_intelligence(client: Any, *, user_id: str, complete: bool = False, workspace_id: Any = None) -> dict[str, Any]:
+    business_rows, business_available = _fetch_rows(client, "businesses", user_id=user_id, limit=1, row_id=workspace_id)
     business = business_rows[0] if business_rows else {}
     business_id = business.get("id")
     if not business_available or business_id is None:
         raise RuntimeError("Business context is unavailable.")
 
-    calls, calls_available = _fetch_rows(client, "call_logs", user_id=user_id)
-    appointments, appointments_available = _fetch_rows(client, "appointments", business_id=business_id)
-    people, people_available = _fetch_rows(client, "people", business_id=business_id)
-    payments, payments_available = _fetch_rows(client, "payments", business_id=business_id)
-    staff, staff_available = _fetch_rows(client, "staff", business_id=business_id)
-    services, services_available = _fetch_rows(client, "services", business_id=business_id)
-    receptionists, receptionists_available = _fetch_rows(client, "hired_receptionists", user_id=user_id)
-    scenarios, scenarios_available = _fetch_scenarios(client, user_id)
-    checkpoints, checkpoints_available = _fetch_checkpoints(client, user_id)
-    requests, requests_available = _fetch_rows(client, "requests", business_id=business_id)
-    documents, documents_available = _fetch_rows(client, "people_docs", business_id=business_id)
+    # Intercom provides the exact signed-in workspace and requests complete
+    # pagination. Leave existing dashboard semantics unchanged.
+    owner_scope = {"business_id": business_id} if complete else {"user_id": user_id}
+    calls, calls_available = _fetch_rows(client, "call_logs", **owner_scope, complete=complete)
+    appointments, appointments_available = _fetch_rows(client, "appointments", business_id=business_id, complete=complete)
+    people, people_available = _fetch_rows(client, "people", business_id=business_id, complete=complete)
+    payments, payments_available = _fetch_rows(client, "payments", business_id=business_id, complete=complete)
+    staff, staff_available = _fetch_rows(client, "staff", business_id=business_id, complete=complete)
+    services, services_available = _fetch_rows(client, "services", business_id=business_id, complete=complete)
+    receptionists, receptionists_available = _fetch_rows(client, "hired_receptionists", **owner_scope, complete=complete)
+    scenarios, scenarios_available = _fetch_scenarios(client, user_id, complete=complete)
+    checkpoints, checkpoints_available = _fetch_checkpoints(client, user_id, complete=complete)
+    requests, requests_available = _fetch_rows(client, "requests", business_id=business_id, complete=complete)
+    documents, documents_available = _fetch_rows(client, "people_docs", business_id=business_id, complete=complete)
     settings_rows, settings_available = _fetch_rows(client, "account_settings", user_id=user_id, limit=1)
     settings = settings_rows[0] if settings_rows else {}
 
-    timezone_name = str(settings.get("business_timezone") or business.get("timezone") or "UTC")
+    timezone_name = str((business.get("business_timezone") if complete else None) or settings.get("business_timezone") or business.get("timezone") or "UTC")
     try:
         business_today = _now().astimezone(ZoneInfo(timezone_name)).date()
     except Exception:

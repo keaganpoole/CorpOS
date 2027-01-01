@@ -9837,7 +9837,12 @@ async def legacy_server_tool(
         }
 
     if normalized_tool in {"get-reports", "get-report", "reports", "business-reports", "business-intelligence-report"}:
-        report = await asyncio.to_thread(get_business_intelligence, supabase, user_id=str(user_id))
+        # Complete metrics on the signed-in Intercom business, not just the
+        # first PostgREST response. Keep existing non-Intercom behavior separate.
+        report_kwargs = {"user_id": str(user_id)}
+        if modern_intercom:
+            report_kwargs.update(complete=True, workspace_id=business["id"])
+        report = await asyncio.to_thread(get_business_intelligence, supabase, **report_kwargs)
         section = str(first_present(payload, "section", "report_section") or "").strip().lower().replace("-", "_")
         section_aliases = {
             "staff": "operations",
@@ -10299,7 +10304,23 @@ async def legacy_server_tool(
             query = query.eq("business_id", business["id"])
         elif user_id:
             query = query.eq("user_id", user_id)
-        rows = query.limit(200).execute().data or []
+        if modern_intercom:
+            # Protected fields cannot safely be filtered as plaintext in SQL.
+            # Scan only the necessary match fields across the whole business,
+            # then fetch full records for the top matches (not all customer data).
+            from .scoped_pagination import complete_rows
+            def customer_match_query():
+                return (supabase.table("people")
+                        .select("id,first_name,last_name,phone,email", count="exact")
+                        .eq("business_id", business["id"]))
+            try:
+                rows = complete_rows(customer_match_query, page_size=200)
+            except Exception:
+                return {"ok": False, "found": False, "status": "lookup_unavailable",
+                        "message": "Customer lookup was incomplete. Try again before deciding the customer is missing.",
+                        "matches": [], "person": None, "customer": None, "count": 0}
+        else:
+            rows = query.limit(200).execute().data or []
 
         phone_values = set(build_phone_match_values(search_phone)) if search_phone else set()
         email_value = str(search_email or "").strip().lower()
@@ -10329,6 +10350,16 @@ async def legacy_server_tool(
 
         ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
         matches = [row for _score, _order, row in ranked[:10]]
+        if modern_intercom and matches:
+            match_ids = [row["id"] for row in matches]
+            records = (supabase.table("people").select("*")
+                       .eq("business_id", business["id"]).in_("id", match_ids).execute().data or [])
+            by_id = {str(row["id"]): row for row in records}
+            if any(str(record_id) not in by_id for record_id in match_ids):
+                return {"ok": False, "found": False, "status": "lookup_unavailable",
+                        "message": "Matching customer records changed. Try again.",
+                        "matches": [], "person": None, "customer": None, "count": 0}
+            matches = [by_id[str(record_id)] for record_id in match_ids]
         return {
             "ok": True,
             "found": bool(matches),
