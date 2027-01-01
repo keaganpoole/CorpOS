@@ -594,6 +594,10 @@ def get_business_intelligence(client: Any, *, user_id: str, complete: bool = Fal
         metric("Known caller match rate", _format_percent((sum(1 for row in calls if row.get('person_id') is not None) / len(calls)) * 100) if calls_available and calls else None, "Share of calls linked to a person record.", "Calculated"),
         metric("Call status breakdown", _format_breakdown(call_statuses) if calls_available and calls else None, "Most common stored call statuses."),
         metric("Call outcome breakdown", _format_breakdown(call_outcomes) if calls_available and calls else None, "Most common stored call outcomes."),
+        *([
+            metric("Incoming call outcome breakdown", _format_breakdown(Counter(str(row.get("outcome") or "unknown").strip().lower() or "unknown" for row in calls if _call_direction(row) == "incoming")) if calls_available else None, "Stored outcomes of inbound calls only."),
+            metric("Outgoing call outcome breakdown", _format_breakdown(Counter(str(row.get("outcome") or "unknown").strip().lower() or "unknown" for row in calls if _call_direction(row) == "outgoing")) if calls_available else None, "Stored outcomes of outbound calls only."),
+        ] if complete else []),
         metric("Failure-reason breakdown", _format_breakdown(failure_reasons) if calls_available and failure_reasons else None, "Recorded reasons for failed calls."),
         metric("Receptionist activity", f"{len(receptionist_calls):,} receptionists" if calls_available and receptionist_calls else None, "Receptionists with at least one linked call record.", "Calculated"),
         metric("Best receptionist call volume", None if not receptionist_calls else f"{linked_name(max(receptionist_calls, key=lambda key: len(receptionist_calls[key])), receptionist_names)} · {len(max(receptionist_calls.values(), key=len)):,} calls", "Highest logged volume, based on linked call records.", "Calculated"),

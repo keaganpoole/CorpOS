@@ -10452,6 +10452,7 @@ async def legacy_server_tool(
             "business": {key: value for key, value in serialize_business_profile_row(business).items()
                          if key in TOOL_BUSINESS_FIELDS},
             "forwarding_target_number": get_business_forwarding_target_number(business),
+            **(business_clock_variables(business) if modern_intercom else {}),
         }
 
     if normalized_tool in {"create-person", "create-record"}:
