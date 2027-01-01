@@ -468,6 +468,25 @@ def get_business_intelligence(client: Any, *, user_id: str, complete: bool = Fal
         if inside is not None:
             call_business_hour_results.append(inside)
 
+    # Comparable local-calendar call periods for the owner assistant.
+    def call_period_outcomes(days_ago: int, direction: str | None = None) -> str:
+        end = business_today - timedelta(days=days_ago + 1)
+        start = end - timedelta(days=29)
+        count = Counter()
+        for row in calls:
+            if direction and _call_direction(row) != direction:
+                continue
+            stamp = _parse_datetime(row.get("started_at") or row.get("created_at"))
+            if stamp is None:
+                continue
+            try:
+                d = stamp.astimezone(ZoneInfo(timezone_name)).date()
+            except Exception:
+                d = stamp.date()
+            if start <= d <= end:
+                count[str(row.get("outcome") or "unknown").strip().lower() or "unknown"] += 1
+        return f"{start.isoformat()} through {end.isoformat()}: {sum(count.values()):,} calls; " + (_format_breakdown(count) if count else "no matching calls")
+
     # Appointments
     appointment_statuses = Counter(_appointment_status(row) for row in appointments)
     active_appointments = [row for row in appointments if _appointment_status(row) not in {"cancelled", "canceled"}]
@@ -655,6 +674,10 @@ def get_business_intelligence(client: Any, *, user_id: str, complete: bool = Fal
         *([
             metric("Incoming call outcome breakdown", _format_breakdown(Counter(str(row.get("outcome") or "unknown").strip().lower() or "unknown" for row in calls if _call_direction(row) == "incoming")) if calls_available else None, "Stored outcomes of inbound calls only."),
             metric("Outgoing call outcome breakdown", _format_breakdown(Counter(str(row.get("outcome") or "unknown").strip().lower() or "unknown" for row in calls if _call_direction(row) == "outgoing")) if calls_available else None, "Stored outcomes of outbound calls only."),
+            metric("Incoming call outcomes, last 30 complete calendar days", call_period_outcomes(0, "incoming") if calls_available else None, "Inbound call start dates in the business time zone, excluding today; outcomes are labels, not proven causation.", "Calculated"),
+            metric("Incoming call outcomes, previous 30 complete calendar days", call_period_outcomes(30, "incoming") if calls_available else None, "Immediately preceding comparable inbound call period.", "Calculated"),
+            metric("Outgoing call outcomes, last 30 complete calendar days", call_period_outcomes(0, "outgoing") if calls_available else None, "Outbound call start dates in the business time zone, excluding today.", "Calculated"),
+            metric("Outgoing call outcomes, previous 30 complete calendar days", call_period_outcomes(30, "outgoing") if calls_available else None, "Immediately preceding comparable outbound period.", "Calculated"),
         ] if complete else []),
         metric("Failure-reason breakdown", _format_breakdown(failure_reasons) if calls_available and failure_reasons else None, "Recorded reasons for failed calls."),
         metric("Receptionist activity", f"{len(receptionist_calls):,} receptionists" if calls_available and receptionist_calls else None, "Receptionists with at least one linked call record.", "Calculated"),
