@@ -278,6 +278,9 @@ class ProviderDispatchTests(unittest.TestCase):
     def setUp(self):
         from backend.scenario_engine import ScenarioActionExecutor
         self.db = Database()
+        # The dispatcher now compares the canonical person's tenant and current
+        # destination. This positive fixture represents an owned actual record.
+        self.db.data['people'][0]['user_id'] = OWNER
         self.log_id = str(uuid4())
         self.db.data['call_logs'].append({'id': self.log_id, 'status': 'dispatching'})
         self.executor = ScenarioActionExecutor(self.db, {}, 'http://offline.invalid')

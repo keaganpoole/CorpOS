@@ -7613,7 +7613,21 @@ def deliver_existing_secure_link_by_email(
             message="The secure link could not be emailed because the business is unavailable.",
         )
 
-    recipient_email = _customer_email_for_secure_link(context)
+    outbound_contact = context.get("_outbound_contact")
+    if outbound_contact is not None:
+        # Modern Outbound links may only go to the dispatch-bound contact.
+        # Validate the recipient at the delivery boundary and retain that
+        # exact value, rather than re-reading a possibly changed destination.
+        person = lookup_person_record(person_id=str(context.get("person_id")),
+                                      business_id=str(context.get("business_id")), user_id=context.get("user_id"))
+        if (not person or str(person.get("id")) != str(context.get("person_id"))
+                or str(person.get("business_id")) != str(context.get("business_id"))
+                or not hmac.compare_digest(str(outbound_contact), outbound_scope._contact_fingerprint(person))):
+            return _secure_link_delivery_failure(request_result=request_result,
+                code="recipient_changed", message="The established delivery contact changed or could not be confirmed. No link was sent.")
+        recipient_email = str(person.get("email") or "").strip() or None
+    else:
+        recipient_email = _customer_email_for_secure_link(context)
     if demo.in_demo():
         try:
             tenant = current_tenant.get()
@@ -10121,6 +10135,8 @@ async def legacy_server_tool(
         request_result = create_document_request(supabase_admin, base_url=verification_base_url, **context)
         if modern_outbound and not outbound_scope.document_request_persisted(auth_backend, claims, request_result):
             return {"ok": False, "success": False, "status": "write_unconfirmed", "message": "The document request was not confirmed. No link was sent."}
+        if modern_outbound:
+            context = {**context, "_outbound_contact": claims.get("outbound_contact") or ""}
         result = deliver_existing_secure_link_by_email(
             request_result=request_result,
             context=context,

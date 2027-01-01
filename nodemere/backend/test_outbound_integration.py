@@ -13,6 +13,8 @@ from backend.test_inbound_auth import Database, Query
 from backend.test_outbound_scope import READ, WRITE
 from backend.test_outbound_booking import APPT, OTHER, SERVICE, STAFF, EXISTING, SLOT
 
+REAL_DELIVERY = main.deliver_existing_secure_link_by_email
+
 
 class OutboundIntegrationTests(TestCase):
     def setUp(self):
@@ -94,3 +96,16 @@ class OutboundIntegrationTests(TestCase):
         self.assertTrue(result["ok"],result)
         self.assertTrue(self.db.data["people"][0]["do_not_call"])
         self.assertFalse(self.db.data["people"][1].get("do_not_call",False))
+
+    def test_document_delivery_boundary_rejects_concurrent_contact_change(self):
+        original = self.claims["outbound_contact"]
+        changed = {**self.person, "email": "changed@example.com"}
+        ctx = {"person_id":7,"business_id":21,"user_id":"owner","_outbound_contact":original}
+        prepared = {"request_url":"https://example.invalid/test-document","request_id":"synthetic"}
+        with patch.object(main,"lookup_person_record",return_value=changed), \
+             patch.object(main,"_business_name_for_secure_link",return_value="Synthetic business"), \
+             patch.object(main,"send_secure_link_email",side_effect=AssertionError("must not send to changed contact")) as send:
+            result=REAL_DELIVERY(request_result=prepared,context=ctx,payload={},kind="document_upload")
+        self.assertFalse(result["success"],result)
+        self.assertEqual(result["delivery"]["code"],"recipient_changed")
+        send.assert_not_called()

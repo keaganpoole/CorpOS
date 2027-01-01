@@ -1982,7 +1982,8 @@ class ScenarioActionExecutor:
                 "user_id": str((context.get("business") or {}).get("user_id") or context.get("user_id") or ""),
                 "company_name": (context.get("business") or {}).get("name") or "",
                 "autonomy_index": 1,
-                "origin": "scenario" if is_scenario_origin else "intercom" if context.get("_intercom_outbound") else "",
+                "origin": ("scenario" if is_scenario_origin else "intercom" if context.get("_intercom_outbound")
+                           else "drop_in" if drop_in else "scheduled_call" if scheduled_log_id else "outbound"),
                 "receptionist_name": assistant_name,
                 "personality_type": self._get_receptionist_personality_type(context),
                 "receptionist_id": str((context.get("receptionist") or {}).get("id") or ""),
@@ -2103,6 +2104,11 @@ class ScenarioActionExecutor:
                 modern = claims_for_dispatch(current_person, to_number, business=business,
                                              dispatch_id=reserved_log_id, appointment=context.get("appointment"))
                 payment_claims.update(modern)
+                if selected_id and not modern.get("outbound_person"):
+                    # A queued or cached destination can become stale after a
+                    # phone correction, deletion or tenant change. Do not dial
+                    # a known customer's stale number or expose their mission.
+                    return {"success": False, "error": "The selected customer's current destination could not be confirmed. Refresh the customer and retry."}
                 if modern.get("outbound_person"):
                     if not has_documented_call_consent(current_person):
                         return {"success": False, "error": "Outbound AI calls are disabled for this person because Do Not Call is set."}
