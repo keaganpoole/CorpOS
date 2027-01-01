@@ -16,9 +16,15 @@ from .email_delivery_service import EmailDeliveryError, send_secure_link_email
 
 class PaymentLookup(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    customer_email: EmailStr
+    # The modern Outbound agent supplies a structured recipient-confirmation
+    # decision, not an OTP or the customer's complete email spoken aloud.
+    # The old validation branch and explicitly scoped sandbox harness still
+    # use customer_email and the original spoken-address flow.
+    recipient_confirmed: StrictBool | None = None
+    customer_email: EmailStr | None = None
     conversation_history: SecretStr = Field(max_length=512000)
     service_name: str | None = Field(None, max_length=160)
+    include_payment_history: StrictBool = False
 
 
 class PaymentSend(PaymentLookup):
@@ -111,7 +117,124 @@ def _intent_status(api, intent, session, amount, options):
     return "pending"
 
 
+def _history_dict(value):
+    """Decode provider-generated JSON without retaining or logging dialogue."""
+    try:
+        if isinstance(value, str):
+            value = json.loads(value)
+        return value if isinstance(value, dict) else None
+    except (TypeError, ValueError, RecursionError):
+        return None
+
+
+def _tool_name(event):
+    return str(event.get("tool_name") or "").replace("-", "_")
+
+
+def _contact_update(event):
+    if _tool_name(event) not in {"update_person", "outbound_update_person", "inbound_update_person",
+                                 "update_customer", "update_record"}:
+        return False
+    params = _history_dict(event.get("params_as_json"))
+    if params is None:
+        params = _history_dict(event.get("parameters"))
+    if params is None:
+        # An unknown prior write cannot establish that the destination is still
+        # unchanged. Fail closed rather than using a freshly supplied contact.
+        return True
+    keys = {"phone", "phone_number", "email", "customer_email", "new_email", "new_phone"}
+    return any(key in params and params[key] not in (None, "") for key in keys)
+
+
+def _modern_caller_turns(payload):
+    """Apply structured recipient and action consent, not a phrase whitelist.
+
+    The webhook binds conversation_history to system__conversation_history.
+    The boolean is the receptionist's judgment of what the actual customer
+    communicated. The independent sequence check prevents a tool call in the
+    greeting, before the quote, or in the same turn as the linked offer.
+    Signed customer/contact/price bindings are checked separately. Never send
+    the dialogue or store spoken consent/secret content in payment records.
+    """
+    history = _history_dict(payload.conversation_history.get_secret_value())
+    entries = history.get("entries") if history and history.get("x-elevenlabs-history") is True else None
+    if payload.recipient_confirmed is not True or not isinstance(entries, list):
+        raise HTTPException(409, "Confirm the intended recipient and wait for their reply first.")
+    agent_spoke = recipient_replied = False
+    matching_quote = quote_spoken = customer_replied = False
+    send_attempted = False
+    pending_send_quote = None
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        role = entry.get("role")
+        message = entry.get("message")
+        if isinstance(message, str) and message.strip():
+            if role == "agent":
+                agent_spoke = True
+                if matching_quote:
+                    quote_spoken = True
+            elif role == "user" and agent_spoke:
+                recipient_replied = True
+                if matching_quote and quote_spoken:
+                    customer_replied = True
+        if role not in {"agent", "tool"}:
+            continue
+        requests = entry.get("tool_requests") or []
+        if not isinstance(requests, list):
+            raise HTTPException(409, "Payment context could not be verified.")
+        for event in requests:
+            if not isinstance(event, dict):
+                continue
+            if _contact_update(event):
+                raise HTTPException(409, "Contact details were changed or could not be verified on this call. Offer staff follow-up.")
+            if isinstance(payload, PaymentSend) and _tool_name(event) == "send_payment_link":
+                params = _history_dict(event.get("params_as_json")) or _history_dict(event.get("parameters")) or {}
+                pending_send_quote = params.get("quote_id")
+                # A prior attempt without a reliable quote is uncertain; stop
+                # rather than retrying a payment delivery during this call.
+                if pending_send_quote in (None, payload.quote_id):
+                    send_attempted = True
+        results = entry.get("tool_results") or []
+        if not isinstance(results, list):
+            raise HTTPException(409, "Payment context could not be verified.")
+        for event in results:
+            if not isinstance(event, dict):
+                continue
+            name = _tool_name(event)
+            if not isinstance(payload, PaymentSend):
+                continue
+            if name == "send_payment_link" and pending_send_quote in (None, payload.quote_id):
+                send_attempted = True
+            if name == "get_payments":
+                # Only a successful, matching quote in the latest lookup
+                # authorizes an offer; a different lookup supersedes it.
+                value = _history_dict(event.get("result_value")) or {}
+                quote = value.get("quote")
+                matching_quote = bool(recipient_replied and isinstance(quote, dict)
+                                      and quote.get("quote_id") == payload.quote_id
+                                      and quote.get("amount_cents") == payload.confirmed_amount_cents)
+                quote_spoken = customer_replied = False
+    if not recipient_replied:
+        raise HTTPException(409, "Confirm the intended recipient and wait for their reply first.")
+    if isinstance(payload, PaymentSend):
+        if send_attempted:
+            raise HTTPException(409, "A send was already attempted on this call. Offer staff follow-up.")
+        if payload.confirmed is not True or not (matching_quote and quote_spoken and customer_replied):
+            raise HTTPException(409, "Read the current quote, offer the link to the on-file email and wait for their separate agreement.")
+
+
 def verify_caller_turns(payload):
+    if payload.recipient_confirmed is not None:
+        return _modern_caller_turns(payload)
+    # Compatibility only for the previous validation tools and the explicit
+    # sandbox harness. New Outbound tools do not expose this email parameter.
+    if not payload.customer_email:
+        raise HTTPException(409, "Confirm the intended recipient first.")
+    return _legacy_caller_turns(payload)
+
+
+def _legacy_caller_turns(payload):
     # ElevenLabs supplies this parameter from its reserved system variable.
     # Do not persist or log history, including unrelated turns or tool data.
     try:
@@ -167,13 +290,21 @@ def handle_payment(api, claims, payload):
     person_id = claims.get("payment_person")
     if not all((owner, business_id, person_id, claims.get("payment_call"), claims.get("payment_contact"))):
         raise HTTPException(403, "A customer-bound outbound call is required.")
+    modern_scope = claims.get("outbound_scope") is True
+    if payload.recipient_confirmed is not None or modern_scope:
+        if (not modern_scope or not claims.get("outbound_call")
+                or str(claims.get("outbound_person") or "") != str(person_id)):
+            raise HTTPException(403, "A matching dispatched customer is required.")
+        if payload.recipient_confirmed is None:
+            raise HTTPException(409, "Confirm the intended recipient and wait for their reply first.")
     verify_caller_turns(payload)
     api.require_payment_access(owner)
     person = api.load_person_by_id_for_user(owner, person_id) or {}
     email = str(person.get("email") or "").strip()
     phone = contact_digits(person.get("phone"))
     if (str(person.get("business_id")) != str(business_id) or str(person.get("id")) != person_id
-            or email.casefold() != str(payload.customer_email).casefold()
+            or not email or not phone
+            or (payload.customer_email is not None and email.casefold() != str(payload.customer_email).casefold())
             or digest(phone + "|" + email.casefold()) != claims["payment_contact"]):
         raise HTTPException(403, "Customer details could not be verified.")
     options = api._get_connected_stripe_request_options(owner)
@@ -204,6 +335,12 @@ def handle_payment(api, claims, payload):
                 or not compare_digest(quote["quote_id"].encode(), payload.quote_id.encode())):
             raise HTTPException(409, "A current price and explicit agreement are required.")
         return _send(api, claims, quote, email, options, mode, records)
+
+    # A routine payment-link request needs the quote, not a customer's entire
+    # recent history. Retain the existing explicit-history capability only
+    # when the confirmed recipient actually requests it, or for old callers.
+    if payload.recipient_confirmed is not None and not payload.include_payment_history:
+        return {"quote": quote, "payments": [], "history_scope": "Not requested."}
 
     rows = records().order("created_at", desc=True).limit(10).execute().data or []
 

@@ -545,3 +545,129 @@ class OutboundPayments(unittest.TestCase):
         entries.append({"role": "agent", "tool_results": [{"tool_name": "send_payment_link", "result_value": "timeout"}]})
         self.assert_blocked(409, self.send, conversation_history=as_wire_body())
         self.mail.assert_called_once()
+
+
+    # Modern Outbound candidate: signed known recipient, no OTP and no email
+    # recital. The conversational judge attests actual identity/consent; the
+    # backend independently enforces call binding, turn order and quote.
+    def modern_claims(self):
+        return {**self.claims, "outbound_scope": True, "outbound_person": "12",
+                "outbound_call": "outbound-call-fixture"}
+
+    @staticmethod
+    def modern_entries():
+        return [{"role": "agent", "message": "Hi, am I speaking with Alex?"},
+                {"role": "user", "message": "Yep, that's me."}]
+
+    @staticmethod
+    def modern_history(entries):
+        return json.dumps({"x-elevenlabs-history": True, "entries": entries})
+
+    def modern_lookup(self, entries=None, **overrides):
+        payload = payments.PaymentLookup(**{"recipient_confirmed": True,
+                    "conversation_history": self.modern_history(self.modern_entries() if entries is None else entries),
+                    **overrides})
+        return payments.handle_payment(self.api, self.modern_claims(), payload)
+
+    def modern_send(self, entries=None, quote=None, **overrides):
+        if quote is None:
+            quote = self.modern_lookup(service_name=overrides.get("service_name"))["quote"]
+        if entries is None:
+            entries = self.modern_agreed_entries(quote)
+        return payments.handle_payment(self.api, self.modern_claims(), payments.PaymentSend(**{
+            "recipient_confirmed": True, "confirmed": True, "confirmed_amount_cents": quote["amount_cents"],
+            "quote_id": quote["quote_id"], "conversation_history": self.modern_history(entries), **overrides}))
+
+    def modern_agreed_entries(self, quote):
+        # No address recital necessary: the on-file destination comes solely
+        # from the signed outbound record and the server's current read.
+        return self.modern_entries() + [
+            {"role": "agent", "tool_results": [{"tool_name": "get_payments", "result_value": json.dumps({"quote": quote})}]},
+            {"role": "agent", "message": "It's $45. Want me to email the link to the address we have on file?"},
+            {"role": "user", "message": "Yep, sounds good."},
+        ]
+
+    def test_outbound_modern_recipient_and_natural_consent_without_email(self):
+        result = self.modern_lookup()
+        self.assertEqual(result["quote"]["amount_cents"], 4500)
+        self.assertEqual(result["payments"], [])
+        quote = result["quote"]
+        entries = self.modern_agreed_entries(quote)
+        entries[-1]["message"] = "Yeah, sure, shoot it over. I'll do it tonight."
+        self.assertEqual(self.modern_send(entries, quote), {"status": "sent"})
+        self.assertEqual(self.mail.call_args.kwargs["recipient_email"], self.person["email"])
+        self.assertEqual(self.checkout.call_args.kwargs["payment_intent_data"]["application_fee_amount"], 135)
+
+    def test_outbound_modern_wrong_recipient_or_unanswered_greeting_is_blocked(self):
+        self.assert_blocked(409, self.modern_lookup, recipient_confirmed=False)
+        self.assert_blocked(409, self.modern_lookup, entries=self.modern_entries()[:1])
+        self.assert_blocked(409, self.modern_lookup, entries=self.modern_entries()[1:])
+        self.assert_blocked(409, self.modern_lookup,
+                            conversation_history=json.dumps({"entries": self.modern_entries()}))
+        self.api.load_person_by_id_for_user.assert_not_called()
+        self.mail.assert_not_called()
+
+    def test_outbound_modern_requires_matching_dispatch_and_disallows_legacy_downgrade(self):
+        payload = payments.PaymentLookup(recipient_confirmed=True,
+                                        conversation_history=self.modern_history(self.modern_entries()))
+        self.assert_blocked(403, payments.handle_payment, api=self.api, claims=self.claims, payload=payload)
+        for update in ({"outbound_person": "99"}, {"outbound_call": ""}, {"outbound_scope": False}):
+            self.assert_blocked(403, payments.handle_payment, api=self.api, claims={**self.modern_claims(), **update}, payload=payload)
+        legacy = payments.PaymentLookup(customer_email=self.person["email"], conversation_history=self.history())
+        self.assert_blocked(409, payments.handle_payment, api=self.api, claims=self.modern_claims(), payload=legacy)
+        self.api.load_person_by_id_for_user.assert_not_called()
+
+    def test_outbound_modern_cannot_send_until_current_quote_offer_and_reply(self):
+        quote = self.modern_lookup()["quote"]
+        entries = self.modern_agreed_entries(quote)
+        for prefix in (entries[:2], entries[:3], entries[:4]):
+            self.assert_blocked(409, self.modern_send, entries=prefix, quote=quote)
+        self.assert_blocked(409, self.modern_send, entries=entries, quote=quote, confirmed=False)
+        self.assert_blocked(409, self.modern_send, entries=entries, quote=quote, recipient_confirmed=False)
+        self.assert_blocked(409, self.modern_send, entries=entries, quote=quote, confirmed_amount_cents=1)
+        self.assert_blocked(409, self.modern_send, entries=entries, quote=quote, quote_id="not-the-quote")
+        wrong = {**quote, "quote_id": "different-quote"}
+        self.assert_blocked(409, self.modern_send, entries=self.modern_agreed_entries(wrong), quote=quote)
+        superseded = entries + [{"role": "tool", "tool_results": [{"tool_name": "get_payments", "result_value": json.dumps({"quote": None})}]}]
+        self.assert_blocked(409, self.modern_send, entries=superseded, quote=quote)
+        self.checkout.assert_not_called()
+        self.mail.assert_not_called()
+
+    def test_outbound_modern_no_redirect_or_payment_after_contact_mutation(self):
+        quote = self.modern_lookup()["quote"]
+        entries = self.modern_agreed_entries(quote)
+        self.assert_blocked(403, self.modern_send, entries=entries, quote=quote, customer_email="other@example.com")
+        for key, value in (("email", "other@example.com"), ("phone", "+12025550111")):
+            with patch.dict(self.person, {key: value}):
+                self.assert_blocked(403, self.modern_send, entries=entries, quote=quote)
+        # Even a changed-then-restored destination is ineligible after the
+        # recorded prior contact edit. A normal name correction is not.
+        for params in ({"email": "other@example.com"}, {"phone": "+12025550111"}):
+            mutation = {"role": "agent", "tool_requests": [{"tool_name": "outbound_update_person", "params_as_json": json.dumps(params)}]}
+            self.assert_blocked(409, self.modern_send, entries=entries[:2] + [mutation] + entries[2:], quote=quote)
+        self.mail.assert_not_called()
+        correction = {"role": "agent", "tool_requests": [{"tool_name": "outbound_update_person", "params_as_json": json.dumps({"last_name": "Jones"})}]}
+        self.assertEqual(self.modern_send(entries[:2] + [correction] + entries[2:], quote), {"status": "sent"})
+
+    def test_outbound_modern_no_same_call_retry_after_provider_attempt(self):
+        quote = self.modern_lookup()["quote"]
+        entries = self.modern_agreed_entries(quote)
+        self.assertEqual(self.modern_send(entries, quote), {"status": "sent"})
+        entries.append({"role": "agent", "tool_requests": [{"tool_name": "send_payment_link",
+                        "params_as_json": json.dumps({"quote_id": quote["quote_id"]})}],
+                        "tool_results": [{"tool_name": "send_payment_link", "result_value": "timeout"}]})
+        self.assert_blocked(409, self.modern_send, entries=entries, quote=quote)
+        self.checkout.assert_called_once()
+        self.mail.assert_called_once()
+
+    def test_outbound_modern_only_returns_history_for_explicit_inquiry(self):
+        self.modern_send()
+        self.api.stripe.checkout.Session.retrieve.reset_mock()
+        result = self.modern_lookup()
+        self.assertEqual(result["quote"]["amount_cents"], 4500)
+        self.assertEqual(result["payments"], [])
+        self.api.stripe.checkout.Session.retrieve.assert_not_called()
+        result = self.modern_lookup(include_payment_history=True,
+                                     entries=self.modern_entries() + [{"role": "user", "message": "Did the last payment go through?"}])
+        self.assertEqual(len(result["payments"]), 1)
+        self.api.stripe.checkout.Session.retrieve.assert_called_once()

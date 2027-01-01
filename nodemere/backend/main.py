@@ -9508,7 +9508,7 @@ def record_intercom_write_action(request: Request, tool_name: str, result: dict)
 
 
 from .outbound_payments import PaymentLookup, PaymentSend, handle_payment, outbound_payment_claims
-from . import inbound_auth
+from . import inbound_auth, outbound_scope, outbound_booking
 from .inbound_payments import (InboundPaymentLink, NEUTRAL, compatible_inbound_claims,
                                handle_inbound_payment, inbound_payment_claims)
 
@@ -9649,12 +9649,20 @@ async def legacy_server_tool(
     payload = await parse_request_payload(request)
     normalized_tool = (tool_name or "").strip().lower().replace("_", "-")
     claims = getattr(getattr(request, "state", None), "internal_claims", None) or {}
-    if inbound_auth.active(claims):
+    normalized_tool, modern_outbound = outbound_scope.route(normalized_tool)
+    if modern_outbound:
+        from . import main as auth_backend
+        blocked, payload = await asyncio.to_thread(
+            outbound_scope.gate, auth_backend, claims, normalized_tool, payload)
+        if blocked is not None:
+            return blocked
+    elif inbound_auth.active(claims):
         from . import main as auth_backend
         blocked, payload = await asyncio.to_thread(
             inbound_auth.gate, auth_backend, claims, normalized_tool, payload)
         if blocked is not None:
             return blocked
+    strict_scheduling = modern_outbound or inbound_auth.active(claims)
     context = resolve_business_context(payload)
     business = context.get("business")
     user_id = context.get("user_id")
@@ -10066,7 +10074,14 @@ async def legacy_server_tool(
             updates["ended_at"] = datetime.now(timezone.utc).isoformat()
             updates["failure_reason"] = message or public_dispatch_status(status_value).get("message")
         updates = {key: value for key, value in updates.items() if value is not None}
-        response = supabase.table("call_logs").update(updates).eq("id", call_log["id"]).execute()
+        call_query = supabase.table("call_logs").update(updates).eq("id", call_log["id"])
+        if modern_outbound:
+            call_query = call_query.eq("business_id", business["id"])
+        response = call_query.execute()
+        if modern_outbound and (not getattr(response, "data", None)
+                                or str(response.data[0].get("id")) != str(call_log["id"])
+                                or ((response.data[0].get("raw_payload") or {}).get("dispatch_status") or {}).get("status") != status_value):
+            return {"ok": False, "status": "write_unconfirmed", "message": "Dispatch status was not confirmed."}
         saved = response.data[0] if getattr(response, "data", None) else {**call_log, **updates}
         return public_dispatch_status(status_value, message=message, call_log=saved)
 
@@ -10101,8 +10116,11 @@ async def legacy_server_tool(
 
     if normalized_tool in {"request-docs", "document-request", "document-upload-request"}:
         context_payload = {**payload, "business": business, "user_id": user_id}
-        context = build_verification_request_context(context_payload)
+        context = (outbound_scope.document_context(auth_backend, claims, payload, for_create=True)
+                   if modern_outbound else build_verification_request_context(context_payload))
         request_result = create_document_request(supabase_admin, base_url=verification_base_url, **context)
+        if modern_outbound and not outbound_scope.document_request_persisted(auth_backend, claims, request_result):
+            return {"ok": False, "success": False, "status": "write_unconfirmed", "message": "The document request was not confirmed. No link was sent."}
         result = deliver_existing_secure_link_by_email(
             request_result=request_result,
             context=context,
@@ -10113,7 +10131,8 @@ async def legacy_server_tool(
         return result
 
     if normalized_tool in {"get-docs", "document-verify", "document-upload-verify"}:
-        context = build_verification_request_context({**payload, "business": business, "user_id": user_id})
+        context = (outbound_scope.document_context(auth_backend, claims, payload)
+                   if modern_outbound else build_verification_request_context({**payload, "business": business, "user_id": user_id}))
         token = first_present(payload, "token", "document_token", "request_token")
         request_id = first_present(payload, "request_id", "document_request_id", "session_id")
         if not token and not request_id:
@@ -10372,7 +10391,11 @@ async def legacy_server_tool(
         )
 
         response = supabase.table("people").insert(person_payload).execute()
+        if modern_outbound and not outbound_scope.observed_person_write(response.data, person_payload, business_id=business["id"]):
+            return {"ok": False, "success": False, "status": "write_unconfirmed", "message": "The record save was not confirmed."}
         created = response.data[0] if response.data else person_payload
+        if modern_outbound and not outbound_scope.bind_new_registration(auth_backend, claims, business, created):
+            return {"ok": False, "success": False, "status": "record_binding_unconfirmed", "message": "The new record could not be bound to the current call. Staff review is required; do not retry."}
         registration_verified = False
         if inbound_auth.active(claims) and response.data:
             registration_verified = await asyncio.to_thread(
@@ -10495,7 +10518,12 @@ async def legacy_server_tool(
             existing_response.data[0].get("custom_fields"),
         )
         updates["updated_at"] = datetime.now(timezone.utc).isoformat()
-        response = supabase.table("people").update(updates).eq("id", str(person_id)).execute()
+        person_query = supabase.table("people").update(updates).eq("id", str(person_id))
+        if modern_outbound:
+            person_query = person_query.eq("business_id", business["id"])
+        response = person_query.execute()
+        if modern_outbound and not outbound_scope.observed_person_write(response.data, updates, person_id=person_id, business_id=business["id"]):
+            return {"ok": False, "success": False, "status": "write_unconfirmed", "message": "The record save was not confirmed. Do not repeat the update without review."}
         updated = (response.data or [{**existing_response.data[0], **updates}])[0]
         schedule_backend_scenario_execution("record_updated", {
             "record_id": updated.get("id") or person_id,
@@ -10517,8 +10545,14 @@ async def legacy_server_tool(
         record_intercom_write_action(request, normalized_tool, result)
         return result
 
-    if normalized_tool == "check-availability" and inbound_auth.active(claims):
+    if normalized_tool == "check-availability" and strict_scheduling:
         from . import inbound_booking
+        if modern_outbound:
+            error = outbound_booking.availability_error(payload)
+            if error:
+                return error
+            if not outbound_booking.business_now(business):
+                return {"ok": False, "available": False, "status": "timezone_unavailable", "message": "The business time zone is unavailable; do not guess a slot."}
         requested = {"date": first_present(payload, "date", "appointment_date"), "time": first_present(payload, "time", "appointment_time"), "duration": first_present(payload, "duration", "appointment_duration")}
         from .service_duration import configured_duration
         service_id = first_present(payload, "service_id")
@@ -10543,7 +10577,9 @@ async def legacy_server_tool(
         if not inbound_booking.exact_fields(requested, require_time=False):
             return {"ok": False, "available": False, "status": "invalid_slot", "message": "Use an exact YYYY-MM-DD date, HH:MM time if requested, and a known service duration in minutes. No appointment was changed."}
         requested["duration"] = int(requested["duration"])
-        if not inbound_booking.future_slot(requested, datetime.now(get_business_timezone(business))):
+        slot_clock = outbound_booking.business_now(business) if modern_outbound else datetime.now(get_business_timezone(business))
+        is_future = outbound_booking.future_slot if modern_outbound else inbound_booking.future_slot
+        if not is_future(requested, slot_clock):
             return {"ok": True, "available": False, "status": "past_slot", "requested": requested, "available_staff": [], "available_slots": []}
         day = requested["date"]; duration = requested["duration"]; requested_staff_id = first_present(payload, "staff_id")
         staff_query = supabase.table("staff").select(",".join((*TOOL_STAFF_FIELDS, "staff_type"))).eq("business_id", business["id"]).eq("is_active", True)
@@ -10556,19 +10592,22 @@ async def legacy_server_tool(
             return {"ok": False, "available": False, "status": "unavailable", "message": "Calendar could not be fully checked. Offer staff help."}
         exclude = payload.get("exclude_appointment_id")
         busy = [row for row in rows if str(row.get("status") or "").lower() not in {"cancelled","completed","missed"} and (not exclude or str(row.get("id")) != str(exclude))]
-        now = datetime.now(get_business_timezone(business))
+        now = slot_clock if modern_outbound else datetime.now(get_business_timezone(business))
         slots = []; available_staff = {}
+        if modern_outbound and not outbound_booking.business_window_known(get_business_schedule_for_date(business, day, layer="business")):
+            return {"ok": True, "available": False, "status": "business_hours_unavailable", "requested": requested, "available_staff": [], "available_slots": []}
         if requested.get("time"):
             times = [requested["time"]]
         else:
             times = [f"{m//60:02d}:{m%60:02d}" for m in range(0, 1440, 15)]
         for tm in times:
-            if not inbound_booking.future_slot({**requested, "time": tm}, now):
+            if not is_future({**requested, "time": tm}, now):
                 continue
             if not is_business_available_during_hours(business, day, tm, duration, layer="business")[0]:
                 continue
             for st in staff_rows:
-                if not get_staff_schedule_for_date(st.get("working_hours"), day):
+                staff_window = get_staff_schedule_for_date(st.get("working_hours"), day)
+                if not staff_window or (modern_outbound and not outbound_booking.staff_window_known(staff_window)):
                     continue
                 if not is_staff_available_during_hours(st, day, tm, duration)[0]:
                     continue
@@ -10856,6 +10895,10 @@ async def legacy_server_tool(
         for appointment in appointments:
             person_id_value = int_or_none(appointment.get("person_id"))
             appointment["person"] = people_by_id.get(person_id_value)
+            if modern_outbound:
+                notice = outbound_booking.notice_until_appointment(appointment, business)
+                if notice is not None:
+                    appointment["cancellation_notice"] = notice
 
         logging.info(
             "intercom.appointments.lookup tool=%s business_id=%s date=%s date_from=%s date_to=%s status=%s "
@@ -10892,6 +10935,10 @@ async def legacy_server_tool(
         }
 
     if normalized_tool == "create-appointment":
+        if modern_outbound:
+            error = outbound_booking.create_error(payload)
+            if error:
+                return error
         if not business:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business context not found")
         intake_values = payload.get("intake_values") if isinstance(payload.get("intake_values"), dict) else {}
@@ -10929,7 +10976,7 @@ async def legacy_server_tool(
             first_present(merged_payload, "service_id"),
             business_id=(business or {}).get("id"),
         )
-        if service_id is None:
+        if service_id is None and not modern_outbound:
             service_id = safe_appointment_service_id_from_name(
                 first_present(merged_payload, "service_name", "service", "service_id"),
                 business_id=(business or {}).get("id"),
@@ -10940,15 +10987,20 @@ async def legacy_server_tool(
         selected_service = scheduling_service(business["id"], service_id) if service_id else None
         if selected_service and selected_service.get("duration_minutes") is not None:
             appointment_duration = configured_duration(selected_service)
-        if inbound_auth.active(claims):
+        if strict_scheduling:
             from . import inbound_booking
             slot = {"date": first_present(merged_payload, "date", "appointment_date"), "time": first_present(merged_payload, "time", "appointment_time"), "duration": first_present(merged_payload, "duration", "appointment_duration")}
-            if not inbound_booking.exact_fields(slot) or not inbound_booking.future_slot(slot, datetime.now(get_business_timezone(business))) or not person_id or not service_id or not staff_id:
+            slot_clock = outbound_booking.business_now(business) if modern_outbound else datetime.now(get_business_timezone(business))
+            is_future = outbound_booking.future_slot if modern_outbound else inbound_booking.future_slot
+            if not inbound_booking.exact_fields(slot) or not is_future(slot, slot_clock) or not person_id or not service_id or not staff_id:
                 return {"ok": False, "status": "invalid_slot", "appointment": None, "reason": "Exact future date, time, duration, customer, service and staff are required."}
             service = selected_service
             staff = (supabase.table("staff").select("full_name,staff_type,is_active,working_hours").eq("business_id", business["id"]).eq("id", staff_id).limit(1).execute().data or [None])[0]
             if not service or not service.get("is_active") or not inbound_booking.bookable_staff(staff) or not get_staff_schedule_for_date(staff.get("working_hours"), appointment_date):
                 return {"ok": False, "status": "unavailable", "appointment": None, "reason": "Service or staff is not available for booking."}
+            if modern_outbound and (not outbound_booking.staff_window_known(get_staff_schedule_for_date(staff.get("working_hours"), appointment_date))
+                                    or not outbound_booking.business_window_known(get_business_schedule_for_date(business, appointment_date, layer="business"))):
+                return {"ok": False, "status": "unavailable", "appointment": None, "reason": "Staff or business hours cannot be confirmed."}
             duration = configured_duration(service)
             if duration is None:
                 return {"ok": False, "status": "service_duration_unconfigured", "appointment": None,
@@ -11011,6 +11063,8 @@ async def legacy_server_tool(
             else:
                 reason = "Appointment could not be created"
             return {"ok": False, "appointment": None, "reason": reason}
+        if modern_outbound and not outbound_booking.observed_write(response.data, appointment_row):
+            return {"ok": False, "status": "write_unconfirmed", "appointment": None, "reason": "The appointment save was not confirmed. Recheck the calendar; do not retry blindly."}
         created = response.data[0] if response.data else appointment_row
         created = {"action": "create_appointment", "table": "appointments", **created}
         emit_scenario_trigger(
@@ -11032,6 +11086,8 @@ async def legacy_server_tool(
     if normalized_tool == "update-appointment":
         appointment_id = uuid_or_none(first_present(payload, "appointment_id", "id"))
         if not appointment_id:
+            if modern_outbound:
+                return {"ok": False, "status": "unavailable", "appointment": None, "reason": "Use the exact returned appointment identifier."}
             return {"ok": True, "appointment": {"action": "update_appointment", "skipped": True, "reason": "appointment_id is required"}}
         existing_query = supabase.table("appointments").select("*").eq("id", appointment_id)
         if business and business.get("id") is not None:
@@ -11039,7 +11095,13 @@ async def legacy_server_tool(
         existing_response = existing_query.limit(1).execute()
         existing = existing_response.data[0] if existing_response.data else None
         if not existing:
+            if modern_outbound:
+                return {"ok": False, "status": "unavailable", "appointment": None, "reason": "Appointment not found; retrieve the exact record again."}
             return {"ok": True, "appointment": {"id": appointment_id, "action": "update_appointment", "skipped": True, "reason": "Appointment not found"}}
+        if modern_outbound:
+            error = outbound_booking.update_error(payload, existing)
+            if error:
+                return error
         if inbound_auth.active(claims) and any(first_present(payload, key) is not None for key in ("person_id","receptionist_id","hired_receptionist_id")):
             return {"ok": False, "status": "unavailable", "appointment": None, "reason": "Changing appointment ownership is not supported through inbound calls."}
         update_payload = {**payload}
@@ -11072,13 +11134,17 @@ async def legacy_server_tool(
             )
             if safe_staff_id is not None:
                 updates["staff_id"] = safe_staff_id
-        schedule_fields_changed = any(field in updates for field in ("date", "time", "duration", "staff_id")) or (inbound_auth.active(claims) and "service_id" in updates)
+        schedule_fields_changed = any(field in updates for field in ("date", "time", "duration", "staff_id")) or (strict_scheduling and "service_id" in updates)
         candidate_status = updates.get("status", existing.get("status"))
-        if inbound_auth.active(claims) and schedule_fields_changed and str(candidate_status or "").strip().lower() not in {"cancelled", "completed", "missed"}:
+        recheck_schedule = (outbound_booking.needs_schedule_recheck(existing.get("status"), candidate_status, schedule_fields_changed)
+                            if modern_outbound else schedule_fields_changed and str(candidate_status or "").strip().lower() not in {"cancelled", "completed", "missed"})
+        if strict_scheduling and recheck_schedule:
             from . import inbound_booking
             slot = {"date": first_present(payload, "date", "appointment_date") if first_present(payload, "date", "appointment_date") is not None else str(existing.get("date")), "time": first_present(payload, "time", "appointment_time") if first_present(payload, "time", "appointment_time") is not None else str(existing.get("time"))[:5], "duration": first_present(payload, "duration", "appointment_duration") if first_present(payload, "duration", "appointment_duration") is not None else existing.get("duration")}
             service_id = updates.get("service_id", existing.get("service_id")); staff_id = updates.get("staff_id", existing.get("staff_id"))
-            if not inbound_booking.exact_fields(slot) or not inbound_booking.future_slot(slot, datetime.now(get_business_timezone(business))) or not service_id or not staff_id:
+            slot_clock = outbound_booking.business_now(business) if modern_outbound else datetime.now(get_business_timezone(business))
+            is_future = outbound_booking.future_slot if modern_outbound else inbound_booking.future_slot
+            if not inbound_booking.exact_fields(slot) or not is_future(slot, slot_clock) or not service_id or not staff_id:
                 return {"ok": False, "status": "invalid_slot", "appointment": None, "reason": "Exact future date, time, duration, service and staff are required."}
             if (first_present(payload, "service_id") is not None and "service_id" not in updates) or (first_present(payload, "staff_id") is not None and "staff_id" not in updates):
                 return {"ok": False, "status": "unavailable", "appointment": None, "reason": "Service or staff not found."}
@@ -11086,6 +11152,9 @@ async def legacy_server_tool(
             staff = (supabase.table("staff").select("full_name,staff_type,is_active,working_hours").eq("business_id", business["id"]).eq("id", staff_id).limit(1).execute().data or [None])[0]
             if not service or not service.get("is_active") or not inbound_booking.bookable_staff(staff) or not get_staff_schedule_for_date(staff.get("working_hours"), slot["date"]):
                 return {"ok": False, "status": "unavailable", "appointment": None, "reason": "Service or staff not available for booking."}
+            if modern_outbound and (not outbound_booking.staff_window_known(get_staff_schedule_for_date(staff.get("working_hours"), slot["date"]))
+                                    or not outbound_booking.business_window_known(get_business_schedule_for_date(business, slot["date"], layer="business"))):
+                return {"ok": False, "status": "unavailable", "appointment": None, "reason": "Staff or business hours cannot be confirmed."}
             from .service_duration import configured_duration
             old_duration = existing.get("duration") if str(service_id) == str(existing.get("service_id")) else None
             duration = configured_duration(service, old_duration)
@@ -11099,7 +11168,7 @@ async def legacy_server_tool(
                 updates["duration"] = duration
             if not inbound_auth.confirmed(payload):
                 return {"ok": False, "status": "confirmation_required", "appointment": None, "reason": "State exact final service, staff member, full date including year and time as a question and wait for a separate affirmative response."}
-        if schedule_fields_changed and str(candidate_status or "").strip().lower() not in {"cancelled", "completed", "missed"}:
+        if recheck_schedule:
             appointment_business = business or load_business_by_id(existing.get("business_id"))
             schedule_valid, schedule_reason, schedule_conflicts = validate_appointment_schedule(
                 appointment_business,
@@ -11117,6 +11186,8 @@ async def legacy_server_tool(
                     "conflicts": schedule_conflicts,
                 }
         if not updates:
+            if modern_outbound:
+                return {"ok": False, "status": "invalid_slot", "appointment": None, "reason": "No valid appointment fields to update."}
             return {"ok": True, "appointment": {"id": appointment_id, "action": "update_appointment", "skipped": True, "reason": "No valid appointment fields to update"}}
         updates["updated_at"] = datetime.now(timezone.utc).isoformat()
         try:
@@ -11126,10 +11197,16 @@ async def legacy_server_tool(
             if slot_conflict_error(exc):
                 return appointment_conflict_result()
             raise
+        if modern_outbound and not outbound_booking.observed_write(response.data, {"business_id": existing["business_id"], "person_id": existing.get("person_id"), **updates}, appointment_id=appointment_id):
+            return {"ok": False, "status": "write_unconfirmed", "appointment": None, "reason": "The appointment change was not confirmed. Recheck the calendar; do not retry blindly."}
         updated = response.data[0] if response.data else {**existing, **updates}
         updated = {"action": "update_appointment", "table": "appointments", **updated}
         emit_appointment_change_triggers(existing, updated, business_id=business.get("id") if business else None)
         result = {"ok": True, "appointment": updated}
+        if modern_outbound and updates.get("status") == "cancelled":
+            notice = outbound_booking.notice_until_appointment(existing, business)
+            if notice is not None:
+                result["cancellation_notice"] = notice
         record_intercom_write_action(request, normalized_tool, result)
         return result
 

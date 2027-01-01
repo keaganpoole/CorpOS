@@ -2013,7 +2013,7 @@ class ScenarioActionExecutor:
                         mission_text
                         + "\n\nAttached customer records (reference data, amounts in minor currency units):\n"
                         + json.dumps(records, default=str)
-                        + "\nUse the existing verification flow for current payment details."
+                        + ("\nUse the existing verification flow for current payment details." if is_scenario_origin else "\nAfter confirming the intended person, use the current payment quote/link workflow only when relevant.")
                     )
                 elif appointment.get("id") and not context.get("_intercom_outbound"):
                     appointment_facts = {
@@ -2074,11 +2074,48 @@ class ScenarioActionExecutor:
             scenario_context_payload = {}
             if downstream_data:
                 scenario_context_payload["downstream_data"] = downstream_data
+            if not is_scenario_origin:
+                from .scheduled_calls import inbound_calendar_variables
+                from .main import add_people_intake_dynamic_variables
+                scenario_context.update(inbound_calendar_variables(business))
+                add_people_intake_dynamic_variables(scenario_context, business,
+                                                    schema_rows=list(self._get_people_custom_schema(context).values()))
             elevenlabs_dynamic_variables = dict(scenario_context)
             payment_claims = {}
             if not is_scenario_origin and not business.get("is_demo"):
                 original_person = (context.get("_intercom_outbound") or {}).get("person") or customer_record
                 payment_claims = outbound_payment_claims(original_person, to_number, context.get("appointment"))
+            # Bind modern Outbound tools to server-selected, current customer data.
+            # This claim is independent of Inbound OTP. Never infer registration
+            # permission or a different person from a model-supplied mission.
+            if not is_scenario_origin:
+                from .outbound_scope import claims_for_dispatch
+                selected = (context.get("_intercom_outbound") or {}).get("person") or customer_record
+                selected_id = selected.get("id") or scenario_context.get("person_id")
+                current_person = {}
+                if selected_id:
+                    rows = (self.supabase.table("people").select("*")
+                            .eq("id", str(selected_id)).eq("business_id", business_id)
+                            .limit(1).execute().data or [])
+                    current_person = rows[0] if len(rows) == 1 else {}
+                # In a demo the trusted fictional number is matched before
+                # the existing guarded, generation-bound destination reroute.
+                modern = claims_for_dispatch(current_person, to_number, business=business,
+                                             dispatch_id=reserved_log_id, appointment=context.get("appointment"))
+                payment_claims.update(modern)
+                if modern.get("outbound_person"):
+                    if not has_documented_call_consent(current_person):
+                        return {"success": False, "error": "Outbound AI calls are disabled for this person because Do Not Call is set."}
+                    contact = {"customer_name": format_person_display_name(current_person),
+                               "customer_first_name": str(current_person.get("first_name") or ""),
+                               "customer_last_name": str(current_person.get("last_name") or ""),
+                               "person_id": str(current_person["id"]),
+                               "phone": normalize_phone_number(current_person.get("phone")),
+                               "customer_phone": normalize_phone_number(current_person.get("phone"))}
+                    scenario_context.update(contact)
+                    elevenlabs_dynamic_variables.update(contact)
+                    if not business.get("is_demo"):
+                        payment_claims.update(outbound_payment_claims(current_person, to_number, context.get("appointment")))
             elevenlabs_dynamic_variables["secret__nodemere_context"] = issue_internal_context(
                 internal_tool_secret, business, claims=payment_claims)
             elevenlabs_dynamic_variables["scenario_context"] = json.dumps(
@@ -2176,7 +2213,8 @@ class ScenarioActionExecutor:
                     "user_id":business["user_id"],"direction":"outgoing","status":"in-progress",
                     "source":"intercom_dispatch" if context.get("_intercom_outbound") else "elevenlabs_initiation",
                     "conversation_initiation_data": conversation_initiation_client_data,
-                    "raw_payload": {"dispatch_status": {"status": "dispatched", "origin": "intercom" if context.get("_intercom_outbound") else "", "updated_at": datetime.now(timezone.utc).isoformat()}},
+                    "raw_payload": {"dispatch_status": {"status": "dispatched", "origin": "intercom" if context.get("_intercom_outbound") else "", "updated_at": datetime.now(timezone.utc).isoformat()},
+                                    **({"outbound_call_scope": payment_claims["outbound_call"]} if payment_claims.get("outbound_call") else {})},
                     "started_at":datetime.now(timezone.utc).isoformat()}).execute()
                 if getattr(call_log_response, "data", None):
                     saved_call_log_id = call_log_response.data[0].get("id")
