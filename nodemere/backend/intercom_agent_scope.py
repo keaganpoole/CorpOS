@@ -188,6 +188,9 @@ def document_request(api, business, payload):
         request_status = result.get("status")
         if request_status:
             result = {**result, "document_request_status": request_status,
+                      "request_created_at": row.get("created_at"),
+                      "request_expires_at": result.get("expires_at"),
+                      "request_completed_at": result.get("completed_at"),
                       "message": "Existing document request status: " + str(request_status) + "."
                          + (" No upload is confirmed yet." if request_status == "pending" else "")}
     return result

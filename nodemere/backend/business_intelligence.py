@@ -555,6 +555,48 @@ def get_business_intelligence(client: Any, *, user_id: str, complete: bool = Fal
     receptionist_names = {str(row.get("id")): str(row.get("full_name") or row.get("first_name") or f"Receptionist {row.get('id')}") for row in receptionists if row.get("id") is not None}
     def linked_name(identifier: str, names: dict[str, str]) -> str:
         return names.get(str(identifier), str(identifier))
+    # The owner-assistant can compare booked workloads over a defined period
+    # and find a small, verified follow-up group without scanning partial pages.
+    recent_workload = Counter()
+    tomorrow_workload = Counter()
+    followup_missing = {}
+    recent_missed_cancelled_people = set()
+    if complete and appointments_available:
+        recent_start = business_today - timedelta(days=30)
+        tomorrow = business_today + timedelta(days=1)
+        later_by_person = {}
+        for row in appointments:
+            d = _parse_date(row.get("date"))
+            status = _appointment_status(row)
+            pid = str(row.get("person_id") or "")
+            staff_id = str(row.get("staff_id") or "")
+            if d is None:
+                continue
+            slot = (d, str(row.get("time") or ""))
+            if status in {"pending", "confirmed", "completed"}:
+                if pid:
+                    later_by_person[pid] = max(later_by_person.get(pid, slot), slot)
+                if staff_id and recent_start <= d < business_today:
+                    recent_workload[staff_id] += 1
+            if d == tomorrow and status in {"pending", "confirmed"} and staff_id:
+                tomorrow_workload[staff_id] += 1
+        latest_problem = {}
+        for row in appointments:
+            d = _parse_date(row.get("date"))
+            pid = str(row.get("person_id") or "")
+            if not pid or d is None or not (recent_start <= d < business_today) or _appointment_status(row) not in {"missed", "cancelled", "canceled"}:
+                continue
+            recent_missed_cancelled_people.add(pid)
+            slot = (d, str(row.get("time") or ""))
+            latest_problem[pid] = max(latest_problem.get(pid, slot), slot)
+        followup_missing = {pid: slot for pid, slot in latest_problem.items() if pid not in later_by_person or later_by_person[pid] <= slot}
+    def workload_summary(counts: Counter, limit: int = 5) -> str:
+        if not counts:
+            return "No matching booked appointments"
+        return "; ".join(f"{linked_name(sid, staff_names)}: {count}" for sid, count in sorted(counts.items(), key=lambda x: (-x[1], x[0]))[:limit])
+    # No private contact details, notes or document content belong in a report.
+    people_names = {str(row["id"]): " ".join(str(row.get(k) or "").strip() for k in ("first_name", "last_name")).strip() for row in people if row.get("id") is not None}
+    followup_names = [people_names[pid] for pid, _ in sorted(followup_missing.items(), key=lambda x: (x[1], x[0]), reverse=True) if people_names.get(pid)][:5]
     profile_fields = [business.get(key) for key in ("name", "industry", "phone", "email", "address", "city", "state", "zip", "business_hours")]
     profile_score = round((sum(1 for value in profile_fields if _has_value(value)) / len(profile_fields)) * 100)
     forwarding_config = _safe_json_object(business.get("forwarding_config"))
@@ -650,6 +692,12 @@ def get_business_intelligence(client: Any, *, user_id: str, complete: bool = Fal
         metric("Total booked appointment hours", _format_hours(sum(appointment_minutes) / 60) if appointments_available and appointment_minutes else None, "Total duration of non-cancelled appointments."),
         metric("Average appointment duration", _format_duration((sum(appointment_minutes) / len(appointment_minutes)) * 60) if appointments_available and appointment_minutes else None, "Average duration of non-cancelled appointments.", "Calculated"),
         metric("Appointment assignment coverage", None if not appointments_available else f"Staff: {sum(staff_bookings.values()):,} · Services: {sum(service_bookings.values()):,} · Receptionists: {sum(receptionist_bookings.values()):,}", "Non-cancelled appointments with a linked staff member, service, or receptionist.", "Calculated"),
+        *([
+            metric("Top booked staff, last 30 complete calendar days", workload_summary(recent_workload) if appointments_available and staff_available else None, "Counts of pending, confirmed and completed appointment records by staff over the last 30 complete calendar days; not actual workload hours or attendance.", "Calculated"),
+            metric("Tomorrow's active appointments by staff", workload_summary(tomorrow_workload) if appointments_available and staff_available else None, "Pending or confirmed visits dated tomorrow by assigned staff; up to five busiest. Does not establish who is working or whether there are other unassigned appointments.", "Calculated"),
+            metric("Recent missed or cancelled customers without a later active/completed visit", f"{len(followup_missing)} of {len(recent_missed_cancelled_people)} linked people" if appointments_available else None, "Distinct people with a missed/cancelled visit dated within the last 30 complete calendar days and no later scheduled pending, confirmed or completed visit on record. This does not prove when a rebooking occurred or authorize contact.", "Calculated"),
+            metric("Possible first follow-up candidates, recent missed or cancelled visits", ("; ".join(followup_names) if followup_names else "No named matches") if appointments_available and people_available else None, "Up to five named people from the prior metric. Recheck the exact person's current appointments and consent before any outreach. No claim they are overdue.", "Calculated"),
+        ] if complete else []),
         metric("Most-booked staff member", None if not staff_bookings else f"{linked_name(staff_bookings.most_common(1)[0][0], staff_names)} · {staff_bookings.most_common(1)[0][1]:,} appointments", "Staff member with the most non-cancelled appointment records.", "Calculated"),
         metric("Most-booked service", None if not service_bookings else f"{linked_name(service_bookings.most_common(1)[0][0], service_names)} · {service_bookings.most_common(1)[0][1]:,} appointments", "Service with the most non-cancelled appointment records.", "Calculated"),
         metric("Receptionist booking activity", f"{len(receptionist_bookings):,} receptionists" if appointments_available and receptionist_bookings else None, "Receptionists linked to at least one non-cancelled appointment.", "Calculated"),
