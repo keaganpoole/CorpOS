@@ -58,6 +58,9 @@ const isSuccessfulDispatchToolResponse = (response) => {
   if (!rawResult) return false;
   try {
     const result = typeof rawResult === 'string' ? JSON.parse(rawResult) : rawResult;
+    // The revised tool must speak its verified result before ending the session.
+    // A scheduled call is not an immediate dispatch, even if successfully saved.
+    if (result?.await_spoken_result || result?.scheduled) return false;
     return Boolean(result?.ok !== false && (result?.call_dispatched || result?.success));
   } catch {
     return false;

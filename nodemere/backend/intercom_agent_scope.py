@@ -1,0 +1,186 @@
+"""Intercom-only owner-assistant tool boundary and structured dispatch approval.
+
+The existing voice agents keep their existing call authentication. This module
+is only entered by signed Intercom sessions using the new versioned tool aliases.
+No customer-facing authentication, and no arbitrary direct write tools.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import time
+from uuid import NAMESPACE_URL, uuid5
+
+from fastapi import HTTPException
+
+ALIASES = {
+    "intercom-lookup-customer": "lookup-customer",
+    "intercom-get-appointments": "get-appointments",
+    "intercom-check-availability": "check-availability",
+    "intercom-get-docs": "intercom-document-status",
+    "intercom-dispatch-call": "dispatch-call",
+    "intercom-get-call-logs": "get-call-logs",
+    "intercom-get-call-details": "get-call-details",
+    "intercom-get-reports": "get-reports",
+    "intercom-get-staff": "get-staff",
+    "intercom-get-business-info": "get-business-info",
+    "intercom-get-services": "get-services",
+}
+
+SENSITIVE = {"intercom-document-status", "get-call-logs", "get-call-details", "get-reports"}
+DRAFT_FIELDS = (
+    "person_id", "appointment_id", "customer_name", "mission", "to_phone",
+    "scheduled_at", "scheduled_in_minutes", "task_title", "repeat",
+)
+
+
+def first(query):
+    return (query.limit(1).execute().data or [None])[0]
+
+
+def authorize(api, claims, tool, payload, tenant):
+    """Honor the actual signed-in actor's business and workforce role."""
+    if claims.get("channel") != "intercom" or not claims.get("intercom_id") or not claims.get("intercom_user_id") or not tenant:
+        raise HTTPException(403, "An active signed-in Intercom session is required.")
+    actor_id = str(claims["intercom_user_id"])
+    actor = api.resolve_session_tenant(api.intercom_store(), actor_id, aal=claims.get("intercom_aal", "aal1"))
+    if not actor or str(actor.business_id) != str(tenant.business_id) or str(actor.owner_id) != str(tenant.owner_id):
+        raise HTTPException(403, "Intercom is unavailable for this workspace.")
+    permission = "operations.manage" if tool == "dispatch-call" else "sensitive.read" if tool in SENSITIVE else "operations.read"
+    api.require_permission(actor, permission)
+    if tool == "get-reports":
+        section = str(payload.get("section") or payload.get("report_section") or "").strip().lower().replace("-", "_")
+        # A full report can include financial data. Managers can request specific
+        # non-financial report sections under the existing workforce permissions.
+        if section in {"", "all", "full", "payment", "payments", "revenue"}:
+            api.require_permission(actor, "billing.read")
+    session = first(api.intercom_store().table("intercom").select("id,status")
+                    .eq("id", str(claims["intercom_id"])).eq("business_id", tenant.business_id)
+                    .eq("user_id", actor_id))
+    if not session or session.get("status") not in {"connecting", "active"}:
+        raise HTTPException(403, "This Intercom session is no longer active.")
+    return actor
+
+
+def canonical_dispatch(payload):
+    # Ignore tool-control inputs and empty optional values. Do not normalize
+    # away any actual mission, target, date, repeat rule, or other changed fact.
+    return {k: payload[k] for k in DRAFT_FIELDS if k in payload and payload[k] not in (None, "")}
+
+
+def fingerprint(payload):
+    return hashlib.sha256(json.dumps(canonical_dispatch(payload), sort_keys=True,
+                                     separators=(",", ":"), default=str).encode()).hexdigest()
+
+
+def _seal(secret, claims, digest, issued):
+    raw = f"intercom-dispatch-v1:{claims['business_id']}:{claims['intercom_id']}:{claims['intercom_user_id']}:{digest}:{issued}"
+    return hmac.new(secret.encode(), raw.encode(), "sha256").hexdigest()
+
+
+def _read_offer(secret, claims, digest, value):
+    if not isinstance(value, str):
+        return False
+    try:
+        issued, signature = value.split(".", 1)
+        age = time.time() - int(issued)
+        return 0 <= age <= 120 and hmac.compare_digest(signature, _seal(secret, claims, digest, issued))
+    except (TypeError, ValueError, KeyError):
+        return False
+
+
+def _separate_reply(secret, claims, payload):
+    """Require a real prepare result and subsequent distinct directed user turn.
+    The webhook binds history to the provider; the model decides meaning, not
+    a phrase whitelist. No actual transcript is persisted by this function.
+    """
+    raw = payload.get("provider_turn_history")
+    try:
+        if isinstance(raw, str):
+            if len(raw) > 512000:
+                return False
+            raw = json.loads(raw)
+        if not isinstance(raw, dict) or raw.get("x-elevenlabs-history") is not True or not isinstance(raw.get("entries"), list):
+            return False
+        digest = fingerprint(payload)
+        offered = asked = replied = seen_user = False
+        last_spoken = None
+        for entry in raw["entries"]:
+            if not isinstance(entry, dict):
+                continue
+            role = entry.get("role")
+            if role in {"agent", "user"} and isinstance(entry.get("message"), str) and entry["message"].strip():
+                if role == "agent" and offered:
+                    asked, replied = True, False
+                elif role == "user":
+                    seen_user = True
+                    if offered and asked and last_spoken == "agent":
+                        replied = True
+                last_spoken = role
+            for result in entry.get("tool_results") or []:
+                if not isinstance(result, dict) or result.get("tool_name") != "dispatch_call":
+                    continue
+                value = result.get("result_value")
+                try:
+                    value = json.loads(value) if isinstance(value, str) else value
+                except (ValueError, TypeError):
+                    continue
+                if not isinstance(value, dict) or value.get("consent_stage") != "awaiting_user_reply":
+                    continue
+                # A newer offer, including one for a different target, replaces
+                # the earlier proposed action. A matching result is server-signed.
+                offered = seen_user and _read_offer(secret, claims, digest, value.get("offer_id"))
+                asked = offered and last_spoken == "agent"
+                replied = False
+        return offered and asked and replied and last_spoken == "user"
+    except (ValueError, TypeError, KeyError):
+        return False
+
+
+def dispatch_gate(secret, claims, payload):
+    phase = payload.get("phase")
+    digest = fingerprint(payload)
+    if phase == "prepare" and payload.get("confirmed") is False:
+        issued = str(int(time.time()))
+        return {"ok": False, "success": False, "call_dispatched": False,
+                "confirmation_required": True, "consent_stage": "awaiting_user_reply",
+                "offer_id": f"{issued}.{_seal(secret, claims, digest, issued)}",
+                "message": "Nothing has been dispatched or scheduled. Confirm the exact proposed call with the user and wait for their separate clear reply. Then submit phase=execute and confirmed=true with the same details."}
+    if phase != "execute" or payload.get("confirmed") is not True or not _separate_reply(secret, claims, payload):
+        return {"ok": False, "success": False, "call_dispatched": False,
+                "confirmation_required": True,
+                "message": "No call was placed. Prepare the exact request, ask for approval, and wait for a clear separate reply."}
+    return None
+
+
+def dispatch_id(claims, payload, kind):
+    """One exact approved operation per Intercom session; explicit new scope
+    gets a new ID, retries remain the same operation."""
+    return str(uuid5(NAMESPACE_URL, f"nodemere/intercom/{kind}/{claims['business_id']}/{claims['intercom_id']}/{fingerprint(payload)}"))
+
+
+def document_request(api, business, payload):
+    """Business-scoped existing requests, not Inbound/Outbound auth flows."""
+    business_id = business["id"]
+    person_id = payload.get("person_id")
+    request_id = payload.get("request_id")
+    if not person_id and not request_id:
+        return {"success": False, "status": "customer_required", "message": "Look up the customer first or use their exact existing request ID."}
+    if person_id and not first(api.supabase.table("people").select("id").eq("business_id", business_id).eq("id", person_id)):
+        return {"success": False, "status": "unavailable", "message": "Customer could not be matched."}
+    query = api.supabase_admin.table("requests").select("id,business_id,person_id,request_type,status,created_at").eq("business_id", business_id).eq("request_type", "document_upload")
+    if person_id:
+        query = query.eq("person_id", person_id)
+    if request_id:
+        query = query.eq("id", request_id)
+    rows = query.order("created_at", desc=True).limit(11).execute().data or []
+    if len(rows) != 1:
+        return {"success": False, "status": "ambiguous" if len(rows) > 1 else "unavailable",
+                "matches": [{"request_id": row["id"], "created_at": row.get("created_at"), "status": row.get("status")} for row in rows[:10]],
+                "has_more": len(rows) > 10,
+                "message": "Multiple requests match; ask which request using its date, then pass the selected exact ID." if len(rows) > 1 else "No matching document request was found."}
+    row = rows[0]
+    if str(row.get("business_id")) != str(business_id) or row.get("request_type") != "document_upload" or (person_id and str(row.get("person_id")) != str(person_id)):
+        return {"success": False, "status": "unavailable"}
+    return api.get_document_request_status(api.supabase_admin, request_id=row["id"], business_id=business_id)

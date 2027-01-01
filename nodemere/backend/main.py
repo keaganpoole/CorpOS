@@ -9507,6 +9507,8 @@ def record_intercom_write_action(request: Request, tool_name: str, result: dict)
         "update-person": "Customer updated by voice assistant",
         "update-record": "Customer updated by voice assistant",
         "update-customer": "Customer updated by voice assistant",
+        "dispatch-call": "Outbound call dispatched by voice assistant",
+        "schedule-call": "Outbound call scheduled by voice assistant",
     }.get(tool_name, "Business updated by voice assistant")
     record_nest_event(
         supabase_admin,
@@ -9522,7 +9524,7 @@ def record_intercom_write_action(request: Request, tool_name: str, result: dict)
 
 
 from .outbound_payments import PaymentLookup, PaymentSend, handle_payment, outbound_payment_claims
-from . import inbound_auth, outbound_scope, outbound_booking
+from . import inbound_auth, outbound_scope, outbound_booking, intercom_agent_scope
 from .inbound_payments import (InboundPaymentLink, NEUTRAL, compatible_inbound_claims,
                                handle_inbound_payment, inbound_payment_claims)
 
@@ -9663,6 +9665,15 @@ async def legacy_server_tool(
     payload = await parse_request_payload(request)
     normalized_tool = (tool_name or "").strip().lower().replace("_", "-")
     claims = getattr(getattr(request, "state", None), "internal_claims", None) or {}
+    modern_intercom = normalized_tool in intercom_agent_scope.ALIASES
+    if modern_intercom:
+        normalized_tool = intercom_agent_scope.ALIASES[normalized_tool]
+        from . import main as intercom_backend
+        intercom_actor = intercom_agent_scope.authorize(intercom_backend, claims, normalized_tool, payload, current_tenant.get())
+        if normalized_tool == "dispatch-call":
+            # Only these exact declared business inputs may affect the action.
+            payload = {**intercom_agent_scope.canonical_dispatch(payload),
+                       **{k: payload[k] for k in ("phase", "confirmed", "provider_turn_history") if k in payload}}
     normalized_tool, modern_outbound = outbound_scope.route(normalized_tool)
     if modern_outbound:
         from . import main as auth_backend
@@ -9676,7 +9687,8 @@ async def legacy_server_tool(
             inbound_auth.gate, auth_backend, claims, normalized_tool, payload)
         if blocked is not None:
             return blocked
-    strict_scheduling = modern_outbound or inbound_auth.active(claims)
+    strict_scheduling = modern_outbound or inbound_auth.active(claims) or (modern_intercom and normalized_tool == "check-availability")
+    exact_calendar = modern_outbound or modern_intercom
     context = resolve_business_context(payload)
     business = context.get("business")
     user_id = context.get("user_id")
@@ -9684,9 +9696,27 @@ async def legacy_server_tool(
     if not business or business.get("id") is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Business context is required for internal tools.")
 
-    confirmation_result = gate_intercom_write(request, normalized_tool, payload)
-    if confirmation_result:
-        return confirmation_result
+    if modern_intercom:
+        if normalized_tool == "intercom-document-status":
+            return intercom_agent_scope.document_request(intercom_backend, business, payload)
+        if normalized_tool == "dispatch-call":
+            confirmation_result = intercom_agent_scope.dispatch_gate(internal_tool_secret, claims, payload)
+            if confirmation_result:
+                return confirmation_result
+        elif normalized_tool == "check-availability" and payload.get("exclude_appointment_id"):
+            # The owner may inspect the replacement slot of their own business's
+            # exact appointment. Retain existing staff/service if omitted.
+            own = first_query_row(supabase.table("appointments").select("id,person_id,staff_id,service_id,status")
+                                  .eq("business_id", business["id"]).eq("id", payload["exclude_appointment_id"]))
+            if not own or own.get("status") not in {"pending", "confirmed"}:
+                return {"ok": False, "available": False, "status": "unavailable", "message": "Matching active appointment not found."}
+            for field in ("staff_id", "service_id"):
+                if not payload.get(field):
+                    payload[field] = own.get(field)
+    else:
+        confirmation_result = gate_intercom_write(request, normalized_tool, payload)
+        if confirmation_result:
+            return confirmation_result
 
     if normalized_tool in {"check-verification-status", "check-authentication", "verify-authentication", "auth-verify"}:
         context = build_verification_request_context({**payload, "business": business, "user_id": user_id})
@@ -9719,7 +9749,7 @@ async def legacy_server_tool(
             "outcome,summary,call_successful,failure_reason,direction,receptionist_name,agent_name,"
             "hired_receptionist_id,is_favorited,has_audio"
         )
-        query = supabase.table("call_logs").select(select_fields)
+        query = supabase.table("call_logs").select(select_fields, count="exact") if modern_intercom and not (search_query or phone_filter) else supabase.table("call_logs").select(select_fields)
         if business and business.get("id"):
             query = query.eq("business_id", business["id"])
         elif user_id:
@@ -9735,6 +9765,8 @@ async def legacy_server_tool(
         if date_to:
             query = query.lte("started_at", date_to)
         query = query.order("created_at", desc=True)
+        total_matches = None
+        search_limited = False
         if search_query or phone_filter:
             candidates = query.limit(500).execute().data or []
             needle = search_query.casefold()
@@ -9750,13 +9782,24 @@ async def legacy_server_tool(
                 text_match = not needle or any(needle in str(row.get(field) or "").casefold() for field in search_fields)
                 if phone_match and text_match:
                     rows.append(row)
+            if modern_intercom:
+                search_limited = len(candidates) >= 500
+                total_matches = None if search_limited else len(rows)
             rows = rows[safe_offset:safe_offset + safe_limit]
         else:
-            rows = query.range(safe_offset, safe_offset + safe_limit - 1).execute().data or []
+            response = query.range(safe_offset, safe_offset + safe_limit - 1).execute()
+            rows = response.data or []
+            if modern_intercom:
+                total_matches = getattr(response, "count", None)
         for row in rows:
             row.pop("business_id", None)
             row.pop("user_id", None)
-        return {"ok": True, "call_logs": rows, "count": len(rows), "limit": safe_limit, "offset": safe_offset}
+        result = {"ok": True, "call_logs": rows, "count": len(rows), "limit": safe_limit, "offset": safe_offset}
+        if modern_intercom:
+            result.update(returned_count=len(rows), total_count=total_matches,
+                          has_more=(safe_offset + len(rows) < total_matches) if total_matches is not None else len(rows) == safe_limit,
+                          search_limited=search_limited)
+        return result
 
     if normalized_tool in {"get-call-details", "call-details", "get-call-log-details"}:
         call_log_id = first_present(payload, "call_log_id", "id")
@@ -9908,6 +9951,24 @@ async def legacy_server_tool(
                     .eq("business_id", business["id"])
                 )
 
+        if modern_intercom:
+            if appointment and (not person or str(appointment.get("person_id") or "") != str(person.get("id") or "")):
+                return dispatch_failure("appointment_customer_mismatch", "The appointment does not belong to the selected customer.", "Look up the correct customer and appointment; do not retry with guessed IDs.")
+            if person:
+                if not has_documented_call_consent(person):
+                    return dispatch_failure("customer_call_consent_disabled", "Outbound AI calls are disabled for this customer.", "Respect the customer's Do Not Call preference.")
+                saved_number = normalize_phone_number(person.get("phone") or person.get("phone_number"))
+                supplied_number = normalize_phone_number(first_present(payload, "to_phone", "phone", "customer_phone"))
+                if not saved_number or (supplied_number and supplied_number != saved_number):
+                    return dispatch_failure("customer_phone_mismatch", "The supplied phone does not match the saved customer's callable number.", "Use the current saved record; never redirect a customer's call to a different number.")
+            else:
+                supplied_number = normalize_phone_number(first_present(payload, "to_phone", "phone", "customer_phone"))
+                candidates = build_phone_match_values(supplied_number) if supplied_number else []
+                # A model cannot bypass the saved-contact/opt-out boundary by
+                # omitting person_id for a number already in the business CRM.
+                if candidates and first_query_row(supabase.table("people").select("id")
+                                                  .eq("business_id", business["id"]).in_("phone", candidates)):
+                    return dispatch_failure("customer_record_required", "That number belongs to a saved customer.", "Look up and confirm the exact existing customer before dispatching.")
         service = None
         service_id = (appointment or {}).get("service_id") or first_present(payload, "service_id")
         if service_id:
@@ -9971,20 +10032,33 @@ async def legacy_server_tool(
             if payload.get("scheduled_in_minutes") is not None:
                 fingerprint_payload = {**payload, "scheduled_at": scheduled_at.replace(second=0, microsecond=0).isoformat()}
                 fingerprint_payload.pop("scheduled_in_minutes", None)
-            task_id = uuid5(NAMESPACE_URL, f"intercom-scheduled-call:{tenant.business_id}:{intercom_id}:"
-                            + intercom_write_fingerprint("schedule-call", fingerprint_payload))
+            task_id = (intercom_agent_scope.dispatch_id(claims, payload, "scheduled") if modern_intercom
+                       else uuid5(NAMESPACE_URL, f"intercom-scheduled-call:{tenant.business_id}:{intercom_id}:"
+                                  + intercom_write_fingerprint("schedule-call", fingerprint_payload)))
             task = scheduled_calls.create(tenant, draft, task_id=task_id, source="intercom", metadata={
                 "intercom_id": intercom_id, "appointment_id": (appointment or {}).get("id"),
                 "service_id": (service or {}).get("id"), "receptionist_id": (receptionist or {}).get("id"),
             })
-            return {"ok": True, "success": True, "scheduled": True, "call_dispatched": False,
-                    "task_id": task["id"], "scheduled_at": task["due_at"], "time_zone": task["time_zone"]}
+            scheduled_result = {"ok": True, "success": True, "scheduled": True, "call_dispatched": False,
+                                "task_id": task["id"], "scheduled_at": task["due_at"], "time_zone": task["time_zone"],
+                                **({"await_spoken_result": True} if modern_intercom else {})}
+            if modern_intercom:
+                actual_due = parse_optional_datetime(task.get("due_at"))
+                if actual_due and actual_due.tzinfo is not None:
+                    local_due = actual_due.astimezone(zone)
+                    scheduled_result["scheduled_local"] = local_due.isoformat()
+                    scheduled_result["weekday"] = outbound_booking.with_weekday({"date": local_due.date().isoformat()})["weekday"]
+                record_intercom_write_action(request, "schedule-call", scheduled_result)
+            return scheduled_result
 
         customer_name = str(first_present(payload, "customer_name", "person_name", "name") or "").strip() or " ".join(filter(None, [
             str((person or {}).get("first_name") or "").strip(),
             str((person or {}).get("last_name") or "").strip(),
         ])).strip() or str((person or {}).get("name") or "").strip()
         to_phone = normalize_phone_number(first_present(payload, "to_phone", "phone", "customer_phone"))
+        if modern_intercom and person:
+            customer_name = " ".join(filter(None, [person.get("first_name"), person.get("last_name")])).strip()
+            to_phone = saved_number
         if not to_phone:
             to_phone = normalize_phone_number(
                 (person or {}).get("phone")
@@ -9999,12 +10073,37 @@ async def legacy_server_tool(
                 "Add or confirm the customer's phone number, then retry the call.",
             )
         intercom_claims = getattr(request.state, "internal_claims", None) or {}
+        reserved_intercom_id = None
+        if modern_intercom:
+            # Durable unique call-log ID reserves the exact action before any
+            # external provider attempt. A retry (including concurrent retry)
+            # cannot start a second call for this approved operation.
+            reserved_intercom_id = intercom_agent_scope.dispatch_id(intercom_claims, payload, "immediate")
+            existing_dispatch = first_query_row(supabase.table("call_logs").select("id,status,conversation_id")
+                                               .eq("id", reserved_intercom_id).eq("business_id", business["id"]))
+            if existing_dispatch:
+                return dispatch_failure("duplicate_dispatch", "This exact call has already been requested.",
+                                        "Check the existing call status; do not start a duplicate.", call_log_id=reserved_intercom_id,
+                                        dispatch_status=existing_dispatch.get("status"))
+            try:
+                reserved = supabase.table("call_logs").insert({
+                    "id": reserved_intercom_id, "business_id": business["id"], "user_id": user_id,
+                    "person_id": (person or {}).get("id"), "hired_receptionist_id": receptionist["id"],
+                    "direction": "outgoing", "source": "intercom_dispatch", "status": "dispatching",
+                    "to_number": to_phone, "receptionist_name": receptionist.get("full_name") or receptionist.get("first_name"),
+                }).execute()
+                if not reserved.data or str(reserved.data[0].get("id")) != reserved_intercom_id:
+                    return dispatch_failure("reservation_unconfirmed", "The dispatch reservation was not confirmed.", "Check call status before trying again.")
+            except Exception:
+                return dispatch_failure("reservation_unconfirmed", "The dispatch could not be reserved, or was already requested.",
+                                        "Check the existing call status before retrying.", call_log_id=reserved_intercom_id)
         customer_context = {
             "person": person or {},
             "appointment": appointment or {},
             "service": service or {},
             "requested_by_intercom": True,
             "intercom_id": intercom_claims.get("intercom_id"),
+            **({"call_log_id": reserved_intercom_id} if reserved_intercom_id else {}),
         }
         node = {
             "id": "intercom-outbound-call",
@@ -10020,8 +10119,8 @@ async def legacy_server_tool(
             "business": business,
             "business_id": business.get("id"),
             "receptionist": receptionist or {},
-            "person": {**(person or {}), "first_name": customer_name or (person or {}).get("first_name") or "", "phone": to_phone},
-            "customer": {**(person or {}), "first_name": customer_name or (person or {}).get("first_name") or "", "phone": to_phone},
+            "person": {**(person or {}), "first_name": ((person or {}).get("first_name") if modern_intercom and person else customer_name or (person or {}).get("first_name")) or "", "phone": to_phone},
+            "customer": {**(person or {}), "first_name": ((person or {}).get("first_name") if modern_intercom and person else customer_name or (person or {}).get("first_name")) or "", "phone": to_phone},
             "appointment": appointment or {},
             "service": service or {},
             "_scenario": {},
@@ -10030,6 +10129,9 @@ async def legacy_server_tool(
         }
         result = await scenario_engine.action_executor._call_customer(node, call_context)
         if not result.get("success"):
+            if reserved_intercom_id:
+                supabase.table("call_logs").update({"status": "dispatch-unknown" if result.get("dispatch_unknown") else "failed",
+                    "failure_reason": str(result.get("error") or "The call could not be started.")[:300]}).eq("id", reserved_intercom_id).eq("business_id", business["id"]).eq("status", "dispatching").execute()
             raw_error = str(result.get("error") or "The call could not be started.")
             normalized_error = raw_error.lower()
             if "do not call" in normalized_error:
@@ -10054,6 +10156,9 @@ async def legacy_server_tool(
                 person_id=str((person or {}).get("id") or person_id or ""),
             )
         record_intercom_write_action(request, normalized_tool, result)
+        if modern_intercom:
+            return {**(result.get("data") or {}), "ok": True, "success": True, "call_dispatched": True,
+                    "scheduled": False, "await_spoken_result": True, "call_log_id": reserved_intercom_id}
         return result.get("data") or result
 
     if normalized_tool in {"report-dispatch-status", "report-call-dispatch-status", "dispatch-status-report"}:
@@ -10563,7 +10668,7 @@ async def legacy_server_tool(
 
     if normalized_tool == "check-availability" and strict_scheduling:
         from . import inbound_booking
-        if modern_outbound:
+        if exact_calendar:
             error = outbound_booking.availability_error(payload)
             if error:
                 return error
@@ -10593,8 +10698,8 @@ async def legacy_server_tool(
         if not inbound_booking.exact_fields(requested, require_time=False):
             return {"ok": False, "available": False, "status": "invalid_slot", "message": "Use an exact YYYY-MM-DD date, HH:MM time if requested, and a known service duration in minutes. No appointment was changed."}
         requested["duration"] = int(requested["duration"])
-        slot_clock = outbound_booking.business_now(business) if modern_outbound else datetime.now(get_business_timezone(business))
-        is_future = outbound_booking.future_slot if modern_outbound else inbound_booking.future_slot
+        slot_clock = outbound_booking.business_now(business) if exact_calendar else datetime.now(get_business_timezone(business))
+        is_future = outbound_booking.future_slot if exact_calendar else inbound_booking.future_slot
         if not is_future(requested, slot_clock):
             return {"ok": True, "available": False, "status": "past_slot", "requested": requested, "available_staff": [], "available_slots": []}
         day = requested["date"]; duration = requested["duration"]; requested_staff_id = first_present(payload, "staff_id")
@@ -10608,9 +10713,9 @@ async def legacy_server_tool(
             return {"ok": False, "available": False, "status": "unavailable", "message": "Calendar could not be fully checked. Offer staff help."}
         exclude = payload.get("exclude_appointment_id")
         busy = [row for row in rows if str(row.get("status") or "").lower() not in {"cancelled","completed","missed"} and (not exclude or str(row.get("id")) != str(exclude))]
-        now = slot_clock if modern_outbound else datetime.now(get_business_timezone(business))
+        now = slot_clock if exact_calendar else datetime.now(get_business_timezone(business))
         slots = []; available_staff = {}
-        if modern_outbound and not outbound_booking.business_window_known(get_business_schedule_for_date(business, day, layer="business")):
+        if exact_calendar and not outbound_booking.business_window_known(get_business_schedule_for_date(business, day, layer="business")):
             return {"ok": True, "available": False, "status": "business_hours_unavailable", "requested": requested, "available_staff": [], "available_slots": []}
         if requested.get("time"):
             times = [requested["time"]]
@@ -10623,7 +10728,7 @@ async def legacy_server_tool(
                 continue
             for st in staff_rows:
                 staff_window = get_staff_schedule_for_date(st.get("working_hours"), day)
-                if not staff_window or (modern_outbound and not outbound_booking.staff_window_known(staff_window)):
+                if not staff_window or (exact_calendar and not outbound_booking.staff_window_known(staff_window)):
                     continue
                 if not is_staff_available_during_hours(st, day, tm, duration)[0]:
                     continue
@@ -10635,7 +10740,7 @@ async def legacy_server_tool(
                     break
             if len(slots) >= 12 and not requested.get("time"):
                 break
-        if modern_outbound:
+        if exact_calendar:
             requested = outbound_booking.with_weekday(requested)
             slots = [outbound_booking.with_weekday(slot) for slot in slots]
         return {"ok": True, "available": bool(slots), "scope": "exact_time" if requested.get("time") else "date_options", "requested": {**requested, "staff_id": requested_staff_id}, "available_staff": list(available_staff.values()), "available_slots": slots, "reason": None if slots else "No matching slot is available", "conflicts": []}
@@ -10914,7 +11019,7 @@ async def legacy_server_tool(
         for appointment in appointments:
             person_id_value = int_or_none(appointment.get("person_id"))
             appointment["person"] = people_by_id.get(person_id_value)
-            if modern_outbound:
+            if modern_outbound or modern_intercom:
                 appointment.update(outbound_booking.with_weekday(appointment))
                 notice = outbound_booking.notice_until_appointment(appointment, business)
                 if notice is not None:

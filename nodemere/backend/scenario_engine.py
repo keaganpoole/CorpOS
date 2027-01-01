@@ -1902,7 +1902,8 @@ class ScenarioActionExecutor:
         provider_attempted = False
         scheduled_log_id = context.get("_scheduled_call_log_id")
         drop_in = context.get("_drop_in") or {}
-        reserved_log_id = scheduled_log_id or drop_in.get("call_log_id")
+        intercom_reserved_log_id = (context.get("_intercom_outbound") or {}).get("call_log_id")
+        reserved_log_id = scheduled_log_id or drop_in.get("call_log_id") or intercom_reserved_log_id
         try:
             business = context.get("business") or {}
             business_id = (context.get("business") or {}).get("id") or context.get("business_id")
@@ -2025,6 +2026,8 @@ class ScenarioActionExecutor:
                         mission_text + "\n\nSelected appointment (reference data):\n"
                         + json.dumps(appointment_facts, default=str)
                     )
+            if intercom_reserved_log_id:
+                scenario_context["call_log_id"] = intercom_reserved_log_id
             if context.get('_drop_in'):
                 appointment = context.get('appointment') or {}
                 appointment_context = {
@@ -2206,6 +2209,8 @@ class ScenarioActionExecutor:
                 if not result.get('conversation_id'):
                     return {'success': False, 'dispatch_unknown': True, 'error': 'Call confirmation is pending. Do not retry yet.'}
                 log_id = reserved_log_id
+                if intercom_reserved_log_id:
+                    saved_call_log_id = log_id
                 self.supabase.table('call_logs').update({
                     'conversation_id': result['conversation_id'], 'provider_call_sid': result.get('callSid'),
                     'elevenlabs_agent_id': agent_id,
